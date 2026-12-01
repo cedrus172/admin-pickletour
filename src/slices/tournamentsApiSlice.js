@@ -108,6 +108,11 @@ export const tournamentsApiSlice = apiSlice.injectEndpoints({
             ]
           : [{ type: "Tournament", id: "PARTIAL-LIST" }],
     }),
+    // Mã nhóm giải (link gọn): các giải khác đang dùng cùng mã → cùng một nhóm
+    checkTournamentEventSlug: builder.query({
+      query: ({ slug, exclude = "" }) => ({ url: "/tournaments/event-slug-check", params: { slug, exclude } }),
+      keepUnusedDataFor: 0,
+    }),
     createTournament: builder.mutation({
       query: (body) => ({ url: "/admin/tournaments", method: "POST", body }),
       invalidatesTags: [{ type: "Tournament", id: "PARTIAL-LIST" }],
@@ -779,6 +784,7 @@ export const tournamentsApiSlice = apiSlice.injectEndpoints({
 });
 
 export const {
+  useCheckTournamentEventSlugQuery,
   /* user */
   useGetTournamentQuery,
   useGetRegistrationsQuery,

@@ -45,6 +45,7 @@ import {
   useUpdateTournamentMutation,
   useUploadAvatarMutation,
   useUploadTournamentImageMutation,
+  useCheckTournamentEventSlugQuery,
 } from "../../slices/tournamentsApiSlice";
 import { useLazySearchUsersQuery } from "../../slices/adminUsersApiSlice";
 import { useListCourtClustersQuery } from "../../slices/courtClustersApiSlice";
@@ -470,6 +471,82 @@ function FormSkeleton() {
   );
 }
 
+// Mã nhóm giải (link gọn): các nội dung nhập CÙNG một mã được gom thành một nhóm →
+// pickletour.vn/tournament/<mã> (trang tổng quan), /<mã>/videos, /<mã>/album.
+const SLUG_OK = /^[a-z0-9-]{2,40}$/;
+const toSlug = (v) =>
+  String(v || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "")
+    .slice(0, 40);
+function EventSlugField({ value, tournamentId, onChange }) {
+  const slug = String(value || "");
+  const valid = !slug || SLUG_OK.test(slug);
+  const { data, isFetching } = useCheckTournamentEventSlugQuery(
+    { slug, exclude: tournamentId || "" },
+    { skip: !slug || !SLUG_OK.test(slug) },
+  );
+  const others = data?.tournaments || [];
+  const base = "https://pickletour.vn/tournament/";
+  return (
+    <Card variant="outlined" sx={{ p: 2 }}>
+      <Typography variant="h6" sx={{ mb: 0.5 }}>
+        Mã nhóm giải (link gọn)
+      </Typography>
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
+        Nhập CÙNG một mã cho mọi nội dung của giải (vd. 4 nội dung Thành Nam 3 đều nhập &quot;thanhnamtour3&quot;) để
+        gom thành một nhóm. Chỉ chữ thường không dấu, số và dấu gạch ngang. Để trống nếu không cần.
+      </Typography>
+      <TextField
+        fullWidth
+        label="Mã nhóm giải"
+        placeholder="vd. thanhnamtour3"
+        value={slug}
+        onChange={(e) => onChange(toSlug(e.target.value))}
+        error={!valid}
+        helperText={!valid ? "Mã cần 2–40 ký tự: chữ thường không dấu, số, dấu gạch ngang." : " "}
+      />
+      {slug && valid ? (
+        <Stack spacing={0.75} sx={{ mt: 0.5 }}>
+          <Typography variant="body2">
+            Link nhóm:{" "}
+            <a href={base + slug} target="_blank" rel="noopener noreferrer">
+              {base + slug}
+            </a>
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Video: {base + slug}/videos · Album: {base + slug}/album
+          </Typography>
+          <Typography variant="body2" color={others.length ? "text.primary" : "text.secondary"}>
+            {isFetching
+              ? "Đang kiểm tra mã…"
+              : others.length
+                ? `Mã này đang dùng cho ${others.length} giải khác (sẽ chung nhóm với giải này):`
+                : "Chưa giải nào khác dùng mã này — giải này sẽ là nội dung đầu tiên của nhóm."}
+          </Typography>
+          {others.length ? (
+            <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+              {others.map((t) => (
+                <li key={t._id}>
+                  <Typography variant="body2">{t.name}</Typography>
+                </li>
+              ))}
+            </Box>
+          ) : null}
+        </Stack>
+      ) : null}
+    </Card>
+  );
+}
+EventSlugField.propTypes = {
+  value: PropTypes.string,
+  tournamentId: PropTypes.string,
+  onChange: PropTypes.func.isRequired,
+};
+
 export default function TournamentFormPage() {
   const { id } = useParams(); // "new" | <id>
   const isEdit = !!id && id !== "new";
@@ -517,6 +594,7 @@ export default function TournamentFormPage() {
     contentHtml: "",
     zaloGroupUrl: "",
     photoAlbums: [], // [{ title, url }] — thư mục Google Drive công khai
+    eventSlug: "", // mã nhóm giải (link gọn) — các nội dung cùng mã gom thành một nhóm
     maxPairs: 0,
     noRankDelta: false,
     allowExceedMaxRating: false,
@@ -776,6 +854,7 @@ export default function TournamentFormPage() {
       photoAlbums: Array.isArray(tour.photoAlbums)
         ? tour.photoAlbums.map((a) => ({ title: a?.title || "", url: a?.url || "" }))
         : [],
+      eventSlug: tour.eventSlug || "",
       noRankDelta: !!tour.noRankDelta,
       allowExceedMaxRating: !!tour.allowExceedMaxRating,
       isTest: !!tour.isTest,
@@ -911,6 +990,7 @@ export default function TournamentFormPage() {
       photoAlbums: (form.photoAlbums || [])
         .map((a) => ({ title: String(a?.title || "").trim(), url: String(a?.url || "").trim() }))
         .filter((a) => a.url),
+      eventSlug: String(form.eventSlug || "").trim().toLowerCase(),
       maxPairs: Number(form.maxPairs) || 0,
       noRankDelta: !!form.noRankDelta,
       allowExceedMaxRating: !!form.allowExceedMaxRating,
@@ -1874,6 +1954,15 @@ export default function TournamentFormPage() {
                       setForm((p) => ({ ...p, zaloGroupUrl: e.target.value }))
                     }
                     helperText="Người dùng bấm nút này ở trang giải để tham gia nhóm Zalo."
+                  />
+                </Grid>
+
+                {/* Mã nhóm giải (link gọn) */}
+                <Grid item xs={12}>
+                  <EventSlugField
+                    value={form.eventSlug || ""}
+                    tournamentId={isEdit ? id : ""}
+                    onChange={(v) => setForm((p) => ({ ...p, eventSlug: v }))}
                   />
                 </Grid>
 
