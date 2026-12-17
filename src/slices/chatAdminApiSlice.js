@@ -4,10 +4,12 @@ import { apiSlice } from "./apiSlice";
 export const chatAdminApiSlice = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
     adminListConversations: builder.query({
-      query: ({ cursor, type, limit = 30 } = {}) => {
+      query: ({ cursor, type, q, includeEmpty, limit = 30 } = {}) => {
         const p = new URLSearchParams();
         if (cursor) p.set("cursor", String(cursor));
         if (type) p.set("type", type);
+        if (q) p.set("q", String(q));
+        if (includeEmpty) p.set("includeEmpty", "1");
         if (limit) p.set("limit", String(limit));
         return {
           url: `/admin/chat/conversations?${p.toString()}`,
@@ -46,7 +48,9 @@ export const chatAdminApiSlice = apiSlice.injectEndpoints({
 
 export const {
   useAdminListConversationsQuery,
+  useLazyAdminListConversationsQuery,
   useAdminListMessagesQuery,
+  useLazyAdminListMessagesQuery,
   useAdminPatchConversationMutation,
   useAdminDeleteMessageMutation,
 } = chatAdminApiSlice;
