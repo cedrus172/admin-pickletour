@@ -11,7 +11,10 @@ export const shopAdminApiSlice = apiSlice.injectEndpoints({
       query: (body) => ({ url: "/admin/shop/config", method: "PUT", body }),
       invalidatesTags: ["ShopConfig"],
     }),
+    testShopee: builder.mutation({
+      query: () => ({ url: "/admin/shop/shopee-test", method: "POST" }),
+    }),
   }),
 });
 
-export const { useGetShopConfigQuery, useSaveShopConfigMutation } = shopAdminApiSlice;
+export const { useGetShopConfigQuery, useSaveShopConfigMutation, useTestShopeeMutation } = shopAdminApiSlice;

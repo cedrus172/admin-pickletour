@@ -27,7 +27,7 @@ import { toast } from "react-toastify";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import { useGetShopConfigQuery, useSaveShopConfigMutation } from "slices/shopAdminApiSlice";
+import { useGetShopConfigQuery, useSaveShopConfigMutation, useTestShopeeMutation } from "slices/shopAdminApiSlice";
 import { useGetUsersQuery } from "slices/adminApiSlice";
 
 const VIS = [
@@ -44,6 +44,8 @@ Field.propTypes = { label: PropTypes.string, value: PropTypes.string, onChange: 
 export default function ShopSettingsPage() {
   const { data, isLoading, error, refetch } = useGetShopConfigQuery();
   const [save, { isLoading: saving }] = useSaveShopConfigMutation();
+  const [testShopee, { isLoading: testing }] = useTestShopeeMutation();
+  const [testResult, setTestResult] = React.useState(null);
   const [cfg, setCfg] = React.useState(null);
   const [managers, setManagers] = React.useState([]);
   const [kw, setKw] = React.useState("");
@@ -58,12 +60,22 @@ export default function ShopSettingsPage() {
 
   const set = (k) => (v) => setCfg((c) => ({ ...c, [k]: v }));
   const setBank = (k) => (v) => setCfg((c) => ({ ...c, bank: { ...(c.bank || {}), [k]: v } }));
+  const setShopee = (k) => (v) => setCfg((c) => ({ ...c, shopee: { ...(c.shopee || {}), [k]: v } }));
+
+  const doTestShopee = async () => {
+    try {
+      setTestResult(await testShopee().unwrap());
+    } catch (e) {
+      setTestResult({ ok: false, error: e?.data?.message || "Không gọi được máy chủ" });
+    }
+  };
   const options = (found?.users || found?.items || []).filter((u) => !managers.some((m) => String(m._id) === String(u._id)));
 
   const doSave = async () => {
     try {
       const r = await save({ ...cfg, managers: managers.map((m) => m._id) }).unwrap();
       setManagers(r.managers || []);
+      if (r.config) setCfg(r.config);
       toast.success("Đã lưu cài đặt gian hàng");
     } catch (e) {
       toast.error(e?.data?.message || "Không lưu được");
@@ -115,6 +127,84 @@ export default function ShopSettingsPage() {
                   />
                 ))}
               </RadioGroup>
+            </Paper>
+
+            <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
+              <Typography variant="h6" fontWeight={800} sx={{ mb: 1 }}>
+                Nguồn sản phẩm
+              </Typography>
+              <RadioGroup value={cfg.source || "internal"} onChange={(e) => set("source")(e.target.value)}>
+                <FormControlLabel
+                  value="internal"
+                  control={<Radio />}
+                  label={
+                    <Box sx={{ py: 0.5 }}>
+                      <Typography fontWeight={700}>Sản phẩm trong PickleTour</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Khách thêm vào giỏ, đặt hàng COD / QR ngay trong app; người quản lý xử lý đơn.
+                      </Typography>
+                    </Box>
+                  }
+                />
+                <FormControlLabel
+                  value="shopee"
+                  control={<Radio />}
+                  label={
+                    <Box sx={{ py: 0.5 }}>
+                      <Typography fontWeight={700}>Lấy từ shop Shopee</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Hiện sản phẩm của shop Shopee; khách bấm sản phẩm sẽ mở Shopee để đặt hàng. Ẩn giỏ hàng / đơn hàng trong app.
+                      </Typography>
+                    </Box>
+                  }
+                />
+              </RadioGroup>
+              {cfg.source === "shopee" ? (
+                <Box sx={{ mt: 1.5 }}>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                    Shopee chặn lấy dữ liệu trực tiếp, nên cần khoá <b>Shopee Affiliate Open API</b> (affiliate.shopee.vn → Open API → AppID + Secret).
+                    Chưa có khoá: app hiện tạm sản phẩm trong PickleTour, bấm vào sẽ mở trang shop Shopee.
+                  </Typography>
+                  <Grid container spacing={1.5}>
+                    <Grid item xs={12} md={8}>
+                      <Field label="Link shop Shopee" value={cfg.shopee?.shopUrl} onChange={setShopee("shopUrl")} />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <Field label="Shop ID" value={String(cfg.shopee?.shopId ?? "")} onChange={setShopee("shopId")} />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <Field label="AppID (Affiliate)" value={cfg.shopee?.appId} onChange={setShopee("appId")} />
+                    </Grid>
+                    <Grid item xs={12} md={5}>
+                      <Field
+                        label={cfg.shopee?.hasSecret ? "Secret (đã lưu — để trống nếu giữ nguyên)" : "Secret (Affiliate)"}
+                        type="password"
+                        autoComplete="new-password"
+                        value={cfg.shopee?.secret}
+                        onChange={setShopee("secret")}
+                      />
+                    </Grid>
+                    <Grid item xs={12} md={3}>
+                      <Field label="Làm mới sau (phút)" value={String(cfg.shopee?.cacheMinutes ?? 30)} onChange={setShopee("cacheMinutes")} />
+                    </Grid>
+                  </Grid>
+                  <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
+                    <Button variant="outlined" onClick={doTestShopee} disabled={testing}>
+                      {testing ? "Đang lấy…" : "Lấy sản phẩm từ Shopee ngay"}
+                    </Button>
+                    <Typography variant="caption" color="text.secondary">
+                      Lưu cài đặt trước khi bấm.
+                    </Typography>
+                  </Stack>
+                  {testResult ? (
+                    <Alert severity={testResult.ok ? "success" : "warning"} sx={{ mt: 1.5 }}>
+                      {testResult.ok
+                        ? `Lấy được ${testResult.count} sản phẩm${testResult.sample?.length ? `: ${testResult.sample.join(", ")}…` : ""}`
+                        : testResult.error || "Không lấy được sản phẩm"}
+                    </Alert>
+                  ) : null}
+                </Box>
+              ) : null}
             </Paper>
 
             <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
