@@ -29,7 +29,7 @@ const lcg = (seed) => {
 
 /** Các bảng mà đội giành suất này có thể đến từ đó. poSeeds: cặp đấu playoff vòng 1. */
 function groupsOf(seed, poSeeds) {
-  if (isGroup(seed)) return [groupKey(seed)];
+  if (isGroup(seed)) return groupKey(seed).endsWith(":") ? [] : [groupKey(seed)]; // suất "hạng 3 tốt nhất" không thuộc bảng nào
   if (!isPo(seed)) return [];
   const block = 2 ** (roundOf(seed) - 1);
   const from = orderOf(seed) * block;
@@ -37,7 +37,8 @@ function groupsOf(seed, poSeeds) {
     .filter((p) => Number(p?.pair) > from && Number(p?.pair) <= from + block)
     .flatMap((p) => [p.A, p.B])
     .filter(isGroup)
-    .map(groupKey);
+    .map(groupKey)
+    .filter((k) => !k.endsWith(":"));
 }
 
 /** Hai suất này có thể là hai đội đã gặp nhau không. */

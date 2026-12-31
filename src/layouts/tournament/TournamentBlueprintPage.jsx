@@ -1,36 +1,9 @@
-// src/pages/tournament/TournamentBlueprintPage.jsx
+// Trang dựng sơ đồ giải: chọn thể thức, xếp nhánh bằng kéo thả, xem thay đổi rồi áp dụng vào giải.
 import React, { useMemo, useState, useEffect, useRef, startTransition } from "react";
-import {
-  Box,
-  Stack,
-  Paper,
-  Typography,
-  Stepper,
-  Step,
-  StepLabel,
-  Tabs,
-  Tab,
-  TextField,
-  Checkbox,
-  FormControlLabel,
-  Button,
-  Divider,
-  Chip,
-  MenuItem,
-  Select,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Alert,
-  AlertTitle,
-  Tooltip,
-  IconButton,
-} from "dreamspos/ui";
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Menu, MenuItem } from "dreamspos/ui";
+import { Redo as RedoIcon, Undo as UndoIcon } from "@mui/icons-material";
 import { useNavigate, useParams } from "react-router-dom";
-import { Bracket, Seed, SeedItem, SeedTeam } from "react-brackets";
 import { toast } from "react-toastify";
-import { Add as AddIcon, Remove as RemoveIcon } from "@mui/icons-material";
 import {
   useGetTournamentQuery,
   useCommitTournamentPlanMutation,
@@ -41,20 +14,38 @@ import {
   useUpdateTournamentPlanMutation,
   useRebuildKnockoutBracketMutation,
 } from "slices/tournamentsApiSlice";
-import PropTypes from "prop-types";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import BlueprintOverviewStep from "./BlueprintOverviewStep";
-import BlueprintDesignerStep from "./BlueprintDesignerStep";
-import BlueprintPublishStep from "./BlueprintPublishStep";
-import StageStatusCard from "./StageStatusCard";
+import { getTournamentNameDisplayMode, getTournamentTeamName } from "utils/tournamentName";
 import useBlueprintDraft from "./useBlueprintDraft";
 import useBlueprintImpact from "./useBlueprintImpact";
 import { lateRematchPairs, planWithLateRematch } from "./lateRematch";
+import BracketCanvas, { SeatDragArea, WaitingTray } from "./blueprint/BracketCanvas";
+import FlowBar from "./blueprint/FlowBar";
+import GroupsBoard from "./blueprint/GroupsBoard";
+import SeatPicker from "./blueprint/SeatPicker";
+import QuickStart from "./blueprint/QuickStart";
+import RulesCard from "./blueprint/RulesCard";
+import ApplyDialog, { plainReason } from "./blueprint/ApplyDialog";
+import { Choice, NumberBox, Toggle } from "./blueprint/parts";
+import { doubleElimSections, knockoutSections, playoffSections } from "./blueprint/boards";
 import {
-  getTournamentNameDisplayMode,
-  getTournamentTeamName,
-} from "utils/tournamentName";
+  BLANK,
+  checkPlan,
+  evenSizes,
+  fillPlayoffFromGroups,
+  fitDrawSize,
+  isBlank,
+  koEntrants,
+  maxPoRounds,
+  putSeat,
+  readSeat,
+  roundRobin,
+  sameRule,
+  seatKey,
+  seatsOf,
+} from "./blueprint/model";
+import "./blueprint/blueprint.css";
 
 /* ===== Helpers ===== */
 const ceilPow2 = (n) => (n <= 1 ? 1 : 1 << Math.ceil(Math.log2(n)));
@@ -117,21 +108,6 @@ const clampDoubleElimStartRoundKey = (roundKey, configuredDrawSize) => {
   return getKoRoundKeyFromDrawSize(maxSize);
 };
 const getKoDrawSize = (plan = {}) => getKoConfiguredDrawSize(plan);
-const getDoubleElimStartDrawSize = (plan = {}) => {
-  const format = normalizeKoFormat(plan?.format);
-  const configuredDrawSize = getKoConfiguredDrawSize(plan);
-  if (format !== KO_FORMAT_DOUBLE) return configuredDrawSize;
-  const startRoundKey = clampDoubleElimStartRoundKey(
-    plan?.doubleElim?.startRoundKey,
-    configuredDrawSize
-  );
-  return Math.max(4, Math.min(configuredDrawSize, getKoDrawSizeFromRoundKey(startRoundKey) || configuredDrawSize));
-};
-const getDoubleElimStartRoundIndex = (plan = {}) => {
-  const configuredDrawSize = getKoConfiguredDrawSize(plan);
-  const startDrawSize = getDoubleElimStartDrawSize(plan);
-  return Math.max(1, Math.round(Math.log2(configuredDrawSize / startDrawSize)) + 1);
-};
 const buildKoPlanState = (plan = {}, fallback = {}) => {
   const format = normalizeKoFormat(plan.format ?? fallback.format);
   const stateDrawSize = getKoConfiguredDrawSize({
@@ -336,228 +312,6 @@ const normalizeRulesForState = (r = {}, fallback = DEFAULT_RULES) => ({
   },
   ...pickTimeoutRules(r),
 });
-const ruleSummary = (r) => {
-  const base = `BO${r.bestOf} • ${r.pointsToWin} điểm • ${r.winByTwo ? "Win by 2" : "No win-by-2"}`;
-  const cap =
-    r?.cap?.mode && r.cap.mode !== "none"
-      ? ` • Cap: ${r.cap.mode}${Number.isFinite(Number(r.cap.points)) ? ` @${r.cap.points}` : ""}`
-      : "";
-  const timeouts = [
-    Number.isFinite(Number(r?.timeoutPerGame)) && r?.timeoutPerGame !== null && r?.timeoutPerGame !== undefined
-      ? ` • Timeout: ${r.timeoutPerGame}/đội/game`
-      : "",
-    Number.isFinite(Number(r?.medicalTimeouts)) && r?.medicalTimeouts !== null && r?.medicalTimeouts !== undefined
-      ? ` • Y tế: ${r.medicalTimeouts}/trận`
-      : "",
-  ].join("");
-  return base + cap + timeouts;
-};
-
-function RulesEditor({ label = "Luật trận", value, onChange, disabled = false }) {
-  const v = normalizeRulesForState(value);
-  const set = (patch) => {
-    if (disabled) return;
-    onChange({ ...v, ...patch });
-  };
-  const setCount = (key, raw) => {
-    if (disabled) return;
-    const next = { ...v };
-    if (raw === "" || raw === null || raw === undefined) delete next[key];
-    else next[key] = Math.max(0, Math.min(20, parseInt(raw, 10) || 0));
-    onChange(next);
-  };
-
-  return (
-    <Stack
-      direction={{ xs: "column", sm: "row" }}
-      spacing={1}
-      alignItems="center"
-      sx={{ flexWrap: "wrap" }}
-    >
-      <Chip size="small" label={label} />
-
-      <TextField
-        select
-        size="small"
-        label="Best of"
-        value={v.bestOf}
-        onChange={(e) => set({ bestOf: parseInt(e.target.value || "1", 10) })}
-        sx={{ width: 140 }}
-        disabled={disabled}
-      >
-        {[1, 3, 5].map((n) => (
-          <MenuItem key={n} value={n}>
-            {n}
-          </MenuItem>
-        ))}
-      </TextField>
-
-      <TextField
-        select
-        size="small"
-        label="Điểm thắng game"
-        value={v.pointsToWin}
-        onChange={(e) => set({ pointsToWin: parseInt(e.target.value || "11", 10) })}
-        sx={{ width: 180 }}
-        disabled={disabled}
-      >
-        {[11, 15, 21].map((n) => (
-          <MenuItem key={n} value={n}>
-            {n}
-          </MenuItem>
-        ))}
-      </TextField>
-
-      <FormControlLabel
-        control={
-          <Checkbox
-            checked={!!v.winByTwo}
-            onChange={(e) => set({ winByTwo: !!e.target.checked })}
-            disabled={disabled}
-          />
-        }
-        label="Thắng cách 2 điểm"
-      />
-
-      {/* CAP */}
-      <TextField
-        select
-        size="small"
-        label="Cap mode"
-        value={v.cap.mode}
-        onChange={(e) => set({ cap: { ...v.cap, mode: e.target.value } })}
-        sx={{ width: 160 }}
-        disabled={disabled}
-      >
-        <MenuItem value="none">none</MenuItem>
-        <MenuItem value="soft">soft</MenuItem>
-        <MenuItem value="hard">hard</MenuItem>
-      </TextField>
-
-      <TextField
-        size="small"
-        type="number"
-        label="Cap points"
-        value={v.cap.points ?? ""}
-        onChange={(e) =>
-          set({
-            cap: {
-              ...v.cap,
-              points: e.target.value === "" ? null : parseInt(e.target.value || "0", 10),
-            },
-          })
-        }
-        sx={{ width: 140 }}
-        disabled={disabled || v.cap.mode === "none"}
-        placeholder={v.cap.mode === "none" ? "—" : "e.g. 15"}
-      />
-
-      <TextField
-        size="small"
-        type="number"
-        label="Timeout / đội / game"
-        value={v.timeoutPerGame ?? ""}
-        onChange={(e) => setCount("timeoutPerGame", e.target.value)}
-        sx={{ width: 170 }}
-        disabled={disabled}
-        placeholder="Mặc định 2"
-        InputLabelProps={{ shrink: true }}
-        inputProps={{ min: 0, max: 20, step: 1 }}
-      />
-
-      <TextField
-        size="small"
-        type="number"
-        label="Nghỉ y tế / trận"
-        value={v.medicalTimeouts ?? ""}
-        onChange={(e) => setCount("medicalTimeouts", e.target.value)}
-        sx={{ width: 150 }}
-        disabled={disabled}
-        placeholder="Mặc định 1"
-        InputLabelProps={{ shrink: true }}
-        inputProps={{ min: 0, max: 20, step: 1 }}
-      />
-    </Stack>
-  );
-}
-RulesEditor.propTypes = {
-  label: PropTypes.string,
-  value: PropTypes.shape({
-    bestOf: PropTypes.number.isRequired,
-    pointsToWin: PropTypes.number.isRequired,
-    winByTwo: PropTypes.bool.isRequired,
-    cap: PropTypes.shape({
-      mode: PropTypes.string,
-      points: PropTypes.oneOfType([PropTypes.number, PropTypes.oneOf([null])]),
-    }),
-    timeoutPerGame: PropTypes.number,
-    medicalTimeouts: PropTypes.number,
-  }).isRequired,
-  onChange: PropTypes.func.isRequired,
-  disabled: PropTypes.bool,
-};
-
-/** Build KO rounds (R editable; R>=2 winners auto) với baseRound
- *  — dùng mã winner theo V hiển thị (đã offset) */
-function buildRoundsFromPlan(planKO, stageIndex = 1, baseRound = 1) {
-  const drawSize = getKoDrawSize(planKO);
-  const firstPairs = drawSize / 2;
-
-  // Vòng hiển thị đầu
-  const r1Display = baseRound;
-
-  const r1 = Array.from({ length: firstPairs }, (_, i) => {
-    const found = (planKO?.seeds || []).find((s) => Number(s.pair) === i + 1);
-    const A = found?.A || { type: "registration", label: "—" };
-    const B = found?.B || { type: "registration", label: "—" };
-    return {
-      id: `R${r1Display}-${i + 1}`,
-      pairIndex: i + 1,
-      teams: [
-        { name: seedLabel(A), __seed: A, __pair: i + 1, __slot: "A" },
-        { name: seedLabel(B), __seed: B, __pair: i + 1, __slot: "B" },
-      ],
-    };
-  });
-
-  const rounds = [{ title: roundTitleByPairs(firstPairs), seeds: r1 }];
-
-  let prevPairs = firstPairs;
-  let prevRound = r1;
-  let roundNum = 2; // round nội bộ của KO (1 đã vẽ ở trên)
-
-  while (prevPairs > 1) {
-    const pairs = Math.ceil(prevPairs / 2);
-
-    // Vòng hiển thị của vòng hiện tại & vòng trước nó
-    const displayRound = baseRound + (roundNum - 1);
-    const prevDisplayRound = baseRound + (roundNum - 2);
-
-    const thisSeeds = Array.from({ length: pairs }, (_, i) => {
-      const prevA = prevRound[i * 2];
-      const prevB = prevRound[i * 2 + 1];
-      const tLeft = prevA?.pairIndex || i * 2 + 1;
-      const tRight = prevB?.pairIndex || i * 2 + 2;
-
-      // DÙNG V hiển thị cho mã winner: W-V{prevDisplayRound}-T{...}
-      return {
-        id: `R${displayRound}-${i + 1}`,
-        teams: [
-          { name: `W-V${prevDisplayRound}-T${tLeft}` },
-          { name: `W-V${prevDisplayRound}-T${tRight}` },
-        ],
-      };
-    });
-
-    rounds.push({ title: roundTitleByPairs(pairs), seeds: thisSeeds });
-    prevRound = thisSeeds.map((s, idx) => ({ ...s, pairIndex: idx + 1 }));
-    prevPairs = pairs;
-    roundNum += 1;
-  }
-
-  return rounds;
-}
-
 const winnerRoundMatchCode = (baseRound, roundIndex, order) =>
   `V${baseRound + roundIndex - 1}-T${order}`;
 
@@ -756,625 +510,6 @@ function buildDoubleElimPreviewFromPlan(planKO, baseRound = 1) {
   return { winnersBracket, losersBracket, grandFinal };
 }
 
-const DOUBLE_ELIM_GF_GAP = 40;
-const DOUBLE_ELIM_GF_RIGHT_PADDING = 140;
-const DOUBLE_ELIM_CONNECTOR_COLOR = "#707070";
-const DOUBLE_ELIM_CONNECTOR_STROKE_WIDTH = 0.9;
-const DOUBLE_ELIM_CUSTOM_CARD_WIDTH = 230;
-const DOUBLE_ELIM_CUSTOM_CARD_HEIGHT = 112;
-const DOUBLE_ELIM_CUSTOM_CARD_GAP = 36;
-const DOUBLE_ELIM_CUSTOM_COLUMN_GAP = 84;
-const DOUBLE_ELIM_CUSTOM_HEADER_HEIGHT = 72;
-const DOUBLE_ELIM_CUSTOM_CARD_PADDING_Y = 11;
-const DOUBLE_ELIM_CUSTOM_CARD_HEADER_HEIGHT = 18;
-const DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT = 28;
-const DOUBLE_ELIM_CUSTOM_CARD_TEAM_GAP = 8;
-const DOUBLE_ELIM_CUSTOM_CARD_TEAM_A_CENTER_Y =
-  DOUBLE_ELIM_CUSTOM_CARD_PADDING_Y +
-  DOUBLE_ELIM_CUSTOM_CARD_HEADER_HEIGHT +
-  DOUBLE_ELIM_CUSTOM_CARD_TEAM_GAP +
-  DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT / 2;
-const DOUBLE_ELIM_CUSTOM_CARD_TEAM_B_CENTER_Y =
-  DOUBLE_ELIM_CUSTOM_CARD_TEAM_A_CENTER_Y +
-  DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT +
-  DOUBLE_ELIM_CUSTOM_CARD_TEAM_GAP;
-const DOUBLE_ELIM_GF_HEADER_HEIGHT = 54;
-
-function getSeedNodeMetrics(root, seedId) {
-  if (!root || !seedId) return null;
-  const node = root.querySelector(`[data-seed-id="${seedId}"]`);
-  if (!node) return null;
-  const rootRect = root.getBoundingClientRect();
-  const rect = node.getBoundingClientRect();
-  return {
-    left: rect.left - rootRect.left,
-    right: rect.right - rootRect.left,
-    centerY: rect.top - rootRect.top + rect.height / 2,
-  };
-}
-
-function buildConnectorPath(startX, startY, endX, endY, bendX) {
-  return `M ${startX} ${startY} H ${bendX} V ${endY} H ${endX}`;
-}
-
-function buildSourceBentConnectorPath(startX, startY, endX, endY, offset = 22) {
-  const bendX = Math.min(endX - 12, startX + offset);
-  return buildConnectorPath(startX, startY, endX, endY, bendX);
-}
-
-function buildLosersBracketLayout(rounds = []) {
-  const columns = [];
-  let previous = null;
-
-  rounds.forEach((round, idx) => {
-    const roundNo = idx + 1;
-    const isEntryRound = roundNo % 2 === 0;
-    const topOffset =
-      !previous || isEntryRound
-        ? previous?.topOffset || 0
-        : previous.topOffset + (DOUBLE_ELIM_CUSTOM_CARD_HEIGHT + previous.rowGap) / 2;
-    const rowGap =
-      !previous || isEntryRound
-        ? previous?.rowGap || DOUBLE_ELIM_CUSTOM_CARD_GAP
-        : DOUBLE_ELIM_CUSTOM_CARD_HEIGHT + previous.rowGap * 2;
-
-    const x = idx * (DOUBLE_ELIM_CUSTOM_CARD_WIDTH + DOUBLE_ELIM_CUSTOM_COLUMN_GAP);
-    const seeds = (round?.seeds || []).map((seed, seedIdx) => {
-      const y =
-        DOUBLE_ELIM_CUSTOM_HEADER_HEIGHT +
-        topOffset +
-        seedIdx * (DOUBLE_ELIM_CUSTOM_CARD_HEIGHT + rowGap);
-      return {
-        seed,
-        x,
-        y,
-        left: x,
-        right: x + DOUBLE_ELIM_CUSTOM_CARD_WIDTH,
-        centerY: y + DOUBLE_ELIM_CUSTOM_CARD_HEIGHT / 2,
-        teamACenterY: y + DOUBLE_ELIM_CUSTOM_CARD_TEAM_A_CENTER_Y,
-        teamBCenterY: y + DOUBLE_ELIM_CUSTOM_CARD_TEAM_B_CENTER_Y,
-      };
-    });
-
-    columns.push({
-      title: round?.title || "",
-      x,
-      topOffset,
-      rowGap,
-      seeds,
-    });
-
-    previous = { topOffset, rowGap };
-  });
-
-  const paths = [];
-  columns.forEach((column, idx) => {
-    if (idx === 0) return;
-    const prevColumn = columns[idx - 1];
-    const roundNo = idx + 1;
-    const isEntryRound = roundNo % 2 === 0;
-
-    column.seeds.forEach((seedLayout, seedIdx) => {
-      if (isEntryRound) {
-        const source = prevColumn.seeds[seedIdx];
-        if (!source) return;
-        paths.push(
-          buildSourceBentConnectorPath(
-            source.right,
-            source.centerY,
-            seedLayout.left,
-            seedLayout.teamACenterY
-          )
-        );
-        return;
-      }
-
-      const sourceA = prevColumn.seeds[seedIdx * 2];
-      const sourceB = prevColumn.seeds[seedIdx * 2 + 1];
-      const bendX = seedLayout.left - DOUBLE_ELIM_CUSTOM_COLUMN_GAP / 2;
-      if (sourceA) {
-        paths.push(
-          buildConnectorPath(
-            sourceA.right,
-            sourceA.centerY,
-            seedLayout.left,
-            seedLayout.teamACenterY,
-            bendX
-          )
-        );
-      }
-      if (sourceB) {
-        paths.push(
-          buildConnectorPath(
-            sourceB.right,
-            sourceB.centerY,
-            seedLayout.left,
-            seedLayout.teamBCenterY,
-            bendX
-          )
-        );
-      }
-    });
-  });
-
-  const width = columns.length
-    ? columns[columns.length - 1].x + DOUBLE_ELIM_CUSTOM_CARD_WIDTH
-    : 0;
-  const height = columns.reduce((maxHeight, column) => {
-    if (!column.seeds.length) return Math.max(maxHeight, DOUBLE_ELIM_CUSTOM_HEADER_HEIGHT);
-    const lastSeed = column.seeds[column.seeds.length - 1];
-    return Math.max(maxHeight, lastSeed.y + DOUBLE_ELIM_CUSTOM_CARD_HEIGHT);
-  }, DOUBLE_ELIM_CUSTOM_HEADER_HEIGHT);
-
-  return {
-    columns,
-    paths,
-    width,
-    height,
-  };
-}
-
-function StaticPreviewSeedCard({ seed }) {
-  const seedCode = seed?.id || "";
-  const teams = Array.isArray(seed?.teams) ? seed.teams : [];
-  return (
-    <Box
-      data-seed-id={seedCode || undefined}
-      sx={{
-        width: DOUBLE_ELIM_CUSTOM_CARD_WIDTH,
-        height: DOUBLE_ELIM_CUSTOM_CARD_HEIGHT,
-        bgcolor: "#1f2336",
-        color: "#fff",
-        borderRadius: 1.5,
-        boxShadow: "0 4px 10px rgba(15,23,42,0.16)",
-        px: 2,
-        py: 0,
-        boxSizing: "border-box",
-        display: "grid",
-        gridTemplateRows: `${DOUBLE_ELIM_CUSTOM_CARD_HEADER_HEIGHT}px ${DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT}px ${DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT}px`,
-        rowGap: `${DOUBLE_ELIM_CUSTOM_CARD_TEAM_GAP}px`,
-        alignContent: "start",
-        pt: `${DOUBLE_ELIM_CUSTOM_CARD_PADDING_Y}px`,
-      }}
-    >
-      {seedCode ? (
-        <Typography
-          variant="caption"
-          sx={{
-            color: "var(--dp-sub)",
-            fontWeight: 700,
-            textAlign: "center",
-            lineHeight: `${DOUBLE_ELIM_CUSTOM_CARD_HEADER_HEIGHT}px`,
-          }}
-        >
-          {seedCode}
-        </Typography>
-      ) : null}
-      <Typography
-        data-seed-team="A"
-        variant="body2"
-        sx={{
-          fontWeight: 700,
-          color: "#fff",
-          height: `${DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT}px`,
-          display: "flex",
-          alignItems: "center",
-        }}
-      >
-        {teams[0]?.name || "—"}
-      </Typography>
-      <Typography
-        data-seed-team="B"
-        variant="body2"
-        sx={{
-          fontWeight: 700,
-          color: "#fff",
-          height: `${DOUBLE_ELIM_CUSTOM_CARD_TEAM_HEIGHT}px`,
-          display: "flex",
-          alignItems: "center",
-        }}
-      >
-        {teams[1]?.name || "—"}
-      </Typography>
-    </Box>
-  );
-}
-
-StaticPreviewSeedCard.propTypes = {
-  seed: PropTypes.shape({
-    id: PropTypes.string,
-    teams: PropTypes.arrayOf(
-      PropTypes.shape({
-        name: PropTypes.string,
-      })
-    ),
-  }).isRequired,
-};
-
-function sameConnectorLayout(a, b) {
-  if (!a || !b) return false;
-  return (
-    Math.abs(a.left - b.left) < 1 &&
-    Math.abs(a.top - b.top) < 1 &&
-    Math.abs(a.width - b.width) < 1 &&
-    Math.abs(a.height - b.height) < 1 &&
-    Math.abs((a.canvasWidth || 0) - (b.canvasWidth || 0)) < 1 &&
-    Math.abs((a.canvasHeight || 0) - (b.canvasHeight || 0)) < 1 &&
-    a.winnersPath === b.winnersPath &&
-    a.losersPath === b.losersPath
-  );
-}
-
-function DoubleElimPreviewLayout({
-  preview,
-  baseRuleLabel,
-  grandFinalRuleLabel,
-  renderSeedComponent,
-  renderStandaloneSeedCard,
-}) {
-  const wrapperRef = useRef(null);
-  const [layout, setLayout] = useState(null);
-  const losersLayout = useMemo(
-    () => buildLosersBracketLayout(preview?.losersBracket || []),
-    [preview?.losersBracket]
-  );
-
-  const winnersFinalSeedId =
-    preview?.winnersBracket?.[preview.winnersBracket.length - 1]?.seeds?.[0]?.id || null;
-  const losersFinalSeedId =
-    preview?.losersBracket?.[preview.losersBracket.length - 1]?.seeds?.[0]?.id || null;
-  const grandFinalSeed = preview?.grandFinal?.[0]?.seeds?.[0] || null;
-
-  useEffect(() => {
-    let frameId = 0;
-
-    const updateLayout = () => {
-      cancelAnimationFrame(frameId);
-      frameId = window.requestAnimationFrame(() => {
-        const wrapperNode = wrapperRef.current;
-        if (!wrapperNode || !winnersFinalSeedId || !losersFinalSeedId || !grandFinalSeed) {
-          return;
-        }
-
-        const winnersNode = getSeedNodeMetrics(wrapperNode, winnersFinalSeedId);
-        const losersNode = getSeedNodeMetrics(wrapperNode, losersFinalSeedId);
-        if (!winnersNode || !losersNode) return;
-
-        const cardLeft = Math.max(winnersNode.right, losersNode.right) + DOUBLE_ELIM_GF_GAP;
-        const left = Math.max(0, cardLeft);
-        const top = Math.max(
-          0,
-          (winnersNode.centerY + losersNode.centerY) / 2 - DOUBLE_ELIM_CUSTOM_CARD_HEIGHT / 2
-        );
-        const bendX = cardLeft - DOUBLE_ELIM_GF_GAP / 2;
-        const upperTargetY = top + DOUBLE_ELIM_CUSTOM_CARD_TEAM_A_CENTER_Y;
-        const lowerTargetY = top + DOUBLE_ELIM_CUSTOM_CARD_TEAM_B_CENTER_Y;
-        const endX = cardLeft;
-
-        const nextLayout = {
-          left,
-          top,
-          winnersPath: buildConnectorPath(
-            winnersNode.right,
-            winnersNode.centerY,
-            endX,
-            upperTargetY,
-            bendX
-          ),
-          losersPath: buildConnectorPath(
-            losersNode.right,
-            losersNode.centerY,
-            endX,
-            lowerTargetY,
-            bendX
-          ),
-          canvasWidth: Math.max(
-            wrapperNode.scrollWidth,
-            left + DOUBLE_ELIM_CUSTOM_CARD_WIDTH + 24
-          ),
-          canvasHeight: Math.max(
-            wrapperNode.scrollHeight,
-            top + DOUBLE_ELIM_CUSTOM_CARD_HEIGHT + 24
-          ),
-        };
-
-        setLayout((prev) => (sameConnectorLayout(prev, nextLayout) ? prev : nextLayout));
-      });
-    };
-
-    updateLayout();
-    window.addEventListener("resize", updateLayout);
-
-    const resizeObserver =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateLayout) : null;
-    if (resizeObserver) {
-      if (wrapperRef.current) resizeObserver.observe(wrapperRef.current);
-    }
-
-    return () => {
-      cancelAnimationFrame(frameId);
-      window.removeEventListener("resize", updateLayout);
-      if (resizeObserver) resizeObserver.disconnect();
-    };
-  }, [winnersFinalSeedId, losersFinalSeedId, grandFinalSeed]);
-
-  return (
-    <Box sx={{ overflowX: "auto", pb: 1 }}>
-      <Box
-        ref={wrapperRef}
-        sx={{
-          position: "relative",
-          width: "max-content",
-          minWidth: "100%",
-          pr: `${DOUBLE_ELIM_GF_RIGHT_PADDING}px`,
-          pb: 1,
-        }}
-      >
-        <Stack spacing={3}>
-          <Box>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-                Nhánh thắng
-              </Typography>
-              <Chip size="small" variant="outlined" label={baseRuleLabel} />
-            </Stack>
-            <Bracket
-              rounds={preview.winnersBracket}
-              renderSeedComponent={renderSeedComponent}
-              mobileBreakpoint={0}
-            />
-          </Box>
-
-          <Box>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-                Nhánh thua
-              </Typography>
-              <Chip size="small" variant="outlined" label={baseRuleLabel} />
-            </Stack>
-            <Box
-              sx={{
-                position: "relative",
-                width: losersLayout.width,
-                minWidth: losersLayout.width,
-                height: losersLayout.height,
-              }}
-            >
-              <Box
-                component="svg"
-                viewBox={`0 0 ${losersLayout.width} ${losersLayout.height}`}
-                sx={{
-                  position: "absolute",
-                  inset: 0,
-                  width: losersLayout.width,
-                  height: losersLayout.height,
-                  pointerEvents: "none",
-                  overflow: "visible",
-                }}
-              >
-                {losersLayout.paths.map((path, idx) => (
-                  <path
-                    key={`lb-path-${idx}`}
-                    d={path}
-                    fill="none"
-                    stroke={DOUBLE_ELIM_CONNECTOR_COLOR}
-                    strokeWidth={DOUBLE_ELIM_CONNECTOR_STROKE_WIDTH}
-                    strokeLinecap="square"
-                    strokeLinejoin="miter"
-                  />
-                ))}
-              </Box>
-
-              {losersLayout.columns.map((column) => (
-                <Typography
-                  key={`${column.title}-${column.x}`}
-                  variant="h5"
-                  color="text.secondary"
-                  sx={{
-                    position: "absolute",
-                    top: 0,
-                    left: column.x,
-                    width: DOUBLE_ELIM_CUSTOM_CARD_WIDTH,
-                    textAlign: "center",
-                    fontWeight: 400,
-                  }}
-                >
-                  {column.title}
-                </Typography>
-              ))}
-
-              {losersLayout.columns.flatMap((column) =>
-                column.seeds.map((seedLayout) => (
-                  <Box
-                    key={seedLayout.seed.id}
-                    sx={{
-                      position: "absolute",
-                      left: seedLayout.x,
-                      top: seedLayout.y,
-                    }}
-                  >
-                    {renderStandaloneSeedCard(seedLayout.seed)}
-                  </Box>
-                ))
-              )}
-            </Box>
-          </Box>
-        </Stack>
-
-        {layout ? (
-          <Box
-            component="svg"
-            viewBox={`0 0 ${layout.canvasWidth} ${layout.canvasHeight}`}
-            sx={{
-              position: "absolute",
-              inset: 0,
-              width: layout.canvasWidth,
-              height: layout.canvasHeight,
-              pointerEvents: "none",
-              overflow: "visible",
-            }}
-          >
-            <path
-              d={layout.winnersPath}
-              fill="none"
-              stroke={DOUBLE_ELIM_CONNECTOR_COLOR}
-              strokeWidth={DOUBLE_ELIM_CONNECTOR_STROKE_WIDTH}
-              strokeLinecap="square"
-              strokeLinejoin="miter"
-            />
-            <path
-              d={layout.losersPath}
-              fill="none"
-              stroke={DOUBLE_ELIM_CONNECTOR_COLOR}
-              strokeWidth={DOUBLE_ELIM_CONNECTOR_STROKE_WIDTH}
-              strokeLinecap="square"
-              strokeLinejoin="miter"
-            />
-          </Box>
-        ) : null}
-
-        <Box
-          sx={{
-            position: "absolute",
-            left: layout?.left || 0,
-            top: layout ? Math.max(0, layout.top - DOUBLE_ELIM_GF_HEADER_HEIGHT) : 0,
-            width: DOUBLE_ELIM_CUSTOM_CARD_WIDTH,
-            visibility: layout ? "visible" : "hidden",
-            zIndex: 1,
-          }}
-        >
-          <Stack spacing={0.75} alignItems="center">
-            <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-              Chung kết tổng
-            </Typography>
-            <Chip size="small" variant="outlined" color="info" label={grandFinalRuleLabel} />
-          </Stack>
-        </Box>
-
-        <Box
-          sx={{
-            position: "absolute",
-            left: layout?.left || 0,
-            top: layout?.top || 0,
-            width: DOUBLE_ELIM_CUSTOM_CARD_WIDTH,
-            visibility: layout ? "visible" : "hidden",
-            zIndex: 1,
-          }}
-        >
-          <Box sx={{ display: "flex", justifyContent: "center" }}>
-            {grandFinalSeed ? renderStandaloneSeedCard(grandFinalSeed) : null}
-          </Box>
-        </Box>
-      </Box>
-    </Box>
-  );
-}
-
-DoubleElimPreviewLayout.propTypes = {
-  preview: PropTypes.shape({
-    winnersBracket: PropTypes.arrayOf(
-      PropTypes.shape({
-        seeds: PropTypes.arrayOf(
-          PropTypes.shape({
-            id: PropTypes.string,
-          })
-        ),
-      })
-    ).isRequired,
-    losersBracket: PropTypes.arrayOf(
-      PropTypes.shape({
-        seeds: PropTypes.arrayOf(
-          PropTypes.shape({
-            id: PropTypes.string,
-          })
-        ),
-      })
-    ).isRequired,
-    grandFinal: PropTypes.arrayOf(
-      PropTypes.shape({
-        seeds: PropTypes.arrayOf(
-          PropTypes.shape({
-            id: PropTypes.string,
-          })
-        ),
-      })
-    ).isRequired,
-  }).isRequired,
-  baseRuleLabel: PropTypes.string,
-  grandFinalRuleLabel: PropTypes.string,
-  renderSeedComponent: PropTypes.func.isRequired,
-  renderStandaloneSeedCard: PropTypes.func.isRequired,
-};
-
-DoubleElimPreviewLayout.defaultProps = {
-  baseRuleLabel: "",
-  grandFinalRuleLabel: "",
-};
-
-/* ========================= PO (losers-cascade) builder (non-2^n) với baseRound ========================= */
-function buildPoRoundsFromPlan(planPO, stageIndex = 1, baseRound = 1) {
-  const N = Math.max(0, Number(planPO?.drawSize || 0));
-  const maxR = Math.max(1, Math.min(maxPoRoundsFor(N), Number(planPO?.maxRounds || 1)));
-  const rounds = [];
-
-  // Vòng hiển thị đầu tiên
-  const r1Display = baseRound;
-
-  // V1 (editable) nhưng id hiển thị là R{baseRound}
-  const r1Pairs = Math.max(1, Math.ceil(N / 2));
-  const r1Seeds = Array.from({ length: r1Pairs }, (_, i) => {
-    const found = (planPO?.seeds || []).find((s) => Number(s.pair) === i + 1) || {};
-    const idxA = i * 2 + 1;
-    const idxB = i * 2 + 2;
-    const defA = { type: "registration", ref: {}, label: `Đội ${idxA}` };
-    const defB =
-      idxB <= N
-        ? { type: "registration", ref: {}, label: `Đội ${idxB}` }
-        : { type: "bye", ref: null, label: "BYE" };
-    const A = found.A && found.A.type ? found.A : defA;
-    const B = found.B && found.B.type ? found.B : defB;
-    return {
-      id: `R${r1Display}-${i + 1}`, // <-- đổi id theo baseRound
-      pairIndex: i + 1,
-      teams: [
-        { name: seedLabel(A), __seed: A, __pair: i + 1, __slot: "A" },
-        { name: seedLabel(B), __seed: B, __pair: i + 1, __slot: "B" },
-      ],
-    };
-  });
-  rounds.push({
-    title: `PO • Vòng ${r1Display} (${r1Seeds.length} trận)`,
-    seeds: r1Seeds,
-  });
-
-  // V>=2: losers cascade
-  let losersPool = Math.floor(N / 2);
-  let roundNum = 2;
-
-  while (roundNum <= maxR && losersPool > 0) {
-    const pairs = Math.max(1, Math.ceil(losersPool / 2));
-    const displayRound = baseRound + (roundNum - 1); // <-- số vòng hiển thị
-
-    const seeds = Array.from({ length: pairs }, (_, i) => {
-      const leftIdx = 2 * i + 1;
-      const rightIdx = 2 * i + 2;
-      const left = { name: `L-V${roundNum - 1}-T${leftIdx}` }; // giữ V nội bộ
-      const right =
-        rightIdx <= losersPool ? { name: `L-V${roundNum - 1}-T${rightIdx}` } : { name: "BYE" };
-      return { id: `R${displayRound}-${i + 1}`, teams: [left, right] };
-    });
-
-    rounds.push({
-      title: `PO • Vòng ${displayRound} (${pairs} trận)`,
-      seeds,
-    });
-    losersPool = Math.floor(losersPool / 2);
-    roundNum += 1;
-  }
-
-  return rounds;
-}
-
 /* ===== Compute PO qualifiers list (winners of V1..Vmax, in order) ===== */
 function computePoQualifiers(planPO, poStageIndex /* 0-based in stages */) {
   const N = Math.max(0, Number(planPO?.drawSize || 0));
@@ -1553,15 +688,6 @@ function seedPositionsPow2(n) {
   };
   return build(n); // array length n, giá trị 1..n
 }
-function makePairsFromSlots(slots) {
-  const pairs = [];
-  for (let i = 0; i < slots.length; i += 2) {
-    const A = slots[i] || BYE;
-    const B = slots[i + 1] || BYE;
-    pairs.push({ pair: i / 2 + 1, A, B });
-  }
-  return pairs;
-}
 function arrangeLinearIntoKO(linearSeeds, firstPairs, method = "default", seedKey = "ko") {
   const capacity = firstPairs * 2;
   const pool = linearSeeds.slice(0, capacity);
@@ -1647,390 +773,6 @@ function buildPairsStrongWeakNoRematch(strongArr, weakArr, firstPairs, poDrawSiz
   return fixDoubleByes(pairs);
 }
 
-/* ========================= Seed Picker ========================= */
-function SeedPickerDialog({ open, onClose, onPick, stages, currentStageIndex }) {
-  const [mode, setMode] = useState("groupRank");
-
-  const earlier = useMemo(() => stages.slice(0, currentStageIndex), [stages, currentStageIndex]);
-  const groupStages = useMemo(
-    () => earlier.map((s, i) => ({ ...s, idx: i })).filter((s) => s.type === "group"),
-    [earlier]
-  );
-  const poKoStages = useMemo(
-    () =>
-      earlier.map((s, i) => ({ ...s, idx: i })).filter((s) => s.type === "po" || s.type === "ko"),
-    [earlier]
-  );
-
-  // groupRank state
-  const [grStageIdx, setGrStageIdx] = useState(groupStages[0]?.idx ?? 0);
-  const [grGroup, setGrGroup] = useState("ANY");
-  const [grRank, setGrRank] = useState(1);
-  const [grWildcardOrder, setGrWildcardOrder] = useState(1);
-
-  // stage match state
-  const [mStageIdx, setMStageIdx] = useState(poKoStages[0]?.idx ?? 0);
-  const [mRound, setMRound] = useState(1);
-  const [mTIndex, setMTIndex] = useState(1);
-
-  const mPairsForRound = useMemo(() => {
-    const s = stages[mStageIdx];
-    if (!s) return 1;
-    if (s.type === "po") return poMatchesForRound(s.config?.drawSize || 0, mRound);
-    // KO
-    const size = s?.config?.drawSize || 2;
-    const fp = Math.max(1, nextPow2(size) / 2);
-    return Math.max(1, Math.ceil(fp / Math.pow(2, Math.max(0, mRound - 1))));
-  }, [stages, mStageIdx, mRound]);
-
-  const sSel = stages[mStageIdx];
-  const rMax =
-    sSel?.type === "po"
-      ? Math.max(1, Number(sSel?.config?.maxRounds || 1))
-      : Math.max(1, Math.round(Math.log2(nextPow2(sSel?.config?.drawSize || 2))));
-  const groupOptions = stages[grStageIdx]?.config?.groups || [];
-  const wildcardMax = Math.max(1, groupOptions.length || 1);
-
-  useEffect(() => {
-    setGrWildcardOrder((prev) => Math.min(Math.max(1, Number(prev || 1)), wildcardMax));
-  }, [wildcardMax]);
-
-  const canPick = () => {
-    if (mode === "groupRank" && !groupStages.length) return false;
-    if ((mode === "stageMatchWinner" || mode === "stageMatchLoser") && !poKoStages.length)
-      return false;
-    return true;
-  };
-
-  const handlePick = () => {
-    if (!canPick()) return;
-    if (mode === "bye") return onPick(BYE);
-    if (mode === "registration") return onPick({ type: "registration", ref: {}, label: "" });
-
-    if (mode === "groupRank") {
-      const st = (grStageIdx ?? 0) + 1;
-      const groupName = grGroup === "ANY" ? "" : String(grGroup);
-      const wildcardOrder = groupName ? null : Math.max(1, Number(grWildcardOrder || 1));
-      const label = formatGroupRankLabel({
-        stage: st,
-        groupCode: groupName,
-        rank: grRank,
-        wildcardOrder,
-      });
-      return onPick({
-        type: "groupRank",
-        ref: {
-          stage: st,
-          groupCode: groupName,
-          rank: grRank,
-          ...(wildcardOrder ? { wildcardOrder } : {}),
-        },
-        label,
-      });
-    }
-
-    if (mode === "stageMatchWinner" || mode === "stageMatchLoser") {
-      const st = (mStageIdx ?? 0) + 1;
-      const s = stages[mStageIdx];
-      const rMaxLocal =
-        s?.type === "po"
-          ? Math.max(1, Number(s.config?.maxRounds || 1))
-          : Math.max(1, Math.round(Math.log2(nextPow2(s?.config?.drawSize || 2))));
-      const r = Math.min(Math.max(1, Number(mRound || 1)), rMaxLocal);
-      const order = Math.max(0, Math.min(mPairsForRound || 1, Number(mTIndex || 1)) - 1);
-      const label = mode === "stageMatchWinner" ? `W-V${r}-T${order + 1}` : `L-V${r}-T${order + 1}`;
-      return onPick({ type: mode, ref: { stageIndex: st, round: r, order }, label });
-    }
-  };
-
-  return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Chọn nguồn seed</DialogTitle>
-      <DialogContent sx={{ pt: 1 }}>
-        <Stack spacing={2} sx={{ minWidth: 360 }}>
-          <Select size="small" value={mode} onChange={(e) => setMode(e.target.value)}>
-            <MenuItem value="groupRank" disabled={!groupStages.length}>
-              Top bảng (Vx-Bi-#r / Vx-#r)
-            </MenuItem>
-            <MenuItem value="stageMatchWinner" disabled={!poKoStages.length}>
-              Winner của trận (W - Vr - Tt)
-            </MenuItem>
-            <MenuItem value="stageMatchLoser" disabled={!poKoStages.length}>
-              Loser của trận (L - Vr - Tt)
-            </MenuItem>
-            <MenuItem value="bye">BYE</MenuItem>
-            <MenuItem value="registration">Chỉ định (Registration)</MenuItem>
-          </Select>
-
-          {/* groupRank config */}
-          {mode === "groupRank" && (
-            <Stack spacing={1}>
-              <Typography variant="body2" color="text.secondary">
-                Chọn vòng bảng nguồn và hạng cần lấy
-              </Typography>
-              <Stack direction="row" spacing={1}>
-                <Select
-                  size="small"
-                  value={grStageIdx}
-                  onChange={(e) => setGrStageIdx(Number(e.target.value))}
-                >
-                  {groupStages.map((s) => (
-                    <MenuItem key={s.id} value={s.idx}>{`${s.id} • ${
-                      s.title || "Group"
-                    }`}</MenuItem>
-                  ))}
-                </Select>
-                <Select size="small" value={grGroup} onChange={(e) => setGrGroup(e.target.value)}>
-                  <MenuItem value="ANY">(Không chỉ định bảng)</MenuItem>
-                  {groupOptions.map((g) => (
-                    <MenuItem key={g} value={g}>{`B${g}`}</MenuItem>
-                  ))}
-                </Select>
-                <TextField
-                  size="small"
-                  label="Hạng (#)"
-                  type="number"
-                  value={grRank}
-                  onChange={(e) => setGrRank(parseInt(e.target.value || "1", 10))}
-                  sx={{ width: 120 }}
-                />
-                {grGroup === "ANY" ? (
-                  <TextField
-                    select
-                    size="small"
-                    label="Suất chọn"
-                    value={grWildcardOrder}
-                    onChange={(e) => setGrWildcardOrder(Number(e.target.value))}
-                    sx={{ minWidth: 220 }}
-                    helperText={`Top ${grWildcardOrder} đội hạng ${grRank}`}
-                  >
-                    {Array.from({ length: wildcardMax }, (_, index) => index + 1).map((order) => (
-                      <MenuItem key={order} value={order}>
-                        {`Top ${order} đội hạng ${grRank}`}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                ) : null}
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                {grGroup === "ANY"
-                  ? `Sẽ lấy Top ${grWildcardOrder} đội hạng ${grRank} toàn vòng bảng đã chọn. Thứ tự hiện tại đi theo BXH wildcard: số trận thắng, rồi hiệu số, rồi điểm ghi được.`
-                  : `Sẽ lấy đội hạng ${grRank} của bảng B${grGroup}.`}
-              </Typography>
-            </Stack>
-          )}
-
-          {/* stageMatch config */}
-          {(mode === "stageMatchWinner" || mode === "stageMatchLoser") && (
-            <Stack spacing={1}>
-              <Typography variant="body2" color="text.secondary">
-                Chọn vòng nguồn (KO/PO) và trận T
-              </Typography>
-              <Stack direction="row" spacing={1}>
-                <Select
-                  size="small"
-                  value={mStageIdx}
-                  onChange={(e) => {
-                    setMStageIdx(Number(e.target.value));
-                    setMRound(1);
-                    setMTIndex(1);
-                  }}
-                >
-                  {poKoStages.map((s) => (
-                    <MenuItem key={s.id} value={s.idx}>{`${s.id} • ${
-                      s.title || (s.type === "po" ? "PO" : "KO")
-                    }`}</MenuItem>
-                  ))}
-                </Select>
-                <TextField
-                  size="small"
-                  label="V (round)"
-                  type="number"
-                  value={mRound}
-                  onChange={(e) => {
-                    const v = Math.max(1, parseInt(e.target.value || "1", 10));
-                    const s = stages[mStageIdx];
-                    const rMaxLocal =
-                      s?.type === "po"
-                        ? Math.max(1, Number(s.config?.maxRounds || 1))
-                        : Math.max(1, Math.round(Math.log2(nextPow2(s?.config?.drawSize || 2))));
-                    setMRound(Math.min(v, rMaxLocal));
-                    setMTIndex(1);
-                  }}
-                  sx={{ width: 140 }}
-                  helperText={`Tối đa V${rMax}`}
-                />
-                <TextField
-                  size="small"
-                  label={`T (1..${mPairsForRound})`}
-                  type="number"
-                  value={mTIndex}
-                  onChange={(e) =>
-                    setMTIndex(
-                      Math.max(1, Math.min(mPairsForRound, parseInt(e.target.value || "1", 10)))
-                    )
-                  }
-                  sx={{ width: 160 }}
-                />
-              </Stack>
-            </Stack>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Huỷ</Button>
-        <Button
-          variant="contained"
-          onClick={() => {
-            handlePick();
-            onClose();
-          }}
-          disabled={!canPick()}
-        >
-          Chọn
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-SeedPickerDialog.propTypes = {
-  open: PropTypes.bool.isRequired,
-  onClose: PropTypes.func.isRequired,
-  onPick: PropTypes.func.isRequired,
-  stages: PropTypes.array.isRequired,
-  currentStageIndex: PropTypes.number.isRequired,
-};
-
-/* ========================= Main Page ========================= */
-/* ======================= XEM SƠ ĐỒ DỰ KIẾN (CHỈ XEM) =======================
-   Sơ đồ BAN ĐẦU (trước bốc thăm) của Vòng bảng + Play-Off — CHỈ HIỂN THỊ,
-   không đọc/ghi gì. Dùng đúng bộ dựng sơ đồ của trang: buildPoRoundsFromPlan
-   (nhãn "Đội n" / "L-V?-T?" / BYE) + react-brackets, giống hệt sơ đồ KO. */
-function StagePreviewDialog({
-  open,
-  onClose,
-  includeGroup,
-  groupSizes,
-  includePO,
-  poPlan,
-}) {
-  // PO: dựng rounds y hệt sơ đồ lúc tạo mới (V1: Đội 1-2, 3-4…; V2+: L-V?-T?)
-  const poRounds =
-    includePO && Number(poPlan?.drawSize) >= 2
-      ? buildPoRoundsFromPlan(poPlan, 1, includeGroup ? 2 : 1)
-      : [];
-
-  // Vòng bảng: đánh số "Đội n" XUYÊN các bảng, giống preview lúc tạo mới
-  const sizes = includeGroup && Array.isArray(groupSizes) ? groupSizes : [];
-  let groupStart = 1;
-  const groups = sizes.map((sz, i) => {
-    const size = Math.max(0, Number(sz) || 0);
-    const start = groupStart;
-    groupStart += size;
-    return {
-      code:
-        String.fromCharCode(65 + (i % 26)) +
-        (i >= 26 ? Math.floor(i / 26) : ""),
-      size,
-      names: Array.from({ length: size }, (_, j) => `Đội ${start + j}`),
-    };
-  });
-
-  // Seed chỉ-xem theo đúng khung react-brackets (nhìn giống sơ đồ KO)
-  const renderViewOnlySeed = ({ seed, breakpoint }) => (
-    <Seed mobileBreakpoint={breakpoint} style={{ fontSize: 13 }}>
-      <SeedItem>
-        <div>
-          <SeedTeam>{seed?.teams?.[0]?.name || "—"}</SeedTeam>
-          <SeedTeam>{seed?.teams?.[1]?.name || "—"}</SeedTeam>
-        </div>
-      </SeedItem>
-    </Seed>
-  );
-
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="xl" fullWidth>
-      <DialogTitle>Sơ đồ dự kiến (trước bốc thăm) — chỉ xem</DialogTitle>
-      <DialogContent dividers>
-        {!groups.length && !poRounds.length && (
-          <Typography color="text.secondary">
-            Chưa bật Vòng bảng hoặc Play-Off nên chưa có sơ đồ để xem.
-          </Typography>
-        )}
-
-        {groups.length > 0 && (
-          <Box sx={{ mb: poRounds.length ? 3 : 0 }}>
-            <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1 }}>
-              Vòng bảng • {groups.length} bảng •{" "}
-              {groups.reduce((s, g) => s + g.size, 0)} đội
-            </Typography>
-            <Stack gap={2}>
-              {groups.map((g) => (
-                <Paper key={g.code} variant="outlined" sx={{ p: 1.5 }}>
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={1}
-                    sx={{ mb: 1 }}
-                  >
-                    <Chip size="small" color="primary" label={`Bảng ${g.code}`} />
-                    <Typography variant="body2" color="text.secondary">
-                      {g.size} đội • {RR_MATCHES(g.size)} trận vòng tròn
-                    </Typography>
-                  </Stack>
-                  <Stack direction="row" flexWrap="wrap" gap={0.75}>
-                    {g.names.map((nm) => (
-                      <Chip key={nm} size="small" variant="outlined" label={nm} />
-                    ))}
-                  </Stack>
-                </Paper>
-              ))}
-            </Stack>
-          </Box>
-        )}
-
-        {poRounds.length > 0 && (
-          <Box>
-            <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1 }}>
-              Play-Off • {Number(poPlan?.drawSize) || 0} đội
-            </Typography>
-            <Box sx={{ overflowX: "auto", pb: 1 }}>
-              <Bracket
-                rounds={poRounds}
-                renderSeedComponent={renderViewOnlySeed}
-                mobileBreakpoint={0}
-              />
-            </Box>
-          </Box>
-        )}
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-
-StagePreviewDialog.propTypes = {
-  open: PropTypes.bool.isRequired,
-  onClose: PropTypes.func.isRequired,
-  includeGroup: PropTypes.bool,
-  groupSizes: PropTypes.arrayOf(PropTypes.number),
-  includePO: PropTypes.bool,
-  poPlan: PropTypes.shape({
-    drawSize: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    maxRounds: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    seeds: PropTypes.array,
-  }),
-};
-
-StagePreviewDialog.defaultProps = {
-  includeGroup: false,
-  groupSizes: [],
-  includePO: false,
-  poPlan: null,
-};
-
 export default function TournamentBlueprintPage() {
   const { id: tournamentId } = useParams();
   const navigate = useNavigate();
@@ -2057,8 +799,13 @@ export default function TournamentBlueprintPage() {
 
   // Cập nhật plan (PUT /plan)
   const [updateTournamentPlan, { isLoading: savingDraft }] = useUpdateTournamentPlanMutation();
-  const [activeStep, setActiveStep] = useState(0);
-  const [tab, setTab] = useState("manual");
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [rebuildAsk, setRebuildAsk] = useState(false);
+  const [stageKey, setStageKey] = useState("ko"); // chặng đang chỉnh: groups | po | ko
+  const [begun, setBegun] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
+  const [seatAt, setSeatAt] = useState(null); // { id, anchor }
+  const [methodAnchor, setMethodAnchor] = useState(null);
 
   // ===== Auto (OpenAI) =====
   const [askingAI, setAskingAI] = useState(false);
@@ -2078,7 +825,6 @@ export default function TournamentBlueprintPage() {
   // Lấy danh sách đội đăng ký của giải & đếm đội đã thanh toán
   const {
     data: registrations,
-    isLoading: loadingRegs,
     isError: regsError,
   } = useGetRegistrationsQuery(tournamentId); // truyền đúng params slice của bạn
 
@@ -2104,12 +850,11 @@ export default function TournamentBlueprintPage() {
   const [commitTournamentPlan, { isLoading: committing }] = useCommitTournamentPlanMutation();
   const [rebuildKnockoutBracket, { isLoading: rebuildingKnockout }] =
     useRebuildKnockoutBracketMutation();
-  const [aiPlan, setAiPlan] = useState(null);
 
   // PO defaults (non-2^n)
   const [poPlan, setPoPlan] = useState({
     drawSize: 8,
-    maxRounds: 1,
+    maxRounds: 2,
     seeds: [],
   });
 
@@ -2117,8 +862,6 @@ export default function TournamentBlueprintPage() {
   const [koPlan, setKoPlan] = useState(() =>
     buildKoPlanState({ drawSize: 16, seeds: [], format: KO_FORMAT_SINGLE })
   );
-  const [koDrawSizeInput, setKoDrawSizeInput] = useState("16");
-  const [koDrawSizeInputFocused, setKoDrawSizeInputFocused] = useState(false);
   const setKoPlanState = (nextOrUpdater) => {
     setKoPlan((prev) => {
       const next =
@@ -2128,9 +871,6 @@ export default function TournamentBlueprintPage() {
   };
   const koIsDoubleElim = normalizeKoFormat(koPlan?.format) === KO_FORMAT_DOUBLE;
   const koConfiguredDrawSize = getKoConfiguredDrawSize(koPlan);
-  const koDrawSize = getKoDrawSize(koPlan);
-  const koFirstRoundPairs = Math.max(1, koDrawSize / 2);
-  const koDoubleElimStartDrawSize = koIsDoubleElim ? getDoubleElimStartDrawSize(koPlan) : 0;
   const koStartRoundKey = koIsDoubleElim
     ? clampDoubleElimStartRoundKey(koPlan?.doubleElim?.startRoundKey, koConfiguredDrawSize)
     : null;
@@ -2138,29 +878,6 @@ export default function TournamentBlueprintPage() {
     () => buildDoubleElimStartRoundOptions(koConfiguredDrawSize),
     [koConfiguredDrawSize]
   );
-  const koStartRoundLabel = koIsDoubleElim ? getKoStartRoundLabel(koStartRoundKey) : "";
-  const koLosersOpeningPairs = koIsDoubleElim
-    ? Math.max(1, koDoubleElimStartDrawSize / 4)
-    : 0;
-  const koDrawSizeError = useMemo(() => {
-    const raw = String(koDrawSizeInput || "").trim();
-    const minDrawSize = getKoMinDrawSize(koPlan?.format);
-    if (!raw) return "Hãy nhập KO drawSize.";
-    if (!/^\d+$/.test(raw)) return "KO drawSize chỉ nhận số nguyên dương.";
-    const parsed = Number(raw);
-    if (parsed < minDrawSize) {
-      return `KO drawSize tối thiểu là ${minDrawSize}.`;
-    }
-    if (nextPow2(parsed) !== parsed) {
-      return "KO drawSize phải là lũy thừa của 2, ví dụ 4, 8, 16, 32.";
-    }
-    return "";
-  }, [koDrawSizeInput, koPlan?.format]);
-
-  useEffect(() => {
-    if (koDrawSizeInputFocused) return;
-    setKoDrawSizeInput(String(koPlan?.drawSize ?? ""));
-  }, [koPlan?.drawSize, koDrawSizeInputFocused]);
 
   // ===== Rules per stage (có CAP) =====
   const [groupRules, setGroupRules] = useState(DEFAULT_RULES);
@@ -2193,15 +910,7 @@ export default function TournamentBlueprintPage() {
   const [koThirdPlace, setKoThirdPlace] = useState(false);
 
   // Prefill flags
-  const [allowOverwrite, setAllowOverwrite] = useState(false);
   const prefillOnceRef = useRef(false);
-
-  // Chọn kiểu đổ KO theo nguồn
-  const [group2KOMethod, setGroup2KOMethod] = useState("late"); // late | default | cross | shift | random
-  const [po2KOMethod, setPo2KOMethod] = useState("late"); // late|default|cross|shift|random|lateFirst|interleave|pairSplit|snake|v1v2|v1ByeFirst|v1ByeBalanced|tierCascade|ladder|ladderReverse
-
-  // Xem sơ đồ dự kiến (Vòng bảng / PO) — chỉ xem, không đụng dữ liệu
-  const [structPreviewOpen, setStructPreviewOpen] = useState(false);
 
   // Khi đổi số vòng PO thì sync mảng rule
   useEffect(() => {
@@ -2335,11 +1044,6 @@ export default function TournamentBlueprintPage() {
     );
   }, [includeGroup, groupCount]);
 
-  useEffect(() => {
-    // Đổi tổng đội → reset extras để tránh overflow
-    setGroupExtras((prev) => prev.map(() => 0));
-  }, [groupTotal]);
-
   const groupRemainder = useMemo(() => {
     if (!includeGroup || groupCount <= 0) return 0;
     const total = Math.max(0, Number(groupTotal) || 0);
@@ -2422,7 +1126,7 @@ export default function TournamentBlueprintPage() {
   const { impact, impactError, loadingImpact, refreshImpact, setImpact } = useBlueprintImpact({
     tournamentId,
     planPayload,
-    enabled: activeStep === 2,
+    enabled: applyOpen,
   });
 
   // computed stages (UI preview only)
@@ -2483,277 +1187,33 @@ export default function TournamentBlueprintPage() {
     planPayload,
   ]);
 
-  // seed picker state
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerTarget, setPickerTarget] = useState(null); // { stageIdx, pair, slot }
-
-  const openPicker = (stageIdx, pair, slot) => {
-    setPickerTarget({ stageIdx, pair, slot });
-    setPickerOpen(true);
-  };
-
-  const putSeed = (stageIdx, pair, slot, seedObj) => {
-    const stage = stages[stageIdx];
-    if (!stage || (stage.type !== "po" && stage.type !== "ko")) return;
-    const setPlan = stage.type === "po" ? setPoPlan : setKoPlanState;
-
-    setPlan((prev) => {
-      const cur = { ...prev };
-      let firstPairs = 1;
-      if (stage.type === "po") {
-        firstPairs = Math.max(1, Math.ceil((cur.drawSize || 0) / 2));
-      } else {
-        const size = getKoDrawSize(cur);
-        firstPairs = size / 2;
-      }
-      const list = [...(cur.seeds || [])];
-      const idx = list.findIndex((s) => Number(s.pair) === pair);
-      if (idx >= 0) {
-        const it = { ...list[idx] };
-        it[slot] = seedObj;
-        list[idx] = it;
-      } else {
-        const it = { pair, A: null, B: null };
-        it[slot] = seedObj;
-        list.push(it);
-      }
-      const cleaned = list
-        .filter((s) => Number(s.pair) >= 1 && Number(s.pair) <= firstPairs)
-        .sort((a, b) => Number(a.pair) - Number(b.pair));
-      return { ...cur, seeds: cleaned };
-    });
-  };
-
-  const renderEditableBracket = (stageIdx) => {
-    const stage = stages[stageIdx];
-    const renderSeedNode = ({ seed, Wrapper = Seed }) => {
-      const A = seed?.teams?.[0];
-      const B = seed?.teams?.[1];
-      const pair = A?.__pair || B?.__pair;
-      const seedCode = seed?.id || "";
-      if (!pair) {
-        return (
-          <Wrapper mobileBreakpoint={0}>
-            <SeedItem data-seed-id={seedCode || undefined}>
-              <div style={{ display: "grid", gap: 4 }}>
-                {seedCode ? (
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "var(--dp-sub)" }}>
-                    {seedCode}
-                  </div>
-                ) : null}
-                <SeedTeam data-seed-team="A">{A?.name || "—"}</SeedTeam>
-                <SeedTeam data-seed-team="B">{B?.name || "—"}</SeedTeam>
-              </div>
-            </SeedItem>
-          </Wrapper>
-        );
-      }
-      return (
-        <Wrapper mobileBreakpoint={0}>
-          <SeedItem data-seed-id={seedCode || undefined}>
-            <div style={{ display: "grid", gap: 4 }}>
-              {seedCode ? (
-                <div style={{ fontSize: 11, fontWeight: 700, color: "var(--dp-sub)" }}>
-                  {seedCode}
-                </div>
-              ) : null}
-              <SeedTeam data-seed-team="A">
-                <Button size="small" variant="text" onClick={() => openPicker(stageIdx, pair, "A")}>
-                  {A?.name || "—"}
-                </Button>
-              </SeedTeam>
-              <SeedTeam data-seed-team="B">
-                <Button size="small" variant="text" onClick={() => openPicker(stageIdx, pair, "B")}>
-                  {B?.name || "—"}
-                </Button>
-              </SeedTeam>
-            </div>
-          </SeedItem>
-        </Wrapper>
-      );
-    };
-
-    // Đếm số "vòng hiển thị" trước stage hiện tại
-    const renderSeedComponent = ({ seed }) => renderSeedNode({ seed });
-    const renderStandaloneSeedCard = (seed) => <StaticPreviewSeedCard seed={seed} />;
-    const renderDoubleElimPreviewLayout = () => {
-      const preview = buildDoubleElimPreviewFromPlan(koPlan, baseRound);
-      const baseRuleLabel = ruleSummary(normalizeRulesForState(koRules, DEFAULT_RULES));
-      const grandFinalRuleLabel = ruleSummary(
-        normalizeRulesForState(koFinalOverride ? koFinalRules : koRules, DEFAULT_RULES)
-      );
-      return (
-        <DoubleElimPreviewLayout
-          preview={preview}
-          baseRuleLabel={baseRuleLabel}
-          grandFinalRuleLabel={grandFinalRuleLabel}
-          renderSeedComponent={renderSeedComponent}
-          renderStandaloneSeedCard={renderStandaloneSeedCard}
-        />
-      );
-    };
-
-    const roundsBefore = (() => {
-      let count = 0;
-      // Nếu có vòng bảng trước -> +1
-      const hasGroupBefore = stages.slice(0, stageIdx).some((s) => s.type === "group");
-      if (hasGroupBefore) count += 1;
-
-      // Nếu có PO trước -> +maxRounds của PO (nếu có nhiều PO, cộng tất)
-      stages.slice(0, stageIdx).forEach((s) => {
-        if (s.type === "po") {
-          const N = Number(s.config?.drawSize || 0);
-          const maxR = Math.max(1, Math.min(maxPoRoundsFor(N), Number(s.config?.maxRounds || 1)));
-          count += maxR;
-        }
-      });
-
-      return count;
-    })();
-
-    const baseRound = 1 + roundsBefore; // vòng hiển thị đầu tiên của stage này
-
-    if (stage.type === "po") {
-      const rounds = buildPoRoundsFromPlan(poPlan, stageIdx + 1, baseRound);
-      return (
-        <Bracket
-          rounds={rounds}
-          renderSeedComponent={renderSeedComponent}
-          mobileBreakpoint={0}
-        />
-      );
-    }
-
-    // KO
-    if (normalizeKoFormat(koPlan?.format) === KO_FORMAT_DOUBLE) {
-      return renderDoubleElimPreviewLayout();
-    }
-
-    const rounds = buildRoundsFromPlan(koPlan, stageIdx + 1, baseRound);
-    return (
-      <Bracket
-        rounds={rounds}
-        renderSeedComponent={renderSeedComponent}
-        mobileBreakpoint={0}
-      />
-    );
-  };
-
-  // gọi OpenAI backend: /plan/suggest
-  const askOpenAI = async () => {
+  const askAI = async (modeHint) => {
     try {
       setAskingAI(true);
-      if (loadingRegs) {
-        toast.info("Đang lấy danh sách đội đã thanh toán…");
-      }
       if (regsError) {
         toast.error("Không lấy được danh sách đăng ký.");
         return;
       }
-      const body = {
-        paidCount: Math.max(0, Number(paidCount) || 0),
-        modeHint: includeGroup ? "group" : includePO ? "po" : "auto",
-      };
       const resp = await suggestTournamentPlan({
         tournamentId,
-        body,
+        body: { paidCount: Math.max(0, Number(paidCount) || 0), modeHint },
       }).unwrap();
-      const plan = planWithLateRematch(resp?.plan ?? resp);
-      setAiPlan(plan);
-      applyPlanToManual(plan);
-      toast.success("Đã hỏi AI và nhận đề xuất + seed!");
-      setTab("auto");
+      applyPlanToManual(planWithLateRematch(resp?.plan ?? resp));
+      setBegun(true);
+      setStartOpen(false);
+      setStageKey("ko");
+      toast.success("AI đã dựng xong sơ đồ. Không ưng thì bấm Hoàn tác.");
     } catch (e) {
-      toast.error(e.message || "Gợi ý tự động lỗi.");
+      toast.error(e?.data?.message || e?.message || "AI chưa gợi ý được, bạn thử lại nhé.");
     } finally {
       setAskingAI(false);
-    }
-  };
-
-  const commitAIPlan = async () => {
-    if (!aiPlan?.ko && !aiPlan?.groups && !aiPlan?.po) {
-      toast.info("Chưa có đề xuất để xem tác động.");
-      return;
-    }
-    setTab("manual");
-    setActiveStep(2);
-    try {
-      await refreshImpact(planPayload);
-    } catch {
-      // error surfaced by publish step
-    }
-    return;
-    try {
-      if (!aiPlan?.ko && !aiPlan?.groups && !aiPlan?.po) {
-        toast.info("Chưa có đề xuất để tạo.");
-        return;
-      }
-      const planPayload = {
-        groups: aiPlan.groups
-          ? {
-              count: aiPlan.groups.count,
-              totalTeams: aiPlan.groups.totalTeams,
-              groupSizes: aiPlan.groups.groupSizes,
-              qualifiersPerGroup: aiPlan.groups.qualifiersPerGroup || groupTopN || 2,
-              rules: aiPlan.groups.rules || normalizeRulesForState(groupRules),
-            }
-          : null,
-        po: aiPlan.po
-          ? {
-              drawSize: aiPlan.po.drawSize,
-              maxRounds: Math.max(1, Number(aiPlan.po.maxRounds || 1)),
-              seeds: aiPlan.po.seeds || [],
-              rules: aiPlan.po.rules || normalizeRulesForState(poRules, DEFAULT_PO_RULES),
-              // ✅ nếu AI trả roundRules thì gửi lên
-              roundRules: Array.isArray(aiPlan.po.roundRules)
-                ? aiPlan.po.roundRules.map((r) => normalizeRulesForState(r, DEFAULT_PO_RULES))
-                : undefined,
-            }
-          : null,
-        ko: aiPlan.ko
-          ? {
-              drawSize: aiPlan.ko.drawSize,
-              seeds: aiPlan.ko.seeds || [],
-              rules: aiPlan.ko.rules || normalizeRulesForState(koRules, DEFAULT_RULES),
-              semiRules:
-                aiPlan.ko.semiRules ||
-                (koSemiOverride ? normalizeRulesForState(koSemiRules, DEFAULT_RULES) : null),
-              finalRules:
-                aiPlan.ko.finalRules ||
-                (koFinalOverride ? normalizeRulesForState(koFinalRules, DEFAULT_RULES) : null),
-              thirdPlace: aiPlan.ko.thirdPlace ?? koThirdPlace,
-            }
-          : null,
-      };
-
-      // 1) Lưu plan server-side (để quay lại trang vẫn có cấu hình)
-      await updateTournamentPlan({
-        tournamentId,
-        body: planPayload,
-      }).unwrap();
-
-      // 2) Commit brackets (gửi kèm planPayload để tương thích BE cũ)
-      await commitTournamentPlan({
-        tournamentId,
-        body: {
-          ...planPayload,
-          ...(allowOverwrite ? { force: true } : {}),
-        },
-      }).unwrap();
-
-      toast.success(
-        allowOverwrite ? "Đã ghi đè & tạo lại sơ đồ!" : "Đã tạo sơ đồ theo đề xuất AI!"
-      );
-      navigate(`/admin/tournaments/${tournamentId}/brackets`);
-    } catch (e) {
-      toast.error(e?.data?.message || e?.error || "Tạo sơ đồ thất bại.");
     }
   };
 
   /* ===== Đổ KO từ PO (nhiều kiểu) ===== */
   const prefillKOfromPO = (method = "default") => {
     const poIdx = stages.findIndex((s) => s.type === "po");
-    if (poIdx < 0) return toast.info("Chưa bật PO để đổ seed sang KO");
+    if (poIdx < 0) return toast.info("Chưa bật playoff nên chưa có đội để xếp.");
 
     const qualifiers = computePoQualifiers(poPlan, poIdx); // linear W-Vr-Ti (r↑, i↑)
 
@@ -2772,13 +1232,6 @@ export default function TournamentBlueprintPage() {
       const capacity = firstPairs * 2;
       const poN = Number(poPlan?.drawSize || 0);
 
-      // ====== Mặc định: đội đã gặp nhau ở playoff (hoặc cùng bảng trước đó) gặp lại muộn nhất ======
-      if (method === "late") {
-        const pairs = lateRematchPairs(qualifiers, size, poPlan?.seeds || []);
-        toast.success("Đã đổ seed từ PO: đội đã gặp nhau gặp lại muộn nhất có thể");
-        return { ...prev, drawSize: size, seeds: pairs };
-      }
-
       // ====== Option: V1 vs V2+ (đầu–cuối, tránh tái đấu) ======
       if (method === "v1v2") {
         // mạnh: chỉ V1
@@ -2792,7 +1245,6 @@ export default function TournamentBlueprintPage() {
           }
 
         const pairs = buildPairsStrongWeakNoRematch(strong, weak, firstPairs, poN);
-        toast.success("Đã đổ seed: V1 vs V2+ (đầu–cuối, tránh tái đấu)");
         return { ...prev, drawSize: size, seeds: pairs };
       }
 
@@ -2893,7 +1345,6 @@ export default function TournamentBlueprintPage() {
 
         const finalPairs = fixDoubleByes(resultPairs);
 
-        toast.success("Đã đổ seed: Ladder (giữ dáng + tránh tái đấu tối đa)");
         return { drawSize: size, seeds: finalPairs };
       }
 
@@ -3002,7 +1453,6 @@ export default function TournamentBlueprintPage() {
 
         const finalPairs = fixDoubleByes(resultPairs);
 
-        toast.success("Đã đổ seed: Ladder NGƯỢC (tránh tái đấu, ghép xa nhất)");
         return { drawSize: size, seeds: finalPairs };
       }
 
@@ -3064,12 +1514,10 @@ export default function TournamentBlueprintPage() {
         };
 
         // V1 dư (ngoài suất BYE) → ghép đối thủ yếu
-        let v1Fighting = 0;
         for (let rank = byeForV1 + 1; rank <= S; rank++) {
           const p = resultPairs[pairIndexForRank(rank) - 1];
           const opp = pickOpponent(p.A);
           p.B = opp || BYE;
-          if (opp && !isBye(opp)) v1Fighting++;
         }
 
         // Các cặp trống còn lại (không có V1): đổ nốt weak. Nếu còn dư suất BYE
@@ -3083,13 +1531,6 @@ export default function TournamentBlueprintPage() {
         }
 
         const finalPairs = fixDoubleByes(resultPairs);
-        const label =
-          method === "v1ByeBalanced"
-            ? "V1 ưu tiên BYE + gặp đối yếu nhất"
-            : "V1 ưu tiên BYE (thừa mới gặp V2+)";
-        toast.success(
-          `Đã đổ seed: ${label} • ${byeForV1} V1 gặp BYE, ${v1Fighting} V1 phải đánh V2+`
-        );
         return { ...prev, drawSize: size, seeds: finalPairs };
       }
 
@@ -3239,9 +1680,6 @@ export default function TournamentBlueprintPage() {
         }
 
         const finalPairs = fixDoubleByes(resultPairs);
-        toast.success(
-          `Đã đổ seed: Bảo toàn theo tầng (V1>V2>…) • ${byeTeams.length} đội mạnh nhất gặp BYE • đã rải tránh tái đấu V1`
-        );
         return { ...prev, drawSize: size, seeds: finalPairs };
       }
 
@@ -3296,8 +1734,6 @@ export default function TournamentBlueprintPage() {
         pairingMethod,
         String(tournamentId || "pt")
       );
-      const used = Math.min(capacity, linear.length);
-      toast.success(`Đã đổ ${used}/${capacity} seed từ PO sang KO • Kiểu: ${method.toUpperCase()}`);
       return { ...prev, drawSize: size, seeds: pairs };
     });
   };
@@ -3305,7 +1741,7 @@ export default function TournamentBlueprintPage() {
   /* ===== Đổ KO từ Vòng bảng (nhiều kiểu) ===== */
   const prefillKOfromGroups = (method = "default") => {
     const gIdx = stages.findIndex((s) => s.type === "group");
-    if (gIdx < 0) return toast.info("Chưa bật vòng bảng để đổ seed sang KO");
+    if (gIdx < 0) return toast.info("Chưa bật vòng bảng nên chưa có đội để xếp.");
 
     const seedKey = String(tournamentId || "pt");
     const groupStage = stages[gIdx];
@@ -3320,12 +1756,6 @@ export default function TournamentBlueprintPage() {
       const winners = ranks[0] || [];
       const runners = ranks[1] || [];
       const othersFlat = ranks.slice(2).flat() || [];
-
-      // Mặc định: hai đội cùng bảng gặp lại muộn nhất
-      if (method === "late") {
-        toast.success("Đã đổ seed từ Vòng bảng: đội cùng bảng gặp lại muộn nhất có thể");
-        return { drawSize: size, seeds: lateRematchPairs(ranks.flat(), size) };
-      }
 
       let linear = []; // sẽ đưa vào arrangeLinearIntoKO
 
@@ -3375,8 +1805,7 @@ export default function TournamentBlueprintPage() {
       } else if (method === "pot") {
           const size = getKoDrawSize(koPlan);
           const firstPairs = size / 2;
-          const capacity = firstPairs * 2;
-
+  
         const W = seededShuffle(Array.isArray(winners) ? winners : [], seedKey + "_potW");
         const R = seededShuffle(Array.isArray(runners) ? runners : [], seedKey + "_potR");
 
@@ -3387,7 +1816,7 @@ export default function TournamentBlueprintPage() {
           startTransition(() => {
             setKoPlanState((prev) => ({ ...prev, drawSize: size, seeds: pairs }));
           });
-          toast.info("‘Rút pot’ cần tối thiểu Top 2/bảng. Đã dùng cách mặc định theo thứ hạng.");
+          toast.info("Kiểu này cần mỗi bảng lấy ít nhất 2 đội, nên đã xếp theo thứ hạng.");
           return;
         }
 
@@ -3437,11 +1866,9 @@ export default function TournamentBlueprintPage() {
         startTransition(() => {
           setKoPlanState((prev) => ({ ...prev, drawSize: size, seeds: pairs }));
         });
-        toast.success("Đã đổ seed: Rút pot (1 vs 2, tránh cùng bảng)");
       } else if (method === "strongWeak") {
         const size = getKoDrawSize(prev);
         const firstPairs = size / 2;
-        const capacity = firstPairs * 2;
 
         // các “pot” theo hạng: ranks[0] = Top1 (mạnh), ranks[1] = Top2 (yếu hơn), ...
         const winners = (ranks[0] || []).slice(); // Top1
@@ -3580,7 +2007,6 @@ export default function TournamentBlueprintPage() {
         }
 
         const finalPairs = fixDoubleByes(result);
-        toast.success("Đã đổ seed: Mạnh–Yếu (tránh cùng bảng & phân tán gặp sớm)");
         return { drawSize: size, seeds: finalPairs };
       } else if (method === "antiSameGroup") {
         // Greedy để tránh cùng bảng tối đa
@@ -3604,7 +2030,7 @@ export default function TournamentBlueprintPage() {
         const all = ranks.flat();
 
         if (!all.length) {
-          toast.info("Không có seed từ vòng bảng để đổ.");
+          toast.info("Vòng bảng chưa có đội đi tiếp để xếp.");
           return { drawSize: size, seeds: [] };
         }
 
@@ -3695,13 +2121,7 @@ export default function TournamentBlueprintPage() {
         }
 
         const pairs = arrangeLinearIntoKO(linearSW, firstPairs, "default", seedKey);
-        const usedCount = Math.min(capacity, linearSW.length);
 
-        toast.success(
-          `Đã đổ ${usedCount}/${
-            groups.length * N
-          } seed từ Vòng bảng sang KO • Kiểu: Mạnh–Yếu xa nhất`
-        );
         return { drawSize: size, seeds: pairs };
       } else {
         // default – theo khối hạng
@@ -3710,13 +2130,7 @@ export default function TournamentBlueprintPage() {
 
       // Pair và đệm BYE theo sức chứa KO
       const pairs = arrangeLinearIntoKO(linear, firstPairs, "default", seedKey);
-      const used = Math.min(capacity, linear.length);
 
-      toast.success(
-        `Đã đổ ${used}/${
-          groups.length * N
-        } seed từ Vòng bảng sang KO • Kiểu: ${method.toUpperCase()}`
-      );
       return { drawSize: size, seeds: pairs };
     });
   };
@@ -3852,7 +2266,6 @@ export default function TournamentBlueprintPage() {
       }
     }
 
-    setTab("manual");
   };
 
   // Prefill từ plan đã lưu (ưu tiên hơn việc đoán từ brackets)
@@ -3876,10 +2289,6 @@ export default function TournamentBlueprintPage() {
     }
   }, [loadingBrackets, existingBrackets]);
 
-  const stageCardMap = useMemo(
-    () => Object.fromEntries(stageCards.map((stage) => [stage.key, stage])),
-    [stageCards]
-  );
   const tournamentNameDisplayMode = useMemo(
     () => getTournamentNameDisplayMode(tournament),
     [tournament]
@@ -3909,6 +2318,18 @@ export default function TournamentBlueprintPage() {
       };
     });
   }, [existingBrackets, tournament?.eventType, tournamentNameDisplayMode]);
+  // suất đã gán đội cụ thể: sơ đồ chỉ lưu mã đăng ký, vẽ thì phải ra tên đội
+  const teamNames = useMemo(() => {
+    const list = Array.isArray(registrations) ? registrations : registrations?.items || [];
+    return new Map(
+      list.map((reg) => [
+        String(reg?._id),
+        getTournamentTeamName(reg, tournament?.eventType, tournamentNameDisplayMode, {
+          fallback: "",
+        }),
+      ])
+    );
+  }, [registrations, tournament?.eventType, tournamentNameDisplayMode]);
   const groupRuntime = stageRuntimeMap.groups;
   const poRuntime = stageRuntimeMap.po;
   const koRuntime = stageRuntimeMap.ko;
@@ -3928,15 +2349,9 @@ export default function TournamentBlueprintPage() {
     existingKoBracket?.publishedBracketId ||
     existingKoBracket?._id ||
     "";
-  const lockPreviousStageSizeForKoRebuild = !!existingKoBracketId;
-  const lockPoSizeForKoRebuild = lockPreviousStageSizeForKoRebuild && includePO;
-  const lockGroupSizeForKoRebuild =
-    lockPreviousStageSizeForKoRebuild && includeGroup;
   const lockPreviousStageLayoutForKoRebuild = !!existingKoBracketId;
   const hasLockedStages = stageCards.some((stage) => stage.runtime?.locked);
   const openBracketAdmin = () => navigate(`/admin/tournaments/${tournamentId}/brackets`);
-  const wizardSteps = ["Tổng quan", "Thiết kế", "Kiểm tra tác động"];
-
   const saveDraft = async (nextPayload = planPayload, options = {}) => {
     const { silent = false } = options;
     try {
@@ -3944,8 +2359,9 @@ export default function TournamentBlueprintPage() {
         tournamentId,
         body: nextPayload,
       }).unwrap();
+      setSavedKey(JSON.stringify(nextPayload));
       if (!silent) {
-        toast.success("Đã lưu bản nháp blueprint.");
+        toast.success("Đã lưu nháp. Giải đang chạy chưa thay đổi gì.");
       }
       return true;
     } catch (e) {
@@ -3956,30 +2372,15 @@ export default function TournamentBlueprintPage() {
 
   const handleRebuildPublishedKnockout = async () => {
     if (!existingKoBracketId) {
-      toast.error("Chưa tìm thấy bracket knockout đã publish để tạo lại.");
+      toast.error("Chưa thấy vòng loại trực tiếp nào trong giải để dựng lại.");
       return;
     }
     if (koIsDoubleElim) {
-      toast.error("Chức năng này hiện chỉ áp dụng cho knockout loại trực tiếp.");
+      toast.error("Chỉ dựng lại riêng được vòng loại trực tiếp một lần thua.");
       return;
     }
-    if (koDrawSizeError) {
-      toast.error(koDrawSizeError);
-      return;
-    }
-
-    const size = Number(koPlan?.drawSize || 0);
-    if (!Number.isInteger(size) || size < 2 || nextPow2(size) !== size) {
-      toast.error("KO drawSize phải là lũy thừa của 2.");
-      return;
-    }
-
-    const ok = window.confirm(
-      `Tạo lại sơ đồ knockout đã publish thành ${size} đội?\n` +
-        "Thao tác này chỉ xoá và dựng lại các trận trong vòng knockout. " +
-        "Vòng trước knockout giữ nguyên, sau đó vẫn đổ seed/fill từ vòng trước như bình thường."
-    );
-    if (!ok) return;
+    const size = koConfiguredDrawSize;
+    setRebuildAsk(false);
 
     try {
       const normalizedKo = planPayload?.ko || normalizeSeedsKO(koPlan);
@@ -3999,23 +2400,14 @@ export default function TournamentBlueprintPage() {
       }).unwrap();
 
       await refetchBrackets();
-      if (activeStep === 2) {
+      if (applyOpen) {
         refreshImpact(planPayload).catch(() => {});
       }
       toast.success(
-        `Đã tạo lại sơ đồ knockout ${result?.drawSize || size} đội (${result?.created || 0} trận).`
+        `Đã dựng lại vòng loại trực tiếp ${result?.drawSize || size} suất (${result?.created || 0} trận).`
       );
     } catch (e) {
-      toast.error(e?.data?.message || e?.error || "Tạo lại sơ đồ knockout thất bại.");
-    }
-  };
-
-  const goToImpactStep = async () => {
-    setActiveStep(2);
-    try {
-      await refreshImpact(planPayload);
-    } catch {
-      // error surfaced by publish step
+      toast.error(e?.data?.message || e?.error || "Chưa dựng lại được vòng loại trực tiếp.");
     }
   };
 
@@ -4034,16 +2426,16 @@ export default function TournamentBlueprintPage() {
       if (result?.syncWarning) {
         toast.info(result.syncWarning);
       }
-      toast.success("Đã thay toàn bộ blueprint.");
+      toast.success("Đã thay toàn bộ sơ đồ.");
       navigate(`/admin/tournaments/${tournamentId}/brackets`);
     } catch (e) {
       if (e?.data?.code === "BLUEPRINT_STAGE_LOCKED") {
-        toast.warning(e?.data?.message || "Không thể thay toàn bộ vì đang có stage đã khóa.");
-        setActiveStep(2);
+        toast.warning(e?.data?.message || "Không thay toàn bộ được vì có vòng đã khoá.");
+        setApplyOpen(true);
         refreshImpact(planPayload).catch(() => {});
         return;
       }
-      toast.error(e?.data?.message || e?.error || "Thay blueprint thất bại.");
+      toast.error(e?.data?.message || e?.error || "Chưa thay được sơ đồ.");
     }
   };
 
@@ -4066,1848 +2458,982 @@ export default function TournamentBlueprintPage() {
       if (result?.syncWarning) {
         toast.info(result.syncWarning);
       }
-      toast.success("Đã áp dụng blueprint cho các stage chưa mở.");
+      toast.success("Đã áp dụng sơ đồ vào giải.");
       navigate(`/admin/tournaments/${tournamentId}/brackets`);
     } catch (e) {
       if (e?.data?.code === "BLUEPRINT_STAGE_LOCKED") {
-        toast.warning(e?.data?.message || "Blueprint đang chạm vào stage đã khóa.");
-        setActiveStep(2);
+        toast.warning(e?.data?.message || "Có thay đổi ở vòng đã khoá.");
+        setApplyOpen(true);
         refreshImpact(planPayload).catch(() => {});
         return;
       }
-      toast.error(e?.data?.message || e?.error || "Áp dụng blueprint thất bại.");
-    }
-    return;
-    try {
-      const hasGroup = includeGroup && groupCount > 0;
-      const total = Math.max(0, Number(groupTotal) || 0);
-      const qpg = Math.max(1, Math.min(Number(groupTopN) || 1, minGroupSize || 1)); // qualifiersPerGroup
-
-      const groupsPayload = hasGroup
-        ? total > 0
-          ? {
-              count: groupCount,
-              totalTeams: total,
-              ...(manualRemainder ? { groupSizes: groupSizes } : {}),
-              qualifiersPerGroup: qpg,
-              rules: normalizeRulesForState(groupRules, DEFAULT_RULES),
-            }
-          : {
-              count: groupCount,
-              size: groupSize,
-              qualifiersPerGroup: qpg,
-              rules: normalizeRulesForState(groupRules, DEFAULT_RULES),
-            }
-        : null;
-
-      const planPayload = {
-        groups: groupsPayload,
-        po: includePO
-          ? {
-              ...normalizeSeedsPO(poPlan),
-              rules: normalizeRulesForState(poRules, DEFAULT_PO_RULES),
-              // ✅ gửi thêm rule từng vòng
-              roundRules: (poRoundRules || []).map((r) =>
-                normalizeRulesForState(r, DEFAULT_PO_RULES)
-              ),
-            }
-          : null,
-        ko: {
-          ...normalizeSeedsKO(koPlan),
-          rules: normalizeRulesForState(koRules, DEFAULT_RULES),
-          semiRules: koSemiOverride ? normalizeRulesForState(koSemiRules, DEFAULT_RULES) : null,
-          finalRules: koFinalOverride ? normalizeRulesForState(koFinalRules, DEFAULT_RULES) : null,
-
-          thirdPlace: koThirdPlace,
-        },
-      };
-
-      // 1) Lưu plan để lần sau vào vẫn có cấu hình
-      await updateTournamentPlan({
-        tournamentId,
-        body: planPayload,
-      }).unwrap();
-
-      // 2) Commit brackets; gửi kèm planPayload để tương thích BE hiện tại
-      await commitTournamentPlan({
-        tournamentId,
-        body: {
-          ...planPayload,
-          ...(hasExisting && allowOverwrite ? { force: true } : {}),
-        },
-      }).unwrap();
-
-      toast.success(allowOverwrite ? "Đã ghi đè & tạo lại sơ đồ!" : "Đã tạo sơ đồ/khung giải!");
-      navigate(`/admin/tournaments/${tournamentId}/brackets`);
-    } catch (e) {
-      toast.error(e?.data?.message || e?.error || "Tạo sơ đồ thất bại.");
+      toast.error(e?.data?.message || e?.error || "Chưa áp dụng được sơ đồ.");
     }
   };
 
-  if (isLoading || loadingBrackets || loadingPlan) {
-    return <Box p={4}>Loading…</Box>;
+  /* ===== Trạng thái chung của trang ===== */
+  const hasExisting = Array.isArray(existingBrackets) && existingBrackets.length > 0;
+  const ready = !(isLoading || loadingBrackets || loadingPlan);
+  const topN = Math.max(1, Math.min(Number(groupTopN) || 1, Math.max(1, minGroupSize || 1)));
+  const poRounds = Math.max(1, Math.min(maxPoRounds(poPlan.drawSize), Number(poPlan.maxRounds) || 1));
+  // bật "tách đội đã gặp nhau" ở bản lưu cũ thì sơ đồ được xếp lại khi lưu: vẽ đúng bản sẽ lưu
+  const shownKo = useMemo(
+    () => ({
+      ...koPlan,
+      drawSize: koConfiguredDrawSize,
+      seeds: koPlan?.avoidRematchBranches ? planPayload.ko.seeds : normalizeSeedsKO(koPlan).seeds,
+    }),
+    [koPlan, koConfiguredDrawSize, planPayload]
+  );
+  const shownPo = useMemo(() => ({ ...poPlan, maxRounds: poRounds }), [poPlan, poRounds]);
+  const structure = { includeGroup, groupCount, topN, includePO, poPlan: shownPo };
+  const spare = manualRemainder ? groupRemainder : 0;
+  const check = useMemo(
+    () =>
+      checkPlan({
+        includeGroup,
+        groupCount,
+        groupSizes,
+        groupRemainder: spare,
+        includePO,
+        poPlan: shownPo,
+        koPlan: shownKo,
+        topN,
+      }),
+    [includeGroup, groupCount, groupSizes, spare, includePO, shownPo, shownKo, topN]
+  );
+
+  const groupLocked = !!groupRuntime?.locked || lockPreviousStageLayoutForKoRebuild;
+  const poLocked = !!poRuntime?.locked || lockPreviousStageLayoutForKoRebuild;
+  const poSeatsLocked = !!poRuntime?.locked;
+  const koLocked = !!koRuntime?.locked && !existingKoBracketId;
+
+  /* ===== Đã lưu hay chưa, hoàn tác ===== */
+  const payloadKey = JSON.stringify(planPayload);
+  const [savedKey, setSavedKey] = useState(null);
+  const past = useRef({ list: [], at: -1, replaying: false });
+  const [, redraw] = useState(0);
+  const loadedPlan = savedPlan?.plan ?? savedPlan;
+  const hasPlan = hasExisting || !!(loadedPlan && (loadedPlan.groups || loadedPlan.po || loadedPlan.ko));
+  useEffect(() => {
+    if (!ready || (!hasPlan && !begun)) return undefined;
+    const timer = setTimeout(() => {
+      const h = past.current;
+      if (h.at < 0) {
+        h.list = [payloadKey];
+        h.at = 0;
+        if (hasPlan) setSavedKey(payloadKey);
+      } else if (h.replaying) {
+        h.list[h.at] = payloadKey;
+        h.replaying = false;
+      } else if (h.list[h.at] !== payloadKey) {
+        h.list = [...h.list.slice(Math.max(0, h.at - 48), h.at + 1), payloadKey];
+        h.at = h.list.length - 1;
+      } else return;
+      redraw((x) => x + 1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [payloadKey, ready, hasPlan, begun]);
+  const travel = (d) => {
+    const h = past.current;
+    const next = h.list[h.at + d];
+    if (!next) return;
+    h.at += d;
+    h.replaying = true;
+    applyPlanToManual(JSON.parse(next));
+    redraw((x) => x + 1);
+  };
+  const travelRef = useRef(travel);
+  travelRef.current = travel;
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) && e.target.type !== "checkbox") return;
+      e.preventDefault();
+      travelRef.current(e.shiftKey ? 1 : -1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const dirty = past.current.at >= 0 && payloadKey !== savedKey;
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const stay = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", stay);
+    return () => window.removeEventListener("beforeunload", stay);
+  }, [dirty]);
+
+  /* ===== Sửa suất ===== */
+  const seedsOf = (stage) => (stage === "po" ? normalizeSeedsPO(shownPo).seeds : shownKo.seeds);
+  const setSeeds = (stage, seeds) =>
+    stage === "po"
+      ? setPoPlan((p) => ({ ...p, seeds }))
+      : setKoPlanState((p) => ({ ...p, seeds, avoidRematchBranches: false }));
+  // chỗ trống của playoff để null cho hiện lại "Đội 1", "Đội 2"…
+  const emptied = (stage, seed) => (isBlank(seed) ? (stage === "po" ? null : BLANK) : seed);
+  const parseSeat = (id) => {
+    const [stage, pair, slot] = id.split(":");
+    return { stage, pair: Number(pair), slot };
+  };
+  const moveSeat = ({ from, seed }, toId) => {
+    if (from === toId) return;
+    if (toId === "tray") {
+      if (from === "tray") return;
+      const a = parseSeat(from);
+      setSeeds(a.stage, putSeat(seedsOf(a.stage), a.pair, a.slot, emptied(a.stage, BLANK)));
+      return;
+    }
+    const b = parseSeat(toId);
+    const seeds = seedsOf(b.stage);
+    const there = readSeat(seeds, b.pair, b.slot);
+    let next = putSeat(seeds, b.pair, b.slot, seed);
+    if (from !== "tray") {
+      const a = parseSeat(from);
+      if (a.stage !== b.stage) return;
+      next = putSeat(next, a.pair, a.slot, emptied(b.stage, there));
+    }
+    setSeeds(b.stage, next);
+  };
+  const seatInfo = seatAt ? parseSeat(seatAt.id) : null;
+  const usedSeats = useMemo(() => {
+    const map = new Map();
+    if (seatInfo)
+      seatsOf(seedsOf(seatInfo.stage)).forEach((x) => {
+        const key = seatKey(x.seed);
+        if (key) map.set(key, x);
+      });
+    return map;
+  }, [seatAt, shownKo, shownPo]);
+  const pickSeat = (seed) => {
+    const at = usedSeats.get(seatKey(seed));
+    if (at) moveSeat({ from: `${seatInfo.stage}:${at.pair}:${at.slot}`, seed: at.seed }, seatAt.id);
+    else
+      setSeeds(
+        seatInfo.stage,
+        putSeat(seedsOf(seatInfo.stage), seatInfo.pair, seatInfo.slot, emptied(seatInfo.stage, seed))
+      );
+    setSeatAt(null);
+  };
+
+  /* ===== Xếp nhánh ===== */
+  const autoKo = (next, current = koConfiguredDrawSize) => {
+    const list = koEntrants(next);
+    // không có vòng trước thì mọi đội vào thẳng sơ đồ: giữ đủ chỗ cho số đội đang có
+    const teamCount = includeGroup
+      ? groupSizes.reduce((a, b) => a + b, 0)
+      : includePO
+      ? Number(poPlan.drawSize) || 0
+      : current;
+    const size = fitDrawSize(list.length || teamCount, current, getKoMinDrawSize(koPlan?.format));
+    return {
+      drawSize: size,
+      seeds: list.length ? lateRematchPairs(list, size, next.poPlan?.seeds || []) : [],
+    };
+  };
+  const keysOf = (seeds) =>
+    seatsOf(seeds)
+      .map((x) => seatKey(x.seed) || (isBlank(x.seed) ? "" : "bye"))
+      .join("|");
+  const applyKo = (ko) => setKoPlanState((p) => ({ ...p, ...ko, avoidRematchBranches: false }));
+  const arrange = (method = "late") => {
+    setMethodAnchor(null);
+    if (!check.entrants.length) {
+      toast.info("Giải đá loại trực tiếp ngay từ đầu, đội sẽ được gán khi bốc thăm.");
+      return;
+    }
+    const ko = autoKo(structure);
+    applyKo(ko);
+    if (method === "late") toast.success("Đã xếp: các đội đã gặp nhau gặp lại muộn nhất có thể.");
+    else {
+      if (includePO) prefillKOfromPO(method);
+      else prefillKOfromGroups(method);
+      const [, label] = (includePO ? PO_METHODS : GROUP_METHODS).find(([key]) => key === method);
+      toast.success(`Đã xếp nhánh theo kiểu “${label}”.`);
+    }
+  };
+  /**
+   * Đổi cấu trúc các vòng trước. Nhánh đang đúng như máy tự xếp thì xếp theo luôn;
+   * đã chỉnh tay (hoặc bản lưu xếp kiểu khác) thì giữ nguyên và báo chỗ lệch.
+   */
+  const restructure = (patch, force = false) => {
+    const next = { ...structure, ...patch };
+    if (next.includePO && next.includeGroup && !patch.poPlan) {
+      const now = fillPlayoffFromGroups(groupCount, topN);
+      if (keysOf(seedsOf("po")) === keysOf(now.seeds)) {
+        const filled = fillPlayoffFromGroups(next.groupCount, next.topN);
+        next.poPlan = {
+          ...shownPo,
+          ...filled,
+          maxRounds: Math.min(poRounds, maxPoRounds(filled.drawSize)),
+        };
+      }
+    }
+    const auto = force || keysOf(shownKo.seeds) === keysOf(autoKo(structure).seeds);
+    if (next.poPlan !== shownPo) setPoPlan(next.poPlan);
+    if (auto) applyKo(autoKo(next));
+  };
+
+  const setTeams = (total, count = groupCount) => {
+    const sizes = evenSizes(total, Math.max(1, count));
+    const base = Math.min(...sizes);
+    setGroupCount(count);
+    setGroupTotal(total);
+    setGroupExtras(sizes.map((s) => s - base));
+    setManualRemainder(sizes.some((s) => s > base));
+    restructure({ groupCount: count, topN: Math.min(topN, Math.max(1, base)) });
+  };
+  const setCount = (count) => {
+    if (groupTotal > 0) setTeams(Math.max(groupTotal, count * 2), count);
+    else {
+      setGroupCount(count);
+      restructure({ groupCount: count });
+    }
+  };
+  const toggleGroup = (on) => {
+    setIncludeGroup(on);
+    const filled = on && includePO ? fillPlayoffFromGroups(groupCount, topN) : { seeds: [] };
+    const drawSize = filled.drawSize || shownPo.drawSize;
+    restructure(
+      {
+        includeGroup: on,
+        poPlan: {
+          ...shownPo,
+          ...filled,
+          drawSize,
+          maxRounds: Math.min(shownPo.maxRounds, maxPoRounds(drawSize)),
+        },
+      },
+      true
+    );
+    setStageKey(on ? "groups" : "ko");
+  };
+  const togglePo = (on) => {
+    setIncludePO(on);
+    const filled = includeGroup ? fillPlayoffFromGroups(groupCount, topN) : { seeds: [] };
+    const drawSize = filled.drawSize || Math.max(4, Number(poPlan.drawSize) || 8);
+    restructure(
+      {
+        includePO: on,
+        poPlan: { ...poPlan, ...filled, drawSize, maxRounds: Math.min(2, maxPoRounds(drawSize)) },
+      },
+      true
+    );
+    setStageKey(on ? "po" : "ko");
+  };
+  const setPo = (patch) => {
+    const drawSize = patch.drawSize ?? shownPo.drawSize;
+    restructure({
+      poPlan: {
+        ...shownPo,
+        ...patch,
+        maxRounds: Math.min(patch.maxRounds ?? shownPo.maxRounds, maxPoRounds(drawSize)),
+      },
+    });
+  };
+  const fillPo = () => {
+    const filled = fillPlayoffFromGroups(groupCount, topN);
+    restructure(
+      {
+        poPlan: {
+          ...shownPo,
+          ...filled,
+          maxRounds: Math.min(shownPo.maxRounds, maxPoRounds(filled.drawSize)),
+        },
+      },
+      true
+    );
+  };
+  const setKoSize = (drawSize) =>
+    setKoPlanState((prev) => ({
+      ...prev,
+      seeds: shownKo.seeds,
+      drawSize,
+      ...(koIsDoubleElim
+        ? {
+            doubleElim: {
+              ...(prev?.doubleElim || {}),
+              startRoundKey: clampDoubleElimStartRoundKey(prev?.doubleElim?.startRoundKey, drawSize),
+            },
+          }
+        : {}),
+    }));
+  const setKoFormat = (format) => {
+    setKoPlanState((prev) => {
+      const drawSize = getKoConfiguredDrawSize({ format, drawSize: prev?.drawSize });
+      return {
+        ...prev,
+        format,
+        drawSize,
+        ...(format === KO_FORMAT_DOUBLE
+          ? { doubleElim: { ...(prev?.doubleElim || {}), startRoundKey: null } }
+          : {}),
+      };
+    });
+    if (format === KO_FORMAT_DOUBLE) {
+      setKoThirdPlace(false);
+      setKoSemiOverride(false);
+    }
+  };
+
+  const applyQuick = (quick, teams) => {
+    const { groups, po, ko } = quick.plan;
+    const even = !groups || groups.groupSizes.every((s) => s === groups.groupSizes[0]);
+    applyPlanToManual({
+      groups: groups
+        ? { ...groups, groupSizes: even ? undefined : groups.groupSizes, rules: groupRules }
+        : null,
+      po: po ? { ...po, rules: poRules } : null,
+      ko: { ...ko, format: KO_FORMAT_SINGLE, thirdPlace: koThirdPlace, rules: koRules },
+    });
+    setBegun(true);
+    setStartOpen(false);
+    setStageKey("ko");
+    toast.success(`Đã dựng sơ đồ cho ${teams} đội. Bạn chỉnh tiếp thoải mái.`);
+  };
+  const startBlank = () => {
+    if (!begun && !hasPlan) {
+      setGroupTopN(2);
+      applyKo(autoKo({ ...structure, topN: 2 }, 8));
+    }
+    setBegun(true);
+    setStartOpen(false);
+    setStageKey("groups");
+  };
+
+  if (!ready) {
+    return (
+      <DashboardLayout>
+        <DashboardNavbar />
+        <p className="bp-wait">Đang tải sơ đồ…</p>
+      </DashboardLayout>
+    );
   }
   if (error || bracketsError || planError) {
-    return <Box p={4}>Lỗi tải dữ liệu.</Box>;
+    return (
+      <DashboardLayout>
+        <DashboardNavbar />
+        <p className="bp-wait">Không tải được dữ liệu giải. Bạn tải lại trang giúp mình nhé.</p>
+      </DashboardLayout>
+    );
   }
-  const hasExisting = Array.isArray(existingBrackets) && existingBrackets.length > 0;
-  const renderLockedStageCard = (stageKey, title, config) => (
-    <StageStatusCard
-      title={title}
-      stageKey={stageKey}
-      runtime={stageCardMap[stageKey]?.runtime}
-      config={config || stageCardMap[stageKey]?.config}
-      onOpenBracket={openBracketAdmin}
+
+  /* ===== Dữ liệu để vẽ ===== */
+  const stage = (stageKey === "groups" && !includeGroup) || (stageKey === "po" && !includePO) ? "ko" : stageKey;
+  const teams = groupSizes.reduce((a, b) => a + b, 0);
+  const poReal = Array.from({ length: poRounds }, (_, r) => Math.floor(poPlan.drawSize / 2 ** (r + 1)));
+  const into = check.entrants.length || koConfiguredDrawSize;
+  const koGames = koIsDoubleElim ? 2 * into - 2 : into - 1 + (koThirdPlace && into > 3 ? 1 : 0);
+  const games =
+    (includeGroup ? groupSizes.reduce((a, s) => a + roundRobin(s), 0) : 0) +
+    (includePO ? poReal.reduce((a, b) => a + b, 0) : 0) +
+    Math.max(0, koGames);
+  const entryTeams = includeGroup ? teams : includePO ? Number(poPlan.drawSize) || 0 : koConfiguredDrawSize;
+  const summary = `${entryTeams} đội · khoảng ${games} trận`;
+  const baseRound = 1 + (includeGroup ? 1 : 0) + (includePO ? poRounds : 0);
+  const named = (seed) => {
+    const id = seed?.ref?.registration || seed?.ref?.reg;
+    const name = id && teamNames.get(String(id?._id || id));
+    return name ? { ...seed, label: name } : seed;
+  };
+  const drawn =
+    stage === "po"
+      ? playoffSections(shownPo)
+      : koIsDoubleElim
+      ? doubleElimSections(buildDoubleElimPreviewFromPlan(shownKo, baseRound))
+      : knockoutSections(shownKo, { baseRound, thirdPlace: koThirdPlace });
+  const sections = drawn.map((sec) => ({
+    ...sec,
+    columns: sec.columns.map((col) => ({
+      ...col,
+      matches: col.matches.map((m) => ({
+        ...m,
+        seats: m.seats.map((x) => (x.seed ? { ...x, seed: named(x.seed) } : x)),
+      })),
+    })),
+  }));
+
+  const problemsOf = (key) => check.issues.filter((x) => x.stage === key);
+  const flag = (key) => {
+    const list = problemsOf(key);
+    return {
+      errors: list.length,
+      tone: list.some((x) => x.level === "error") ? "bad" : "warn",
+    };
+  };
+  const flow = [
+    {
+      key: "groups",
+      title: "Vòng bảng",
+      off: !includeGroup,
+      locked: !!groupRuntime?.locked,
+      text: includeGroup ? `${groupCount} bảng, mỗi bảng lấy ${topN} đội` : "Không có",
+      onToggle: toggleGroup,
+      toggleLocked: groupLocked,
+      ...flag("groups"),
+    },
+    {
+      key: "po",
+      title: "Playoff",
+      off: !includePO,
+      locked: !!poRuntime?.locked,
+      arrive: includeGroup && includePO ? `${groupCount * topN} đội` : "",
+      text: includePO ? `${poPlan.drawSize} đội, ${poRounds} vòng` : "Không có",
+      onToggle: togglePo,
+      toggleLocked: poLocked,
+      ...flag("po"),
+    },
+    {
+      key: "ko",
+      title: "Loại trực tiếp",
+      locked: koLocked,
+      arrive: check.entrants.length ? `${check.entrants.length} đội` : "",
+      text: `${koConfiguredDrawSize} suất${koIsDoubleElim ? ", nhánh thắng nhánh thua" : ""}`,
+      ...flag("ko"),
+    },
+  ];
+  const lockNote = { groups: groupRuntime, po: poRuntime, ko: koRuntime }[stage];
+  const structureLocked = { groups: groupLocked, po: poLocked, ko: koLocked }[stage];
+  const sharedPoRule = poRoundRules.slice(0, poRounds).every((r) =>
+    sameRule(normalizeRulesForState(r, DEFAULT_PO_RULES), normalizeRulesForState(poRules, DEFAULT_PO_RULES))
+  );
+  const setAllPoRules = (rule) => {
+    setPoRules(rule);
+    setPoRoundRules((prev) => prev.map(() => rule));
+  };
+  const drawSizes = [2, 4, 8, 16, 32, 64, 128].filter(
+    (n) => n >= getKoMinDrawSize(koPlan?.format) && (n <= 64 || n <= koConfiguredDrawSize)
+  );
+  if (!drawSizes.includes(koConfiguredDrawSize)) drawSizes.push(koConfiguredDrawSize);
+  const snug = check.entrants.length
+    ? Math.max(getKoMinDrawSize(koPlan?.format), nextPow2(check.entrants.length))
+    : 0;
+  const publishedNames = publishedGroupPreview.some((g) => g.names.length > 0);
+  const boardGroups = publishedNames
+    ? publishedGroupPreview
+    : groupSizes.map((size, i) => ({ key: String(i + 1), code: String(i + 1), size }));
+
+  const starter = (
+    <QuickStart
+      teams={paidCount >= 3 ? paidCount : entryTeams || 16}
+      paidCount={paidCount}
+      onUse={applyQuick}
+      onBlank={startBlank}
+      onAskAI={askAI}
+      askingAI={askingAI}
+      blankLabel={begun || hasPlan ? "Giữ sơ đồ hiện tại" : "Tự dựng từ đầu"}
     />
   );
+  const started = begun || hasPlan;
 
-  const autoContent = (
-    <Stack spacing={2}>
-      {hasExisting ? (
-        <Alert severity="info" variant="outlined">
-          Giải này đã có blueprint đã publish. Flow mới sẽ giữ nguyên stage đã khóa và chỉ cho áp
-          dụng an toàn lên các stage chưa mở.
-        </Alert>
-      ) : null}
-
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-        <FormControlLabel
-          control={
-            <Checkbox checked={includeGroup} onChange={(e) => setIncludeGroup(e.target.checked)} />
-          }
-          label="Có vòng bảng"
-        />
-        <FormControlLabel
-          control={
-            <Checkbox checked={includePO} onChange={(e) => setIncludePO(e.target.checked)} />
-          }
-          label="Có vòng PO (cắt bớt)"
-        />
-      </Stack>
-
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-        <TextField
-          size="small"
-          type="number"
-          label="Số đội đã thanh toán"
-          value={paidCount}
-          onChange={() => toast.info("Dữ liệu thanh toán đang lấy từ API.")}
-          sx={{ width: 240 }}
-          helperText="AI chỉ dựa vào số lượng này, không gắn đội cụ thể"
-        />
-      </Stack>
-
-      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-        <Button variant="contained" onClick={askOpenAI} disabled={askingAI}>
-          {askingAI ? "Đang hỏi AI" : "Hỏi AI (gợi ý + seed)"}
-        </Button>
-        <Button variant="outlined" onClick={commitAIPlan} disabled={!aiPlan}>
-          Dùng đề xuất này & xem tác động
-        </Button>
-      </Stack>
-
-      {aiPlan ? (
-        <Alert severity="success" variant="outlined">
-          {aiPlan.groups
-            ? `Đề xuất: Group x${aiPlan.groups.count} → KO ${aiPlan.ko.drawSize}`
-            : aiPlan.po
-            ? `Đề xuất: PO ${aiPlan.po.drawSize} → KO ${aiPlan.ko.drawSize}`
-            : `Đề xuất: KO ${aiPlan.ko.drawSize}`}
-        </Alert>
-      ) : null}
-    </Stack>
-  );
-
-  const renderPreviewStage = (stage, idx) => {
-    const stageKey = stage.type === "group" ? "groups" : stage.type;
-    const runtime = stageCardMap[stageKey]?.runtime;
-    const locked = !!runtime?.locked && !(stage.type === "ko" && existingKoBracketId);
-    const showPublishedGroups =
-      stage.type === "group" &&
-      publishedGroupPreview.some((group) => Array.isArray(group.names) && group.names.length > 0);
-
-    return (
-      <Paper key={stage.id} variant="outlined" sx={{ p: 2 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1, flexWrap: "wrap" }}>
-          <Chip color="primary" size="small" label={stage.id} />
-          <Typography variant="h6" fontWeight={700}>
-            {stage.title}
-          </Typography>
-          <Chip size="small" label={stage.type.toUpperCase()} />
-
-          <Stack direction="row" spacing={1} sx={{ ml: 1, flexWrap: "wrap" }}>
-            {stage.type === "group" ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`Rule: ${ruleSummary(normalizeRulesForState(groupRules, DEFAULT_RULES))}`}
-              />
-            ) : null}
-            {stage.type === "po" ? (
-              <Stack direction="row" spacing={1}>
-                {Array.from({ length: Math.max(1, Number(poPlan.maxRounds || 1)) }, (_, ri) => {
-                  const rule = poRoundRules[ri] || poRules || DEFAULT_PO_RULES;
-                  return (
-                    <Chip
-                      key={ri}
-                      size="small"
-                      variant="outlined"
-                      label={`PO V${ri + 1}: ${ruleSummary(
-                        normalizeRulesForState(rule, DEFAULT_PO_RULES)
-                      )}`}
-                    />
-                  );
-                })}
-              </Stack>
-            ) : null}
-            {stage.type === "ko" ? (
-              <Stack direction="row" spacing={1}>
-                {koIsDoubleElim ? (
-                  <Chip
-                    size="small"
-                    color="info"
-                    variant="outlined"
-                    label="Nhánh thắng / nhánh thua"
-                  />
-                ) : null}
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={`Rule: ${ruleSummary(normalizeRulesForState(koRules, DEFAULT_RULES))}`}
-                />
-                {!koIsDoubleElim && koSemiOverride ? (
-                  <Chip
-                    size="small"
-                    color="secondary"
-                    variant="outlined"
-                    label={`Bán kết: ${ruleSummary(
-                      normalizeRulesForState(koSemiRules, DEFAULT_RULES)
-                    )}`}
-                  />
-                ) : null}
-                {koFinalOverride ? (
-                  <Chip
-                    size="small"
-                    color="secondary"
-                    variant="outlined"
-                    label={`${koIsDoubleElim ? "Chung kết tổng" : "Chung kết"}: ${ruleSummary(
-                      normalizeRulesForState(koFinalRules, DEFAULT_RULES)
-                    )}`}
-                  />
-                ) : null}
-                {!koIsDoubleElim && koThirdPlace ? (
-                  <Chip size="small" color="secondary" label="Có trận tranh hạng 3–4" />
-                ) : null}
-              </Stack>
-            ) : null}
-          </Stack>
-        </Stack>
-
-        {stage.type === "group" ? (
-          <>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-              {`Số bảng: ${
-                showPublishedGroups ? publishedGroupPreview.length : stage.config.groupCount
-              }${
-                showPublishedGroups
-                  ? " • Đã hiển thị đội thực tế từ kết quả bốc thăm"
-                  : (groupTotal || 0) > 0
-                  ? ` • Tổng số đội: ${groupTotal} (chia đều, dư dồn bảng cuối)`
-                  : ` • Mỗi bảng dự kiến: ${stage.config.groupSize} đội`
-              } • Top N/bảng để đổ KO: ${Math.max(
-                1,
-                Math.min(Number(groupTopN) || 1, Math.max(1, minGroupSize || 1))
-              )}`}
-            </Typography>
-
-            <Stack gap={2}>
-              {(showPublishedGroups
-                ? publishedGroupPreview
-                : stage.config.groups.map((g, gi) => {
-                    const sizes = stage.config.groupSizes || [];
-                    const sizeThis = sizes[gi] ?? stage.config.groupSize ?? 0;
-                    const start = sizes.slice(0, gi).reduce((a, b) => a + (b || 0), 0) + 1;
-
-                    return {
-                      key: String(g),
-                      code: String(g),
-                      size: sizeThis,
-                      names: Array.from({ length: sizeThis }, (_, j) => `Đội ${start + j}`),
-                    };
-                  })).map((groupPreview, gi) => {
-                const sizeThis = Math.max(0, Number(groupPreview.size || 0));
-                const names = Array.isArray(groupPreview.names) ? groupPreview.names : [];
-
-                return (
-                  <Paper key={groupPreview.key} variant="outlined" sx={{ p: 1.5 }}>
-                    <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-                      <Chip size="small" color="secondary" label={`B${groupPreview.code}`} />
-                      <Typography variant="subtitle2">
-                        {`${
-                          showPublishedGroups ? "Đã bốc thăm" : "Dự kiến"
-                        } ${sizeThis} đội • ${RR_MATCHES(sizeThis)} trận`}
-                      </Typography>
-                      {manualRemainder && !locked && (Number(groupTotal) || 0) > 0 ? (
-                        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ ml: 1 }}>
-                          <IconButton
-                            size="small"
-                            onClick={() => {
-                              setGroupExtras((prev) => {
-                                const next = Array.from(
-                                  { length: groupCount },
-                                  (_, i) => prev[i] || 0
-                                );
-                                if (next[gi] > 0) next[gi] -= 1;
-                                else toast.info("Nhóm này chưa nhận dư để bớt.");
-                                return next;
-                              });
-                            }}
-                          >
-                            <RemoveIcon fontSize="small" />
-                          </IconButton>
-                          <IconButton
-                            size="small"
-                            onClick={() => {
-                              if (groupRemainder <= 0) {
-                                toast.info("Hết số dư để phân bổ.");
-                                return;
-                              }
-                              setGroupExtras((prev) => {
-                                const next = Array.from(
-                                  { length: groupCount },
-                                  (_, i) => prev[i] || 0
-                                );
-                                next[gi] += 1;
-                                return next;
-                              });
-                            }}
-                          >
-                            <AddIcon fontSize="small" />
-                          </IconButton>
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            label={`+${groupExtras[gi] || 0}`}
-                          />
-                        </Stack>
-                      ) : null}
-                    </Stack>
-                    <Stack direction="row" gap={1} flexWrap="wrap">
-                      {names.map((name) => (
-                        <Chip key={name} label={name} size="small" />
-                      ))}
-                    </Stack>
-                  </Paper>
-                );
-              })}
-            </Stack>
-          </>
-        ) : locked ? (
-          renderLockedStageCard(
-            stageKey,
-            stage.title,
-            stageCardMap[stageKey]?.config || stage.config
-          )
-        ) : (
-          <Box sx={{ overflowX: "auto" }}>{renderEditableBracket(idx)}</Box>
-        )}
-      </Paper>
-    );
-  };
-
-  const renderDoubleElimStartRoundSelect = () => {
-    if (!koIsDoubleElim) return null;
-    return (
-      <TextField
-        select
-        size="small"
-        label="Bắt đầu nhánh thua từ"
-        value={koStartRoundKey || "SF"}
-        sx={{ minWidth: 250 }}
-        onChange={(e) => {
-          const nextRoundKey = normalizeKoRoundKey(e.target.value) || "SF";
-          setKoPlanState((prev) => ({
-            ...prev,
-            doubleElim: {
-              ...(prev?.doubleElim || {}),
-              startRoundKey: nextRoundKey,
-            },
-          }));
-        }}
-      >
-        {koStartRoundOptions.map((option) => (
-          <MenuItem key={option.value} value={option.value}>
-            {option.label}
-          </MenuItem>
-        ))}
-      </TextField>
-    );
-  };
-
-  const handleKoDrawSizeInputChange = (rawValue) => {
-    if (!/^\d*$/.test(rawValue)) return;
-    setKoDrawSizeInput(rawValue);
-    if (!rawValue) return;
-
-    const nextDrawSize = Number(rawValue);
-    const minDrawSize = getKoMinDrawSize(koPlan?.format);
-    if (!Number.isFinite(nextDrawSize) || nextDrawSize < minDrawSize) return;
-    if (nextPow2(nextDrawSize) !== nextDrawSize) return;
-
-    setKoPlanState((prev) => ({
-      ...prev,
-      drawSize: nextDrawSize,
-      ...(normalizeKoFormat(prev?.format) === KO_FORMAT_DOUBLE
-        ? {
-            doubleElim: {
-              ...(prev?.doubleElim || {}),
-              startRoundKey: clampDoubleElimStartRoundKey(
-                prev?.doubleElim?.startRoundKey,
-                nextDrawSize
-              ),
-            },
-          }
-        : {}),
-    }));
-  };
-
-  const commitKoDrawSizeInput = () => {
-    const raw = String(koDrawSizeInput || "").trim();
-    if (!raw) return;
-    if (!/^\d+$/.test(raw)) return;
-
-    const nextDrawSize = Number(raw);
-    const minDrawSize = getKoMinDrawSize(koPlan?.format);
-    if (!Number.isFinite(nextDrawSize) || nextDrawSize < minDrawSize) return;
-    if (nextPow2(nextDrawSize) !== nextDrawSize) return;
-
-    setKoPlanState((prev) => ({
-      ...prev,
-      drawSize: nextDrawSize,
-      ...(normalizeKoFormat(prev?.format) === KO_FORMAT_DOUBLE
-        ? {
-            doubleElim: {
-              ...(prev?.doubleElim || {}),
-              startRoundKey: clampDoubleElimStartRoundKey(
-                prev?.doubleElim?.startRoundKey,
-                nextDrawSize
-              ),
-            },
-          }
-        : {}),
-    }));
-  };
-
-  const koPreviewStageIndex = stages.findIndex((stage) => stage.type === "ko");
-  const koPreviewStage = koPreviewStageIndex >= 0 ? stages[koPreviewStageIndex] : null;
-
-  const manualContent = (
-    <Stack spacing={3}>
-      {hasLockedStages ? (
-        <Alert severity="info" variant="outlined">
-          Stage đã bốc thăm hoặc đã vận hành sẽ khóa phần cấu trúc. Rule và BO vẫn chỉnh được; các
-          stage phía sau chưa mở vẫn có thể rebuild sau khi xem impact.
-        </Alert>
-      ) : null}
-
-      {groupRuntime?.locked && !lockPreviousStageLayoutForKoRebuild ? (
-        renderLockedStageCard("groups", "Vòng bảng", stageCardMap.groups?.config)
-      ) : (
-        <>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="center">
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeGroup}
-                  onChange={(e) => setIncludeGroup(e.target.checked)}
-                  disabled={lockPreviousStageLayoutForKoRebuild}
-                />
-              }
-              label="Thêm Vòng bảng (Vx)"
-            />
-            {includeGroup && (
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => setStructPreviewOpen(true)}
-                sx={{ whiteSpace: "nowrap" }}
-              >
-                Xem sơ đồ
-              </Button>
-            )}
-            {includeGroup ? (
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Số bảng"
-                  value={groupCount}
-                  onChange={(e) => setGroupCount(parseInt(e.target.value || "0", 10))}
-                  disabled={lockGroupSizeForKoRebuild}
-                />
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Số đội / bảng (nếu không nhập tổng)"
-                  value={groupSize}
-                  onChange={(e) => setGroupSize(parseInt(e.target.value || "0", 10))}
-                  disabled={lockGroupSizeForKoRebuild}
-                />
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Tổng số đội (tuỳ chọn)"
-                  value={groupTotal}
-                  onChange={(e) => setGroupTotal(parseInt(e.target.value || "0", 10))}
-                  helperText="Nếu >0: chia đều, dư dồn bảng cuối"
-                  disabled={lockGroupSizeForKoRebuild}
-                />
-                <Divider orientation="vertical" flexItem />
-                <TextField
-                  size="small"
-                  type="number"
-                  label={`Top N/bảng (≤ ${Math.max(1, minGroupSize || 1)})`}
-                  value={groupTopN}
-                  onChange={(e) =>
-                    setGroupTopN(
-                      Math.max(
-                        1,
-                        Math.min(
-                          parseInt(e.target.value || "1", 10),
-                          Math.max(1, minGroupSize || 1)
-                        )
-                      )
-                    )
-                  }
-                  sx={{ width: 180 }}
-                />
-                <Chip
-                  size="small"
-                  label={`Min size bảng hiện tại: ${Math.max(0, minGroupSize || 0)}`}
-                />
-
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                  <TextField
-                    select
-                    size="small"
-                    label="Cách đổ KO (nguồn: Vòng bảng)"
-                    value={group2KOMethod}
-                    onChange={(e) => setGroup2KOMethod(e.target.value)}
-                    sx={{ minWidth: 240 }}
-                  >
-                    <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
-                    <MenuItem value="default">Theo thứ hạng</MenuItem>
-                    <MenuItem value="cross">So le (A1–B2, B1–A2)</MenuItem>
-                    <MenuItem value="shift">Xoay lệch (#2 xoay nửa vòng)</MenuItem>
-                    <MenuItem value="random">Ngẫu nhiên (khác bảng)</MenuItem>
-                    <MenuItem value="snake">Serpentine (rank1 →, rank2 ← ...)</MenuItem>
-                    <MenuItem value="antiSameGroup">Tránh cùng bảng tối đa</MenuItem>
-                    <MenuItem value="strongWeak">
-                      Mạnh–Yếu (Top1 vs Top2; tránh cùng bảng & gặp sớm)
-                    </MenuItem>
-                    <MenuItem value="strongWeakSpread">
-                      Mạnh–Yếu xa nhất (1 mạnh nhất vs yếu nhất, dần vào giữa)
-                    </MenuItem>
-                  </TextField>
-
-                  <Button
-                    variant="outlined"
-                    onClick={() => prefillKOfromGroups(group2KOMethod)}
-                  >
-                    Đổ seed KO từ Vòng bảng
-                  </Button>
-                </Stack>
-
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems="center">
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={manualRemainder}
-                        onChange={(e) => {
-                          const on = e.target.checked;
-                          setManualRemainder(on);
-                          if (!on) setGroupExtras(Array.from({ length: groupCount }, () => 0));
-                        }}
-                        disabled={
-                          lockGroupSizeForKoRebuild || (Number(groupTotal) || 0) <= 0
-                        }
-                      />
-                    }
-                    label="Chia dư thủ công"
-                  />
-                  {(Number(groupTotal) || 0) > 0 ? (
-                    <Chip
-                      size="small"
-                      color={groupRemainder > 0 ? "warning" : "success"}
-                      label={`Dư còn lại: ${groupRemainder}`}
-                    />
-                  ) : null}
-                </Stack>
-              </Stack>
-            ) : null}
-          </Stack>
-
-        </>
-      )}
-
-      {includeGroup || groupRuntime?.locked || !!stageCardMap.groups?.config ? (
-        <Box sx={{ mt: 1 }}>
-          <RulesEditor
-            label="Luật (Vòng bảng)"
-            value={groupRules}
-            onChange={setGroupRules}
-          />
-        </Box>
-      ) : null}
-
-      {poRuntime?.locked && !lockPreviousStageLayoutForKoRebuild ? (
-        renderLockedStageCard("po", "Play-Off", stageCardMap.po?.config)
-      ) : (
-        <>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="center">
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includePO}
-                  onChange={(e) => setIncludePO(e.target.checked)}
-                  disabled={lockPreviousStageLayoutForKoRebuild}
-                />
-              }
-              label="Thêm Play-Off (PO) trước KO"
-            />
-            {includePO ? (
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                <TextField
-                  size="small"
-                  type="number"
-                  label="PO drawSize"
-                  value={poPlan.drawSize}
-                  disabled={lockPoSizeForKoRebuild}
-                  onChange={(e) => {
-                    const ds = parseInt(e.target.value || "0", 10);
-                    const maxPossible = maxPoRoundsFor(ds);
-                    setPoPlan((p) => ({
-                      ...p,
-                      drawSize: ds,
-                      maxRounds: Math.max(1, Math.min(maxPossible, p.maxRounds || 1)),
-                    }));
-                  }}
-                />
-
-                <Stack direction="column" spacing={0.5} sx={{ minWidth: 220 }}>
-                  <Typography variant="caption" color="text.secondary">
-                    PO tối đa bao nhiêu vòng?
-                  </Typography>
-                  <Select
-                    size="small"
-                    value={poPlan.maxRounds || 1}
-                    disabled={lockPoSizeForKoRebuild}
-                    onChange={(e) => {
-                      const v = parseInt(e.target.value || "1", 10);
-                      const maxPossible = maxPoRoundsFor(poPlan.drawSize);
-                      setPoPlan((p) => ({
-                        ...p,
-                        maxRounds: Math.max(1, Math.min(maxPossible, v)),
-                      }));
-                    }}
-                  >
-                    {Array.from({ length: maxPoRoundsFor(poPlan.drawSize) }, (_, i) => (
-                      <MenuItem key={i + 1} value={i + 1}>{`V${i + 1} (dừng sau vòng ${
-                        i + 1
-                      })`}</MenuItem>
-                    ))}
-                  </Select>
-                </Stack>
-
-                <Chip
-                  size="small"
-                  label={`PO V1: ${poMatchesForRound(
-                    poPlan.drawSize,
-                    1
-                  )} trận • V tối đa: ${maxPoRoundsFor(poPlan.drawSize)}`}
-                />
-
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setStructPreviewOpen(true)}
-                  sx={{ whiteSpace: "nowrap" }}
-                >
-                  Xem sơ đồ
-                </Button>
-
-                <TextField
-                  select
-                  size="small"
-                  label="Cách đổ KO (nguồn: PO)"
-                  value={po2KOMethod}
-                  onChange={(e) => setPo2KOMethod(e.target.value)}
-                  sx={{ minWidth: 240 }}
-                >
-                  <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
-                  <MenuItem value="default">Theo thứ tự (1–2, 3–4,…)</MenuItem>
-                  <MenuItem value="cross">So le nửa nhánh</MenuItem>
-                  <MenuItem value="shift">Xoay lệch</MenuItem>
-                  <MenuItem value="random">Ngẫu nhiên</MenuItem>
-                  <MenuItem value="lateFirst">Ưu tiên vòng cao (Vmax→…→V1)</MenuItem>
-                  <MenuItem value="interleave">Đan xen theo vòng</MenuItem>
-                  <MenuItem value="pairSplit">Tách lẻ/chẵn</MenuItem>
-                  <MenuItem value="snake">Serpentine</MenuItem>
-                  <MenuItem value="v1v2">Ưu tiên V1 vs V2 (hết V2 → BYE)</MenuItem>
-                  <MenuItem value="v1ByeFirst">
-                    V1 ưu tiên BYE (thừa mới gặp V2)
-                  </MenuItem>
-                  <MenuItem value="v1ByeBalanced">
-                    V1 ưu tiên BYE + gặp đối yếu nhất
-                  </MenuItem>
-                  <MenuItem value="tierCascade">
-                    Bảo toàn theo tầng (V1&gt;V2&gt;V3…)
-                  </MenuItem>
-                  <MenuItem value="ladder">Ladder (giữ dáng + tránh tái đấu)</MenuItem>
-                  <MenuItem value="ladderReverse">
-                    Ladder ngược (tránh tái đấu, ghép xa nhất)
-                  </MenuItem>
-                </TextField>
-
-                <Button
-                  variant="outlined"
-                  onClick={() => prefillKOfromPO(po2KOMethod)}
-                >
-                  Đổ seed KO từ PO
-                </Button>
-              </Stack>
-            ) : null}
-          </Stack>
-
-        </>
-      )}
-
-      {includePO || poRuntime?.locked || !!stageCardMap.po?.config ? (
-        <Box sx={{ mt: 1 }}>
-          <RulesEditor
-            label="Luật (PO) – mặc định cho tất cả round"
-            value={poRules}
-            onChange={(val) => {
-              setPoRules(val);
-              setPoRoundRules((prev) => {
-                const need = Math.max(1, Number(poPlan.maxRounds || 1));
-                const next = [];
-                for (let i = 0; i < need; i++) {
-                  next.push(prev[i] ? prev[i] : val);
-                }
-                return next;
-              });
-            }}
-          />
-
-          <Stack spacing={1} sx={{ mt: 1 }}>
-            {Array.from({ length: Math.max(1, Number(poPlan.maxRounds || 1)) }, (_, idx) => (
-              <RulesEditor
-                key={idx}
-                label={`Luật PO • V${idx + 1}`}
-                value={poRoundRules[idx] || poRules || DEFAULT_PO_RULES}
-                onChange={(val) =>
-                  setPoRoundRules((prev) => {
-                    const next = prev.slice();
-                    next[idx] = val;
-                    return next;
-                  })
-                }
-              />
-            ))}
-          </Stack>
-        </Box>
-      ) : null}
-
-      {koRuntime?.locked && !existingKoBracketId ? (
-        renderLockedStageCard("ko", "Knockout", stageCardMap.ko?.config)
-      ) : (
-        <Paper
-          variant="outlined"
-          sx={{
-            mt: 1,
-            p: 2.25,
-            borderRadius: 3,
-            borderColor: "rgba(33, 150, 243, 0.18)",
-            background:
-              "linear-gradient(180deg, rgba(33,150,243,0.04) 0%, rgba(255,255,255,0.98) 100%)",
-          }}
-        >
-          <Stack spacing={2}>
-            <Box>
-              <Typography variant="subtitle1" sx={{ fontWeight: 800, mb: 0.5 }}>
-                Cấu trúc nhánh loại trực tiếp
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Chọn kiểu bracket, vòng bắt đầu và số đội vào nhánh. Phần tóm tắt bên dưới sẽ diễn
-                giải cách hệ thống dựng sơ đồ.
-              </Typography>
-            </Box>
-
-            <Box
-              sx={{
-                display: "grid",
-                gap: 2,
-                gridTemplateColumns: {
-                  xs: "1fr",
-                  lg: koIsDoubleElim
-                    ? "minmax(240px,1fr) minmax(220px,0.9fr) minmax(280px,1fr)"
-                    : "minmax(240px,1.2fr) 160px minmax(220px,0.8fr)",
-                },
-                alignItems: "start",
-              }}
-            >
-            <TextField
-              select
-              size="small"
-              label="Kiểu knockout"
-              value={normalizeKoFormat(koPlan?.format)}
-              sx={{ minWidth: 240 }}
-              onChange={(e) => {
-                const nextFormat = normalizeKoFormat(e.target.value);
-                setKoPlanState((prev) => {
-                  const nextDrawSize = getKoConfiguredDrawSize({
-                    format: nextFormat,
-                    drawSize: prev?.drawSize || getKoMinDrawSize(nextFormat),
-                  });
-                  return {
-                    ...prev,
-                    format: nextFormat,
-                    drawSize: nextDrawSize,
-                    ...(nextFormat === KO_FORMAT_DOUBLE
-                      ? {
-                          doubleElim: {
-                            ...(prev?.doubleElim || {}),
-                            startRoundKey: clampDoubleElimStartRoundKey(
-                              prev?.doubleElim?.startRoundKey,
-                              nextDrawSize
-                            ),
-                          },
-                        }
-                      : {}),
-                  };
-                });
-                if (nextFormat === KO_FORMAT_DOUBLE) {
-                  setKoThirdPlace(false);
-                  setKoSemiOverride(false);
-                }
-              }}
-            >
-              <MenuItem value={KO_FORMAT_SINGLE}>Loại trực tiếp</MenuItem>
-              <MenuItem value={KO_FORMAT_DOUBLE}>Nhánh thắng / nhánh thua</MenuItem>
-            </TextField>
-            <TextField
-              size="small"
-              type="text"
-              label="KO drawSize"
-              value={koDrawSizeInput}
-              onChange={(e) => handleKoDrawSizeInputChange(e.target.value)}
-              onFocus={() => setKoDrawSizeInputFocused(true)}
-              onBlur={() => {
-                setKoDrawSizeInputFocused(false);
-                commitKoDrawSizeInput();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  commitKoDrawSizeInput();
-                }
-              }}
-              error={!!koDrawSizeError}
-              helperText={koDrawSizeError || " "}
-              inputProps={{ inputMode: "numeric", pattern: "[0-9]*" }}
-            />
-            {!koIsDoubleElim && existingKoBracketId ? (
-              <Button
-                variant="contained"
-                color="warning"
-                onClick={handleRebuildPublishedKnockout}
-                disabled={rebuildingKnockout || !!koDrawSizeError}
-                sx={{ minHeight: 40, color: "white !important" }}
-              >
-                {rebuildingKnockout ? "Đang tạo lại..." : "Xác nhận sửa knockout"}
-              </Button>
-            ) : null}
-            {renderDoubleElimStartRoundSelect()}
-            </Box>
-            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-            {koIsDoubleElim ? (
-              <Chip size="small" variant="outlined" label={`KO tổng: ${koConfiguredDrawSize} đội`} />
-            ) : null}
-            {koIsDoubleElim ? (
-              <Chip
-                size="small"
-                color="primary"
-                variant="filled"
-                label={`Bắt đầu từ ${koStartRoundLabel}`}
-              />
-            ) : null}
-            <Chip
-              size="small"
-              label={
-                koIsDoubleElim
-                  ? `Nhánh thắng R1: ${koFirstRoundPairs} cặp • Nhánh thua mở đầu: ${koLosersOpeningPairs} cặp`
-                  : `KO R1: ${koFirstRoundPairs} cặp`
-              }
-            />
-            {!koIsDoubleElim ? (
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={koThirdPlace}
-                    onChange={(e) => setKoThirdPlace(e.target.checked)}
-                  />
-                }
-                label="Có trận tranh hạng 3–4 (hai đội thua Bán kết)"
-              />
-            ) : (
-              <Chip
-                size="small"
-                color="info"
-                variant="outlined"
-                label="Có chung kết tổng"
-              />
-            )}
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={!!koPlan?.avoidRematchBranches}
-                  onChange={(e) =>
-                    setKoPlanState((prev) => ({
-                      ...prev,
-                      avoidRematchBranches: e.target.checked,
-                    }))
-                  }
-                />
-              }
-              label="Tách đội đã gặp nhau sang hai nhánh KO"
-            />
-          </Stack>
-
-          {koIsDoubleElim ? (
-            <Alert severity="info" variant="outlined" sx={{ py: 0.5 }}>
-              Nhánh thua sẽ lần lượt nhận đội thua từ nhánh thắng sau từng chặng. Preview bên dưới
-              đã được tách rõ thành nhánh thắng, nhánh thua và chung kết tổng.
-            </Alert>
-          ) : null}
-        </Stack>
-        </Paper>
-      )}
-
-      {koPreviewStage ? renderPreviewStage(koPreviewStage, koPreviewStageIndex) : null}
-
-      <Box sx={{ mt: 1 }}>
-        <RulesEditor label="Luật (KO)" value={koRules} onChange={setKoRules} />
-
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          {!koIsDoubleElim ? (
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="flex-start">
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={koSemiOverride}
-                    onChange={(e) => setKoSemiOverride(e.target.checked)}
-                  />
-                }
-                label="Dùng Rule riêng cho trận Bán kết (KO)"
-                sx={{ minWidth: 240 }}
-              />
-              {koSemiOverride ? (
-                <Box sx={{ flexGrow: 1 }}>
-                  <RulesEditor
-                    label="Luật Bán kết (KO)"
-                    value={koSemiRules}
-                    onChange={setKoSemiRules}
-                  />
-                </Box>
-              ) : null}
-            </Stack>
-          ) : null}
-
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="flex-start">
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={koFinalOverride}
-                  onChange={(e) => setKoFinalOverride(e.target.checked)}
-                />
-              }
-              label={
-                koIsDoubleElim
-                  ? "Dùng Rule riêng cho trận Chung kết tổng"
-                  : "Dùng Rule riêng cho trận Chung kết (KO)"
-              }
-              sx={{ minWidth: 240 }}
-            />
-            {koFinalOverride ? (
-              <Box sx={{ flexGrow: 1 }}>
-                <RulesEditor
-                  label={koIsDoubleElim ? "Luật Chung kết tổng" : "Luật Chung kết (KO)"}
-                  value={koFinalRules}
-                  onChange={setKoFinalRules}
-                />
-              </Box>
-            ) : null}
-          </Stack>
-        </Stack>
-      </Box>
-
-      <Divider />
-
-      {stages.map((stage, idx) => (stage.type === "ko" ? null : renderPreviewStage(stage, idx)))}
-    </Stack>
-  );
-
-  return (
-    <DashboardLayout>
-      <DashboardNavbar />
-      <Box p={3}>
-        <Stack spacing={2.5}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ flexWrap: "wrap" }}>
-            <Typography variant="h5" fontWeight={700}>
-              Blueprint • {tournament?.name}
-            </Typography>
-            <Chip size="small" label={(tournament?.eventType || "").toUpperCase()} />
-            {hasExisting ? (
-              <Chip size="small" color="info" label="Đã có blueprint publish" />
-            ) : null}
-          </Stack>
-
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stepper activeStep={activeStep} alternativeLabel>
-              {wizardSteps.map((step) => (
-                <Step key={step}>
-                  <StepLabel>{step}</StepLabel>
-                </Step>
-              ))}
-            </Stepper>
-          </Paper>
-
-          {activeStep === 0 ? (
-            <BlueprintOverviewStep
-              tournament={tournament}
-              paidCount={paidCount}
-              stageCards={stageCards}
-              onOpenBracket={openBracketAdmin}
-              onNext={() => setActiveStep(1)}
-            />
-          ) : null}
-
-          {activeStep === 1 ? (
-            <BlueprintDesignerStep
-              tab={tab}
-              onTabChange={setTab}
-              autoContent={autoContent}
-              manualContent={manualContent}
-              onBack={() => setActiveStep(0)}
-              onNext={goToImpactStep}
-            />
-          ) : null}
-
-          {activeStep === 2 ? (
-            <BlueprintPublishStep
-              impact={impact}
-              impactError={impactError}
-              loadingImpact={loadingImpact}
-              savingDraft={savingDraft}
-              publishing={committing}
-              onRefreshImpact={() => refreshImpact(planPayload).catch(() => {})}
-              onSaveDraft={() => saveDraft()}
-              onSafeApply={commitPlan}
-              onReplaceAll={replaceAllPlan}
-              onBack={() => setActiveStep(1)}
-            />
-          ) : null}
-        </Stack>
-
-        <SeedPickerDialog
-          open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
-          stages={stages.map((s) => ({ ...s, id: s.id }))}
-          currentStageIndex={pickerTarget?.stageIdx ?? stages.length - 1}
-          onPick={(seed) => {
-            if (pickerTarget) {
-              putSeed(pickerTarget.stageIdx, pickerTarget.pair, pickerTarget.slot, seed);
+  const settings = {
+    groups: (
+      <>
+        <Choice
+          label="Cách chia đội"
+          value={groupTotal > 0 ? "total" : "each"}
+          disabled={structureLocked}
+          onChange={(v) => {
+            if (v === "total") setTeams(Math.max(teams, groupCount * 2));
+            else {
+              setGroupSize(Math.max(2, ...groupSizes));
+              setGroupTotal(0);
+              setManualRemainder(false);
             }
-            setPickerOpen(false);
           }}
+          options={[
+            { value: "total", label: "Theo tổng số đội" },
+            { value: "each", label: "Mỗi bảng bằng nhau" },
+          ]}
         />
+        <div className="bp-two">
+          <NumberBox
+            label="Số bảng"
+            value={groupCount}
+            min={1}
+            max={64}
+            disabled={structureLocked}
+            onChange={setCount}
+          />
+          {groupTotal > 0 ? (
+            <NumberBox
+              label="Tổng số đội"
+              value={groupTotal}
+              min={groupCount * 2}
+              max={512}
+              disabled={structureLocked}
+              onChange={(n) => setTeams(n)}
+            />
+          ) : (
+            <NumberBox
+              label="Đội mỗi bảng"
+              value={groupSize}
+              min={2}
+              max={32}
+              disabled={structureLocked}
+              onChange={(n) => {
+                setGroupSize(n);
+                if (n < topN) restructure({ topN: n });
+              }}
+            />
+          )}
+        </div>
+        {groupTotal > 0 && !manualRemainder && groupTotal % groupCount ? (
+          <p className="bp-hint">
+            {groupTotal % groupCount} đội lẻ đang dồn vào bảng cuối.{" "}
+            <button
+              type="button"
+              className="bp-link"
+              disabled={structureLocked}
+              onClick={() => setTeams(groupTotal)}
+            >
+              Rải đều các bảng
+            </button>
+          </p>
+        ) : null}
+        {manualRemainder && !structureLocked ? (
+          <p className="bp-hint">Bấm − và + trên từng bảng để chuyển đội lẻ sang bảng khác.</p>
+        ) : null}
+        <NumberBox
+          label="Mỗi bảng lấy mấy đội đi tiếp"
+          value={topN}
+          min={1}
+          max={Math.max(1, minGroupSize || 1)}
+          disabled={!!groupRuntime?.locked}
+          onChange={(n) => {
+            setGroupTopN(n);
+            restructure({ topN: n });
+          }}
+          hint={`${groupCount * topN} đội vào ${includePO ? "playoff" : "loại trực tiếp"}`}
+        />
+        <RulesCard
+          title="Luật vòng bảng"
+          value={normalizeRulesForState(groupRules, DEFAULT_RULES)}
+          onChange={setGroupRules}
+        />
+      </>
+    ),
+    po: (
+      <>
+        <NumberBox
+          label="Số đội đá playoff"
+          value={Number(poPlan.drawSize) || 0}
+          min={2}
+          max={256}
+          disabled={structureLocked}
+          onChange={(drawSize) => setPo({ drawSize })}
+        />
+        {includeGroup ? (
+          <Button size="small" variant="outlined" disabled={poSeatsLocked || structureLocked} onClick={fillPo}>
+            Lấy {groupCount * topN} đội từ vòng bảng
+          </Button>
+        ) : null}
+        <Choice
+          label="Số vòng playoff"
+          value={poRounds}
+          disabled={structureLocked}
+          onChange={(maxRounds) => setPo({ maxRounds })}
+          options={Array.from({ length: maxPoRounds(poPlan.drawSize) }, (_, i) => ({
+            value: i + 1,
+            label: `${i + 1} vòng`,
+            tag: i === 1 ? "nên dùng" : "",
+          }))}
+          hint={
+            poRounds > 1
+              ? "Thắng vòng 1 đi tiếp. Các đội thua gặp nhau ở vòng sau, thắng thì vẫn được đi tiếp."
+              : "Thắng đi tiếp, thua là dừng."
+          }
+        />
+        <p className="bp-hint">{check.entrants.length} đội vào loại trực tiếp.</p>
+        {sharedPoRule ? (
+          <RulesCard
+            title="Luật playoff, mọi vòng"
+            value={normalizeRulesForState(poRules, DEFAULT_PO_RULES)}
+            onChange={setAllPoRules}
+          />
+        ) : null}
+        {poRounds > 1 && !sharedPoRule
+          ? Array.from({ length: poRounds }, (_, i) => (
+              <RulesCard
+                key={`po-${i + 1}`}
+                title={`Luật playoff vòng ${i + 1}`}
+                value={normalizeRulesForState(poRoundRules[i] || poRules, DEFAULT_PO_RULES)}
+                onChange={(rule) =>
+                  setPoRoundRules((prev) => prev.map((r, k) => (k === i ? rule : r)))
+                }
+              />
+            ))
+          : null}
+        {poRounds > 1 ? (
+          <button
+            type="button"
+            className="bp-link"
+            onClick={() => {
+              const first = normalizeRulesForState(poRoundRules[0] || poRules, DEFAULT_PO_RULES);
+              if (!sharedPoRule) setAllPoRules(first);
+              else
+                setPoRoundRules((prev) =>
+                  prev.map((r, i) => (i === poRounds - 1 ? { ...first, pointsToWin: first.pointsToWin === 11 ? 15 : 11 } : r))
+                );
+            }}
+          >
+            {sharedPoRule ? "Đặt luật riêng cho từng vòng" : "Dùng luật vòng 1 cho mọi vòng"}
+          </button>
+        ) : null}
+      </>
+    ),
+    ko: (
+      <>
+        <Choice
+          label="Số suất trong sơ đồ"
+          value={koConfiguredDrawSize}
+          disabled={structureLocked}
+          onChange={setKoSize}
+          options={drawSizes.map((n) => ({
+            value: n,
+            label: String(n),
+            tag: n === snug ? "vừa khít" : "",
+          }))}
+          hint={
+            check.entrants.length && check.entrants.length < koConfiguredDrawSize
+              ? `${check.entrants.length} đội đi tiếp, ${
+                  koConfiguredDrawSize - check.entrants.length
+                } đội được miễn trận đầu.`
+              : null
+          }
+        />
+        <Choice
+          label="Kiểu đấu"
+          value={normalizeKoFormat(koPlan?.format)}
+          disabled={structureLocked}
+          onChange={setKoFormat}
+          options={[
+            { value: KO_FORMAT_SINGLE, label: "Thua là dừng" },
+            { value: KO_FORMAT_DOUBLE, label: "Nhánh thắng, nhánh thua" },
+          ]}
+        />
+        {koIsDoubleElim ? (
+          <Choice
+            label="Nhánh thua bắt đầu nhận đội từ"
+            value={koStartRoundKey || "SF"}
+            onChange={(startRoundKey) =>
+              setKoPlanState((prev) => ({
+                ...prev,
+                doubleElim: { ...(prev?.doubleElim || {}), startRoundKey },
+              }))
+            }
+            options={koStartRoundOptions}
+          />
+        ) : (
+          <Toggle
+            label="Có trận tranh hạng ba"
+            hint="Hai đội thua bán kết gặp nhau"
+            checked={koThirdPlace}
+            onChange={setKoThirdPlace}
+          />
+        )}
+        <RulesCard
+          title="Luật loại trực tiếp"
+          value={normalizeRulesForState(koRules, DEFAULT_RULES)}
+          onChange={setKoRules}
+        />
+        {koIsDoubleElim ? null : (
+          <>
+            <Toggle label="Bán kết dùng luật riêng" checked={koSemiOverride} onChange={setKoSemiOverride} />
+            {koSemiOverride ? (
+              <RulesCard
+                title="Luật bán kết"
+                value={normalizeRulesForState(koSemiRules, DEFAULT_RULES)}
+                onChange={setKoSemiRules}
+              />
+            ) : null}
+          </>
+        )}
+        <Toggle label="Chung kết dùng luật riêng" checked={koFinalOverride} onChange={setKoFinalOverride} />
+        {koFinalOverride ? (
+          <RulesCard
+            title="Luật chung kết"
+            value={normalizeRulesForState(koFinalRules, DEFAULT_RULES)}
+            onChange={setKoFinalRules}
+          />
+        ) : null}
+        {existingKoBracketId && !koIsDoubleElim ? (
+          <div className="bp-note" data-tone="warn">
+            <strong>Vòng này đã có trong giải</strong>
+            <p>Sửa xong, bấm nút dưới để dựng lại riêng vòng loại trực tiếp. Vòng trước giữ nguyên.</p>
+            <Button
+              size="small"
+              variant="outlined"
+              color="warning"
+              disabled={rebuildingKnockout}
+              onClick={() => setRebuildAsk(true)}
+            >
+              {rebuildingKnockout ? "Đang dựng lại…" : "Dựng lại vòng loại trực tiếp"}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    ),
+  }[stage];
 
-        <StagePreviewDialog
-          open={structPreviewOpen}
-          onClose={() => setStructPreviewOpen(false)}
-          includeGroup={includeGroup}
-          groupSizes={groupSizes}
-          includePO={includePO}
-          poPlan={poPlan}
-        />
-      </Box>
-    </DashboardLayout>
-  );
+  const problems = problemsOf(stage);
+  const boardTitle = { groups: "Các bảng", po: "Sơ đồ playoff", ko: "Sơ đồ loại trực tiếp" }[stage];
+  const { rematch } = check;
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box p={3}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-          <Typography variant="h5" fontWeight={700}>
-            Tạo sơ đồ • {tournament?.name}
-          </Typography>
-          <Chip size="small" label={(tournament?.eventType || "").toUpperCase()} sx={{ ml: 1 }} />
-        </Stack>
-
-        {/* Banner nếu đã có sơ đồ */}
-        {hasExisting && (
-          <Alert severity="info" sx={{ mb: 2 }} variant="outlined">
-            <AlertTitle>Giải này đã có sơ đồ (brackets) rồi</AlertTitle>
-            Hệ thống đã tự nạp lại cấu hình vào tab “Tự thiết kế & Seed map” để chỉnh tiếp nếu cần.
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1 }}>
-              <Button
-                variant="contained"
-                onClick={() => navigate(`/admin/tournaments/${tournamentId}/brackets`)}
+      <div className="bp">
+        <header className="bp-top">
+          <div className="bp-top-name">
+            <h5>{tournament?.name}</h5>
+            <p>
+              {started ? summary : "Chưa có sơ đồ"}
+              {started ? (
+                <em className="bp-tag" data-tone={dirty ? "warn" : "good"}>
+                  {dirty ? "Chưa lưu" : "Đã lưu"}
+                </em>
+              ) : null}
+              {hasExisting ? (
+                <button type="button" className="bp-link" onClick={openBracketAdmin}>
+                  Xem sơ đồ đang chạy
+                </button>
+              ) : null}
+            </p>
+          </div>
+          {started ? (
+            <div className="bp-top-do">
+              <button
+                type="button"
+                className="bp-icon"
+                disabled={past.current.at <= 0}
+                onClick={() => travel(-1)}
+                title="Hoàn tác (Ctrl Z)"
               >
-                Đi tới quản trị bracket
+                <UndoIcon fontSize="small" /> Hoàn tác
+              </button>
+              <button
+                type="button"
+                className="bp-icon"
+                disabled={past.current.at >= past.current.list.length - 1}
+                onClick={() => travel(1)}
+                title="Làm lại (Ctrl Shift Z)"
+                aria-label="Làm lại"
+              >
+                <RedoIcon fontSize="small" />
+              </button>
+              <Button
+                variant="outlined"
+                color="secondary"
+                disabled={hasLockedStages || !!existingKoBracketId}
+                onClick={() => setStartOpen(true)}
+              >
+                Mẫu nhanh
               </Button>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={allowOverwrite}
-                    onChange={(e) => setAllowOverwrite(e.target.checked)}
-                  />
-                }
-                label="Ghi đè sơ đồ hiện tại khi bấm Tạo sơ đồ"
-              />
-            </Stack>
-          </Alert>
-        )}
+              <Button variant="outlined" disabled={savingDraft || !dirty} onClick={() => saveDraft().catch(() => {})}>
+                {savingDraft ? "Đang lưu…" : "Lưu nháp"}
+              </Button>
+              <Button variant="contained" onClick={() => setApplyOpen(true)}>
+                Áp dụng vào giải
+              </Button>
+            </div>
+          ) : null}
+        </header>
 
-        <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-          <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-            <Tab label="Option 1: Gợi ý (Auto)" value="auto" />
-            <Tab label="Option 2: Tự thiết kế & Seed map" value="manual" />
-          </Tabs>
-
-          {tab === "auto" ? (
-            <Stack spacing={2}>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={includeGroup}
-                      onChange={(e) => setIncludeGroup(e.target.checked)}
-                    />
-                  }
-                  label="Có vòng bảng"
-                />
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={includePO}
-                      onChange={(e) => setIncludePO(e.target.checked)}
-                    />
-                  }
-                  label="Có vòng PO (cắt bớt)"
-                />
-              </Stack>
-
-              {/* Số đội đã thanh toán (đầu vào duy nhất để AI nghĩ) */}
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                <TextField
-                  size="small"
-                  type="number"
-                  label="Số đội đã thanh toán"
-                  value={paidCount}
-                  // giữ nguyên như code gốc: nếu muốn chỉnh tay thì sau bạn đổi thành state khác
-                  onChange={() => toast.info("Dữ liệu thanh toán đang lấy từ API ạ.")}
-                  sx={{ width: 240 }}
-                  helperText="AI chỉ dựa vào số lượng này, không gắn đội cụ thể"
-                />
-              </Stack>
-
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Button variant="contained" onClick={askOpenAI} disabled={askingAI}>
-                  {askingAI ? "Đang hỏi AI" : "Hỏi AI (gợi ý + seed)"}
-                </Button>
-                <Button variant="outlined" onClick={commitAIPlan} disabled={!aiPlan}>
-                  Tạo sơ đồ theo đề xuất
-                </Button>
-              </Stack>
-
-              {/* Tùy chọn: hiện tóm tắt */}
-              {aiPlan && (
-                <Alert severity="success" variant="outlined">
-                  <AlertTitle>Đề xuất đã sẵn sàng</AlertTitle>
-                  {aiPlan.groups
-                    ? `Group x${aiPlan.groups.count} → KO ${aiPlan.ko.drawSize}`
-                    : aiPlan.po
-                    ? `PO ${aiPlan.po.drawSize} → KO ${aiPlan.ko.drawSize}`
-                    : `KO ${aiPlan.ko.drawSize}`}
-                </Alert>
-              )}
-            </Stack>
-          ) : (
-            <Stack spacing={3}>
-              {/* ===== Group config ===== */}
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="center">
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={includeGroup}
-                      onChange={(e) => setIncludeGroup(e.target.checked)}
-                    />
-                  }
-                  label="Thêm Vòng bảng (Vx)"
-                />
-                {includeGroup && (
-                  <Button
-                    size="small"
-                    variant="text"
-                    onClick={() => setStructPreviewOpen(true)}
-                    sx={{ whiteSpace: "nowrap" }}
-                  >
-                    Xem sơ đồ
-                  </Button>
-                )}
-                {includeGroup && (
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                    <TextField
-                      size="small"
-                      type="number"
-                      label="Số bảng"
-                      value={groupCount}
-                      onChange={(e) => setGroupCount(parseInt(e.target.value || "0", 10))}
-                    />
-                    <TextField
-                      size="small"
-                      type="number"
-                      label="Số đội / bảng (nếu không nhập tổng)"
-                      value={groupSize}
-                      onChange={(e) => setGroupSize(parseInt(e.target.value || "0", 10))}
-                    />
-                    <TextField
-                      size="small"
-                      type="number"
-                      label="Tổng số đội (tuỳ chọn)"
-                      value={groupTotal}
-                      onChange={(e) => setGroupTotal(parseInt(e.target.value || "0", 10))}
-                      helperText="Nếu >0: chia đều, dư dồn bảng cuối"
-                    />
-                    <Divider orientation="vertical" flexItem />
-                    <TextField
-                      size="small"
-                      type="number"
-                      label={`Top N/bảng (≤ ${Math.max(1, minGroupSize || 1)})`}
-                      value={groupTopN}
-                      onChange={(e) =>
-                        setGroupTopN(
-                          Math.max(
-                            1,
-                            Math.min(
-                              parseInt(e.target.value || "1", 10),
-                              Math.max(1, minGroupSize || 1)
-                            )
-                          )
-                        )
+        {started ? (
+          <>
+            <FlowBar stages={flow} current={stage} onSelect={setStageKey} />
+            <div className="bp-work">
+              <aside className="bp-side" aria-label={`Cài đặt ${boardTitle}`}>
+                {structureLocked ? (
+                  <div className="bp-note" data-tone="info">
+                    {stage !== "ko" && !lockNote?.locked
+                      ? "Vòng loại trực tiếp đã có trong giải nên cấu trúc vòng này được giữ cố định. Luật trận vẫn đổi được."
+                      : "Vòng này đã bốc thăm hoặc đang đấu nên cấu trúc được giữ cố định. Luật trận vẫn đổi được."}
+                    {(lockNote?.lockReasons || []).map((r) => (
+                      <p key={r}>{plainReason(r)}</p>
+                    ))}
+                  </div>
+                ) : null}
+                {settings}
+              </aside>
+              <SeatDragArea onMove={moveSeat}>
+                <main className="bp-main">
+                  <div className="bp-main-head">
+                    <h6>{boardTitle}</h6>
+                    {stage === "ko" && rematch && !koIsDoubleElim ? (
+                      <span className="bp-pill" data-tone={rematch.isFinal ? "good" : "info"}>
+                        {rematch.isFinal ? "Đội đã gặp nhau chỉ gặp lại ở " : "Đội đã gặp nhau có thể gặp lại từ "}
+                        <b>{rematch.name.toLowerCase()}</b>
+                        {rematch.isFinal || rematch.canWait ? "" : ", không xếp muộn hơn được"}
+                      </span>
+                    ) : null}
+                    {stage === "ko" && check.entrants.length && !koLocked ? (
+                      <div className="bp-main-do">
+                        <Button size="small" variant="text" onClick={(e) => setMethodAnchor(e.currentTarget)}>
+                          Cách xếp khác
+                        </Button>
+                        <Button size="small" variant="outlined" onClick={() => arrange("late")}>
+                          Tự xếp nhánh
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                  {problems.length ? (
+                    <div className="bp-note" data-tone={flag(stage).tone} role="status">
+                      <ul>
+                        {problems.map((x) => (
+                          <li key={x.text}>{x.text}</li>
+                        ))}
+                      </ul>
+                      {stage === "ko" && problems.some((x) => x.fix) && check.entrants.length ? (
+                        <Button size="small" variant="contained" onClick={() => arrange("late")}>
+                          Xếp lại cho khớp
+                        </Button>
+                      ) : null}
+                      {stage === "po" && includeGroup && problems.some((x) => x.fill || x.fix) && !poSeatsLocked ? (
+                        <Button size="small" variant="contained" onClick={fillPo}>
+                          Lấy đội từ vòng bảng
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {stage === "groups" ? (
+                    <GroupsBoard
+                      groups={boardGroups}
+                      topN={topN}
+                      published={publishedNames}
+                      extras={groupExtras}
+                      spare={spare}
+                      onAdd={
+                        manualRemainder && !structureLocked && !publishedNames
+                          ? (i) => setGroupExtras((p) => p.map((n, k) => (k === i ? n + 1 : n)))
+                          : null
                       }
-                      sx={{ width: 180 }}
-                    />
-                    <Chip
-                      size="small"
-                      label={`Min size bảng hiện tại: ${Math.max(0, minGroupSize || 0)}`}
-                    />
-
-                    {/* Cách đổ KO từ Group */}
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                      <TextField
-                        select
-                        size="small"
-                        label="Cách đổ KO (nguồn: Vòng bảng)"
-                        value={group2KOMethod}
-                        onChange={(e) => setGroup2KOMethod(e.target.value)}
-                        sx={{ minWidth: 240 }}
-                      >
-                        <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
-                        <MenuItem value="default">Theo thứ hạng</MenuItem>
-                        <MenuItem value="cross">So le (A1–B2, B1–A2)</MenuItem>
-                        <MenuItem value="shift">Xoay lệch (#2 xoay nửa vòng)</MenuItem>
-                        <MenuItem value="random">Ngẫu nhiên (khác bảng)</MenuItem>
-                        <MenuItem value="snake">Serpentine (rank1 →, rank2 ← ...)</MenuItem>
-                        {/* <MenuItem value="pot">Rút “pot” (1 vs 2, tránh cùng bảng)</MenuItem> */}
-                        <MenuItem value="antiSameGroup">Tránh cùng bảng tối đa</MenuItem>
-                        <MenuItem value="strongWeak">
-                          Mạnh–Yếu (Top1 vs Top2; tránh cùng bảng & gặp sớm)
-                        </MenuItem>
-                        <MenuItem value="strongWeakSpread">
-                          Mạnh–Yếu xa nhất (1 mạnh nhất vs yếu nhất, dần vào giữa)
-                        </MenuItem>
-                      </TextField>
-
-                      <Button
-                        variant="outlined"
-                        onClick={() => prefillKOfromGroups(group2KOMethod)}
-                      >
-                        Đổ seed KO từ Vòng bảng
-                      </Button>
-                    </Stack>
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems="center">
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={manualRemainder}
-                            onChange={(e) => {
-                              const on = e.target.checked;
-                              setManualRemainder(on);
-                              if (!on) setGroupExtras(Array.from({ length: groupCount }, () => 0));
-                            }}
-                            disabled={(Number(groupTotal) || 0) <= 0}
-                          />
-                        }
-                        label="Chia dư thủ công"
-                      />
-                      {(Number(groupTotal) || 0) > 0 && (
-                        <Chip
-                          size="small"
-                          color={groupRemainder > 0 ? "warning" : "success"}
-                          label={`Dư còn lại: ${groupRemainder}`}
-                        />
-                      )}
-                    </Stack>
-                  </Stack>
-                )}
-              </Stack>
-
-              {includeGroup && (
-                <Box sx={{ mt: 1 }}>
-                  <RulesEditor
-                    label="Luật (Vòng bảng)"
-                    value={groupRules}
-                    onChange={setGroupRules}
-                  />
-                </Box>
-              )}
-
-              {/* ===== PO config ===== */}
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="center">
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={includePO}
-                      onChange={(e) => setIncludePO(e.target.checked)}
-                    />
-                  }
-                  label="Thêm Play-Off (PO) trước KO"
-                />
-                {includePO && (
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                    <TextField
-                      size="small"
-                      type="number"
-                      label="PO drawSize"
-                      value={poPlan.drawSize}
-                      onChange={(e) => {
-                        const ds = parseInt(e.target.value || "0", 10);
-                        const maxPossible = maxPoRoundsFor(ds);
-                        setPoPlan((p) => ({
-                          ...p,
-                          drawSize: ds,
-                          maxRounds: Math.max(1, Math.min(maxPossible, p.maxRounds || 1)),
-                        }));
-                      }}
-                    />
-
-                    <Stack direction="column" spacing={0.5} sx={{ minWidth: 220 }}>
-                      <Typography variant="caption" color="text.secondary">
-                        PO tối đa bao nhiêu vòng?
-                      </Typography>
-                      <Select
-                        size="small"
-                        value={poPlan.maxRounds || 1}
-                        onChange={(e) => {
-                          const v = parseInt(e.target.value || "1", 10);
-                          const maxPossible = maxPoRoundsFor(poPlan.drawSize);
-                          setPoPlan((p) => ({
-                            ...p,
-                            maxRounds: Math.max(1, Math.min(maxPossible, v)),
-                          }));
-                        }}
-                      >
-                        {Array.from(
-                          {
-                            length: maxPoRoundsFor(poPlan.drawSize),
-                          },
-                          (_, i) => (
-                            <MenuItem key={i + 1} value={i + 1}>{`V${i + 1} (dừng sau vòng ${
-                              i + 1
-                            })`}</MenuItem>
-                          )
-                        )}
-                      </Select>
-                    </Stack>
-
-                    <Chip
-                      size="small"
-                      label={`PO V1: ${poMatchesForRound(
-                        poPlan.drawSize,
-                        1
-                      )} trận • V tối đa: ${maxPoRoundsFor(poPlan.drawSize)}`}
-                    />
-
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => setStructPreviewOpen(true)}
-                      sx={{ whiteSpace: "nowrap" }}
-                    >
-                      Xem sơ đồ
-                    </Button>
-
-                    {/* Cách đổ KO từ PO */}
-                    <TextField
-                      select
-                      size="small"
-                      label="Cách đổ KO (nguồn: PO)"
-                      value={po2KOMethod}
-                      onChange={(e) => setPo2KOMethod(e.target.value)}
-                      sx={{ minWidth: 240 }}
-                    >
-                      <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
-                      <MenuItem value="default">Theo thứ tự (1–2, 3–4,…)</MenuItem>
-                      <MenuItem value="cross">So le nửa nhánh</MenuItem>
-                      <MenuItem value="shift">Xoay lệch</MenuItem>
-                      <MenuItem value="random">Ngẫu nhiên</MenuItem>
-                      <MenuItem value="lateFirst">Ưu tiên vòng cao (Vmax→…→V1)</MenuItem>
-                      <MenuItem value="interleave">Đan xen theo vòng</MenuItem>
-                      <MenuItem value="pairSplit">Tách lẻ/chẵn</MenuItem>
-                      <MenuItem value="snake">Serpentine</MenuItem>
-                      <MenuItem value="v1v2">Ưu tiên V1 vs V2 (hết V2 → BYE)</MenuItem>
-                      <MenuItem value="v1ByeFirst">
-                        V1 ưu tiên BYE (thừa mới gặp V2)
-                      </MenuItem>
-                      <MenuItem value="v1ByeBalanced">
-                        V1 ưu tiên BYE + gặp đối yếu nhất
-                      </MenuItem>
-                      <MenuItem value="tierCascade">
-                        Bảo toàn theo tầng (V1&gt;V2&gt;V3…)
-                      </MenuItem>
-                      <MenuItem value="ladder">Ladder (giữ dáng + tránh tái đấu)</MenuItem>
-                      <MenuItem value="ladderReverse">
-                        Ladder ngược (tránh tái đấu, ghép xa nhất)
-                      </MenuItem>
-                    </TextField>
-
-                    <Button variant="outlined" onClick={() => prefillKOfromPO(po2KOMethod)}>
-                      Đổ seed KO từ PO
-                    </Button>
-                  </Stack>
-                )}
-              </Stack>
-
-              {includePO && (
-                <Box sx={{ mt: 1 }}>
-                  {/* Luật tổng – mặc định BO1 */}
-                  <RulesEditor
-                    label="Luật (PO) – mặc định cho tất cả round"
-                    value={poRules}
-                    onChange={(val) => {
-                      setPoRules(val);
-                      // fill các round chưa có
-                      setPoRoundRules((prev) => {
-                        const need = Math.max(1, Number(poPlan.maxRounds || 1));
-                        const next = [];
-                        for (let i = 0; i < need; i++) {
-                          next.push(prev[i] ? prev[i] : val);
-                        }
-                        return next;
-                      });
-                    }}
-                  />
-
-                  {/* Luật từng vòng PO */}
-                  <Stack spacing={1} sx={{ mt: 1 }}>
-                    {Array.from(
-                      {
-                        length: Math.max(1, Number(poPlan.maxRounds || 1)),
-                      },
-                      (_, idx) => (
-                        <RulesEditor
-                          key={idx}
-                          label={`Luật PO • V${idx + 1}`}
-                          value={poRoundRules[idx] || poRules || DEFAULT_PO_RULES}
-                          onChange={(val) =>
-                            setPoRoundRules((prev) => {
-                              const next = prev.slice();
-                              next[idx] = val;
-                              return next;
-                            })
-                          }
-                        />
-                      )
-                    )}
-                  </Stack>
-                </Box>
-              )}
-
-              {/* ===== KO config ===== */}
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-                <TextField
-                  size="small"
-                  type="text"
-                  label="KO drawSize"
-                  value={koDrawSizeInput}
-                  onChange={(e) => handleKoDrawSizeInputChange(e.target.value)}
-                  onFocus={() => setKoDrawSizeInputFocused(true)}
-                  onBlur={() => {
-                    setKoDrawSizeInputFocused(false);
-                    commitKoDrawSizeInput();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitKoDrawSizeInput();
-                    }
-                  }}
-                  error={!!koDrawSizeError}
-                  helperText={koDrawSizeError || " "}
-                  inputProps={{ inputMode: "numeric", pattern: "[0-9]*" }}
-                />
-                <Chip
-                  size="small"
-                  label={`KO R1: ${Math.max(1, nextPow2(koPlan.drawSize) / 2)} cặp`}
-                />
-
-                {/* ✅ NEW: toggle third-place */}
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={koThirdPlace}
-                      onChange={(e) => setKoThirdPlace(e.target.checked)}
-                    />
-                  }
-                  label="Có trận tranh hạng 3–4 (hai đội thua Bán kết)"
-                />
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={!!koPlan?.avoidRematchBranches}
-                      onChange={(e) =>
-                        setKoPlanState((prev) => ({
-                          ...prev,
-                          avoidRematchBranches: e.target.checked,
-                        }))
+                      onRemove={(i) =>
+                        setGroupExtras((p) => p.map((n, k) => (k === i ? Math.max(0, n - 1) : n)))
                       }
                     />
-                  }
-                  label="Tách đội đã gặp nhau sang hai nhánh KO"
-                />
-              </Stack>
-
-              <Box sx={{ mt: 1 }}>
-                <RulesEditor label="Luật (KO)" value={koRules} onChange={setKoRules} />
-
-                {/* Mỗi override một dòng riêng */}
-                <Stack spacing={2} sx={{ mt: 1 }}>
-                  {/* Row: Bán kết */}
-                  <Stack
-                    direction={{ xs: "column", sm: "row" }}
-                    spacing={2}
-                    alignItems="flex-start"
-                  >
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={koSemiOverride}
-                          onChange={(e) => setKoSemiOverride(e.target.checked)}
-                        />
-                      }
-                      label="Dùng Rule riêng cho trận Bán kết (KO)"
-                      sx={{ minWidth: 240 }}
-                    />
-
-                    {koSemiOverride && (
-                      <Box sx={{ flexGrow: 1 }}>
-                        <RulesEditor
-                          label="Luật Bán kết (KO)"
-                          value={koSemiRules}
-                          onChange={setKoSemiRules}
-                        />
-                      </Box>
-                    )}
-                  </Stack>
-
-                  {/* Row: Chung kết */}
-                  <Stack
-                    direction={{ xs: "column", sm: "row" }}
-                    spacing={2}
-                    alignItems="flex-start"
-                  >
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={koFinalOverride}
-                          onChange={(e) => setKoFinalOverride(e.target.checked)}
-                        />
-                      }
-                      label="Dùng Rule riêng cho trận Chung kết (KO)"
-                      sx={{ minWidth: 240 }}
-                    />
-
-                    {koFinalOverride && (
-                      <Box sx={{ flexGrow: 1 }}>
-                        <RulesEditor
-                          label="Luật Chung kết (KO)"
-                          value={koFinalRules}
-                          onChange={setKoFinalRules}
-                        />
-                      </Box>
-                    )}
-                  </Stack>
-                </Stack>
-              </Box>
-
-              <Divider />
-
-              {/* ===== Stage preview & seeding ===== */}
-              {stages.map((stage, idx) => (
-                <Paper key={stage.id} variant="outlined" sx={{ p: 2 }}>
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={1}
-                    sx={{ mb: 1, flexWrap: "wrap" }}
-                  >
-                    <Chip color="primary" size="small" label={stage.id} />
-                    <Typography variant="h6" fontWeight={700}>
-                      {stage.title}
-                    </Typography>
-                    <Chip size="small" label={stage.type.toUpperCase()} />
-
-                    {/* Rule summary chips */}
-                    <Stack direction="row" spacing={1} sx={{ ml: 1, flexWrap: "wrap" }}>
-                      {stage.type === "group" && (
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          label={`Rule: ${ruleSummary(
-                            normalizeRulesForState(groupRules, DEFAULT_RULES)
-                          )}`}
-                        />
-                      )}
-                      {stage.type === "po" && (
-                        <Stack direction="row" spacing={1}>
-                          {Array.from(
-                            {
-                              length: Math.max(1, Number(poPlan.maxRounds || 1)),
-                            },
-                            (_, ri) => {
-                              const r = poRoundRules[ri] || poRules || DEFAULT_PO_RULES;
-                              return (
-                                <Chip
-                                  key={ri}
-                                  size="small"
-                                  variant="outlined"
-                                  label={`PO V${ri + 1}: ${ruleSummary(
-                                    normalizeRulesForState(r, DEFAULT_PO_RULES)
-                                  )}`}
-                                />
-                              );
-                            }
-                          )}
-                        </Stack>
-                      )}
-                      {stage.type === "ko" && (
-                        <Stack direction="row" spacing={1}>
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            label={`Rule: ${ruleSummary(
-                              normalizeRulesForState(koRules, DEFAULT_RULES)
-                            )}`}
-                          />
-
-                          {koSemiOverride && (
-                            <Chip
-                              size="small"
-                              color="secondary"
-                              variant="outlined"
-                              label={`Bán kết: ${ruleSummary(
-                                normalizeRulesForState(koSemiRules, DEFAULT_RULES)
-                              )}`}
-                            />
-                          )}
-
-                          {koFinalOverride && (
-                            <Chip
-                              size="small"
-                              color="secondary"
-                              variant="outlined"
-                              label={`Chung kết: ${ruleSummary(
-                                normalizeRulesForState(koFinalRules, DEFAULT_RULES)
-                              )}`}
-                            />
-                          )}
-
-                          {koThirdPlace && (
-                            <Chip size="small" color="secondary" label="Có trận tranh hạng 3–4" />
-                          )}
-                        </Stack>
-                      )}
-                    </Stack>
-                  </Stack>
-
-                  {stage.type === "group" && (
+                  ) : (
                     <>
-                      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        {`Số bảng: ${stage.config.groupCount}${
-                          (groupTotal || 0) > 0
-                            ? ` • Tổng số đội: ${groupTotal} (chia đều, dư dồn bảng cuối)`
-                            : ` • Mỗi bảng dự kiến: ${stage.config.groupSize} đội`
-                        } • Top N/bảng để đổ KO: ${Math.max(
-                          1,
-                          Math.min(Number(groupTopN) || 1, Math.max(1, minGroupSize || 1))
-                        )}`}
-                      </Typography>
-
-                      <Stack gap={2}>
-                        {stage.config.groups.map((g, gi) => {
-                          const sizes = stage.config.groupSizes || [];
-                          const sizeThis = sizes[gi] ?? stage.config.groupSize ?? 0;
-                          const start = sizes.slice(0, gi).reduce((a, b) => a + (b || 0), 0) + 1;
-                          const names = Array.from(
-                            { length: sizeThis },
-                            (_, j) => `Đội ${start + j}`
-                          );
-
-                          return (
-                            <Paper key={g} variant="outlined" sx={{ p: 1.5 }}>
-                              <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-                                <Chip size="small" color="secondary" label={`B${g}`} />
-                                <Typography variant="subtitle2">
-                                  {`Dự kiến ${sizeThis} đội • ${RR_MATCHES(sizeThis)} trận`}
-                                </Typography>
-                                {manualRemainder && (Number(groupTotal) || 0) > 0 && (
-                                  <Stack
-                                    direction="row"
-                                    spacing={0.5}
-                                    alignItems="center"
-                                    sx={{ ml: 1 }}
-                                  >
-                                    <IconButton
-                                      size="small"
-                                      onClick={() => {
-                                        setGroupExtras((prev) => {
-                                          const next = Array.from(
-                                            {
-                                              length: groupCount,
-                                            },
-                                            (_, i) => prev[i] || 0
-                                          );
-                                          if (next[gi] > 0) next[gi] -= 1;
-                                          else toast.info("Nhóm này chưa nhận dư để bớt.");
-                                          return next;
-                                        });
-                                      }}
-                                    >
-                                      <RemoveIcon fontSize="small" />
-                                    </IconButton>
-                                    <IconButton
-                                      size="small"
-                                      onClick={() => {
-                                        if (groupRemainder <= 0) {
-                                          toast.info("Hết số dư để phân bổ.");
-                                          return;
-                                        }
-                                        setGroupExtras((prev) => {
-                                          const next = Array.from(
-                                            {
-                                              length: groupCount,
-                                            },
-                                            (_, i) => prev[i] || 0
-                                          );
-                                          next[gi] += 1;
-                                          return next;
-                                        });
-                                      }}
-                                    >
-                                      <AddIcon fontSize="small" />
-                                    </IconButton>
-                                    <Chip
-                                      size="small"
-                                      variant="outlined"
-                                      label={`+${groupExtras[gi] || 0}`}
-                                    />
-                                  </Stack>
-                                )}
-                              </Stack>
-                              <Stack direction="row" gap={1} flexWrap="wrap">
-                                {names.map((n) => (
-                                  <Chip key={n} label={n} size="small" />
-                                ))}
-                              </Stack>
-                            </Paper>
-                          );
-                        })}
-                      </Stack>
+                      {(stage === "ko" ? !koLocked : !poSeatsLocked && includeGroup) ? (
+                        <p className="bp-hint">
+                          Kéo một suất thả sang suất khác để đổi chỗ, hoặc bấm vào suất để chọn đội.
+                          {includeGroup && stage === "ko" && !includePO ? " Cùng màu là cùng bảng." : ""}
+                        </p>
+                      ) : null}
+                      {stage === "ko" && check.waiting.length && !koLocked ? (
+                        <WaitingTray seats={check.waiting} />
+                      ) : null}
+                      <BracketCanvas
+                        key={stage}
+                        stage={stage}
+                        label={boardTitle}
+                        sections={sections}
+                        editable={stage === "ko" ? !koLocked : !poSeatsLocked}
+                        marks={stage === "ko" ? check.koMarks : check.poMarks}
+                        activeId={seatAt?.id}
+                        onPick={(id, anchor) => setSeatAt({ id, anchor })}
+                      />
                     </>
                   )}
+                </main>
+              </SeatDragArea>
+            </div>
+          </>
+        ) : (
+          <section className="bp-first">
+            <h4>Dựng sơ đồ trong một phút</h4>
+            <p>Chọn mẫu gần đúng nhất, sơ đồ sẽ được xếp sẵn. Mọi thứ vẫn chỉnh được sau đó.</p>
+            {starter}
+          </section>
+        )}
+      </div>
 
-                  {(stage.type === "po" || stage.type === "ko") && (
-                    <Box sx={{ overflowX: "auto" }}>{renderEditableBracket(idx)}</Box>
-                  )}
-                </Paper>
-              ))}
-
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Tooltip
-                  title={
-                    hasExisting && !allowOverwrite
-                      ? "Giải đã có sơ đồ. Tích 'Ghi đè sơ đồ hiện tại' để tạo lại."
-                      : ""
-                  }
-                >
-                  <span>
-                    <Button
-                      variant="contained"
-                      onClick={commitPlan}
-                      disabled={committing || (hasExisting && !allowOverwrite)}
-                      sx={{ color: "white !important" }}
-                    >
-                      {hasExisting && allowOverwrite ? "Ghi đè & tạo lại sơ đồ" : "Tạo sơ đồ"}
-                    </Button>
-                  </span>
-                </Tooltip>
-                <Button variant="outlined" onClick={() => navigate(-1)}>
-                  Quay lại
-                </Button>
-              </Stack>
-            </Stack>
-          )}
-        </Paper>
-
-        {/* Universal Seed Picker with V/B/T codes */}
-        <SeedPickerDialog
-          open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
-          stages={stages.map((s) => ({ ...s, id: s.id }))}
-          currentStageIndex={pickerTarget?.stageIdx ?? stages.length - 1}
-          onPick={(seed) => {
-            if (pickerTarget)
-              putSeed(pickerTarget.stageIdx, pickerTarget.pair, pickerTarget.slot, seed);
-            setPickerOpen(false);
-          }}
-        />
-
-        <StagePreviewDialog
-          open={structPreviewOpen}
-          onClose={() => setStructPreviewOpen(false)}
-          includeGroup={includeGroup}
-          groupSizes={groupSizes}
-          includePO={includePO}
-          poPlan={poPlan}
-        />
-      </Box>
+      <Menu anchorEl={methodAnchor} open={!!methodAnchor} onClose={() => setMethodAnchor(null)}>
+        {(includePO ? PO_METHODS : GROUP_METHODS).map(([value, label]) => (
+          <MenuItem key={value} onClick={() => arrange(value)}>
+            {label}
+          </MenuItem>
+        ))}
+      </Menu>
+      <SeatPicker
+        anchor={seatAt?.anchor}
+        stage={seatInfo?.stage}
+        current={seatInfo ? readSeat(seedsOf(seatInfo.stage), seatInfo.pair, seatInfo.slot) : null}
+        used={usedSeats}
+        source={{ ...structure, groupSizes }}
+        onPick={pickSeat}
+        onClose={() => setSeatAt(null)}
+      />
+      <Dialog open={startOpen} onClose={() => setStartOpen(false)} maxWidth="md" fullWidth>
+        <DialogTitle>Dựng lại theo mẫu</DialogTitle>
+        <DialogContent>{starter}</DialogContent>
+      </Dialog>
+      <ApplyDialog
+        open={applyOpen}
+        onClose={() => setApplyOpen(false)}
+        impact={impact}
+        impactError={impactError}
+        loading={loadingImpact}
+        busy={committing || savingDraft}
+        issues={check.issues}
+        summary={summary}
+        onRefresh={() => refreshImpact(planPayload).catch(() => {})}
+        onApply={commitPlan}
+        onReplaceAll={replaceAllPlan}
+      />
+      <Dialog open={rebuildAsk} onClose={() => setRebuildAsk(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Dựng lại vòng loại trực tiếp?</DialogTitle>
+        <DialogContent>
+          <p className="bp-confirm">
+            Các trận và tỉ số đang có của vòng loại trực tiếp sẽ bị xoá, rồi dựng lại thành{" "}
+            {koConfiguredDrawSize} suất. Vòng trước giữ nguyên và đội vẫn tự vào nhánh như bình thường.
+          </p>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" onClick={() => setRebuildAsk(false)}>
+            Để sau
+          </Button>
+          <Button variant="contained" color="error" onClick={handleRebuildPublishedKnockout}>
+            Xoá và dựng lại
+          </Button>
+        </DialogActions>
+      </Dialog>
     </DashboardLayout>
   );
 }
+
+const GROUP_METHODS = [
+  ["late", "Gặp lại muộn nhất (nên dùng)"],
+  ["default", "Theo thứ hạng"],
+  ["cross", "So le: nhất bảng 1 gặp nhì bảng 2"],
+  ["shift", "Xoay lệch: nhì bảng xoay nửa vòng"],
+  ["snake", "Hình rắn: nhất xuôi, nhì ngược"],
+  ["antiSameGroup", "Tránh cùng bảng"],
+  ["strongWeak", "Mạnh gặp yếu, tránh cùng bảng"],
+  ["strongWeakSpread", "Mạnh nhất gặp yếu nhất"],
+  ["random", "Ngẫu nhiên, khác bảng"],
+];
+const PO_METHODS = [
+  ["late", "Gặp lại muộn nhất (nên dùng)"],
+  ["default", "Theo thứ tự trận"],
+  ["cross", "So le nửa nhánh"],
+  ["shift", "Xoay lệch"],
+  ["lateFirst", "Ưu tiên đội thắng vòng sau"],
+  ["interleave", "Đan xen theo vòng"],
+  ["pairSplit", "Tách trận lẻ và chẵn"],
+  ["snake", "Hình rắn"],
+  ["v1v2", "Thắng vòng 1 gặp thắng vòng 2"],
+  ["v1ByeFirst", "Thắng vòng 1 được miễn trận đầu"],
+  ["v1ByeBalanced", "Thắng vòng 1 được miễn, còn lại gặp đối yếu nhất"],
+  ["tierCascade", "Giữ thứ bậc theo vòng"],
+  ["ladder", "Bậc thang, tránh gặp lại"],
+  ["ladderReverse", "Bậc thang ngược, ghép xa nhất"],
+  ["random", "Ngẫu nhiên"],
+];
 
 /* ===== Normalizers for payload ===== */
 function normalizeSeedsKO(plan) {
