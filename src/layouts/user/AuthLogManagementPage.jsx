@@ -1,68 +1,116 @@
-import { useEffect, useMemo, useState } from "react";
+// Nhật ký đăng nhập, đăng ký: ai, vào từ đâu, được hay không, lúc nào.
+/* eslint-disable react/prop-types */
+import { useEffect, useState } from "react";
+import Icon from "@mui/material/Icon";
 import {
   Alert,
-  Avatar,
-  Box,
   Button,
-  Card,
-  Chip,
+  CircularProgress,
   Dialog,
+  DialogActions,
   DialogContent,
   DialogTitle,
-  FormControl,
-  Grid,
-  InputLabel,
-  MenuItem,
-  Pagination,
-  Select,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TextField,
-  Typography,
 } from "dreamspos/ui";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Tag,
+  fmtDateTime,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
+import { useGetAuthLogDetailQuery, useGetAuthLogsQuery } from "slices/adminApiSlice";
 import {
-  useGetAuthLogDetailQuery,
-  useGetAuthLogsQuery,
-} from "slices/adminApiSlice";
+  CHANNEL_LABEL,
+  LoadError,
+  Pager,
+  Person,
+  RowsLoading,
+  deviceOf,
+  errorText,
+} from "./ndShared";
 
 const PAGE_SIZE = 30;
+const ACTION_LABEL = { login: "Đăng nhập", register: "Đăng ký" };
 
-const fmtDate = (value) => {
-  if (!value) return "-";
-  const d = new Date(value);
-  if (!Number.isFinite(d.getTime())) return "-";
-  return d.toLocaleString("vi-VN");
+const userLabel = (log) => {
+  const u = log?.user;
+  return (
+    u?.nickname || u?.name || u?.phone || u?.email || log?.loginKey || "Không rõ tài khoản"
+  );
 };
+const contactOf = (log) => log?.email || log?.phone || log?.loginKey || "";
 
-const userLabel = (user, fallback = "") =>
-  user?.nickname || user?.name || user?.phone || user?.email || fallback || "-";
-
-const statusColor = (status) => (status === "success" ? "success" : "error");
-
-const tableCellSx = {
-  py: 1.5,
-  px: 2,
-  verticalAlign: "top",
-  whiteSpace: "normal",
-  wordBreak: "break-word",
-};
-
-const ellipsisSx = {
-  display: "block",
-  maxWidth: "100%",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-};
+function DetailDialog({ id, onClose }) {
+  const { currentData: raw, isError, error, refetch } = useGetAuthLogDetailQuery(id);
+  const log = raw?.log || raw;
+  let body;
+  if (isError) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={refetch}>
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được chi tiết. {errorText(error)}
+      </Alert>
+    );
+  } else if (!log) {
+    body = <CircularProgress size={24} />;
+  } else {
+    const ok = log.status === "success";
+    body = (
+      <div className="kit-stack">
+        <Person user={log.user} name={userLabel(log)} sub={contactOf(log)} />
+        <Facts
+          rows={[
+            ["Việc", ACTION_LABEL[log.action] || log.action],
+            ["Kết quả", ok ? "Thành công" : "Thất bại"],
+            ["Lúc", fmtDateTime(log.createdAt)],
+            ["Vào từ", CHANNEL_LABEL[log.channel] || log.channel],
+            ["Thiết bị", deviceOf(log.userAgent)],
+            ["Địa chỉ IP", log.ip || "—"],
+          ]}
+        />
+        {log.errorMessage ? <Alert severity="error">{log.errorMessage}</Alert> : null}
+        <Fold>
+          <Facts
+            rows={[
+              ["Mã trả về", log.statusCode || "—"],
+              ["Đường dẫn", [log.method, log.path].filter(Boolean).join(" ") || "—"],
+              ["Trình duyệt gửi lên", log.userAgent || "—"],
+            ]}
+          />
+          <pre className="nd-pre" style={{ marginTop: 12 }}>
+            {JSON.stringify(raw, null, 2)}
+          </pre>
+        </Fold>
+      </div>
+    );
+  }
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Chi tiết lần truy cập</DialogTitle>
+      <DialogContent>{body}</DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 export default function AuthLogManagementPage() {
   const [page, setPage] = useState(1);
@@ -81,7 +129,7 @@ export default function AuthLogManagementPage() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const { data, isFetching, refetch } = useGetAuthLogsQuery({
+  const { data, isFetching, isError, error, refetch } = useGetAuthLogsQuery({
     page,
     pageSize: PAGE_SIZE,
     keyword,
@@ -89,263 +137,189 @@ export default function AuthLogManagementPage() {
     channel,
     status,
   });
-  const { data: detail } = useGetAuthLogDetailQuery(selectedId, {
-    skip: !selectedId,
-  });
-
   const logs = data?.logs || [];
   const total = data?.total || 0;
-  const totalPages = Math.max(1, data?.totalPages || Math.ceil(total / PAGE_SIZE));
+  const failed = logs.filter((l) => l.status === "failed").length;
+  const filtering = Boolean(searchInput || action || channel || status);
+  const pickWith = (setter) => (v) => {
+    setter(v);
+    setPage(1);
+  };
+  const clear = () => {
+    setSearchInput("");
+    setAction("");
+    setChannel("");
+    setStatus("");
+    setPage(1);
+  };
 
-  const summary = useMemo(() => {
-    const success = logs.filter((l) => l.status === "success").length;
-    const failed = logs.filter((l) => l.status === "failed").length;
-    return { success, failed };
-  }, [logs]);
+  let body;
+  if (isError) {
+    body = <LoadError what="nhật ký" error={error} onRetry={refetch} />;
+  } else if (!data) {
+    body = <RowsLoading />;
+  } else if (!logs.length) {
+    body = (
+      <Empty
+        icon="manage_search"
+        title={filtering ? "Không có lần nào khớp" : "Chưa có lần đăng nhập nào"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc."
+            : "Mỗi lần có người đăng nhập hoặc đăng ký sẽ hiện ở đây."
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <div style={{ overflowX: "auto" }}>
+          <table className="kit-table nd-stack" style={{ opacity: isFetching ? 0.6 : 1 }}>
+            <thead>
+              <tr>
+                <th>Lúc</th>
+                <th>Ai</th>
+                <th>Việc</th>
+                <th>Kết quả</th>
+                <th>Vào từ</th>
+                <th aria-label="Thao tác" />
+              </tr>
+            </thead>
+            <tbody>
+              {logs.map((log) => {
+                const ok = log.status === "success";
+                const name = userLabel(log);
+                const contact = contactOf(log);
+                return (
+                  <tr key={log._id}>
+                    <td className="kit-num" style={{ whiteSpace: "nowrap" }}>
+                      {fmtDateTime(log.createdAt)}
+                    </td>
+                    <td className="nd-wide" style={{ minWidth: 200 }}>
+                      <Person
+                        user={log.user}
+                        size="sm"
+                        name={name}
+                        sub={contact !== name ? contact : null}
+                      />
+                    </td>
+                    <td>{ACTION_LABEL[log.action] || log.action}</td>
+                    <td>
+                      <Tag tone={ok ? "good" : "bad"}>{ok ? "Thành công" : "Thất bại"}</Tag>
+                      {!ok && log.errorMessage ? (
+                        <div className="nd-sub">{log.errorMessage}</div>
+                      ) : null}
+                    </td>
+                    <td>
+                      {CHANNEL_LABEL[log.channel] || log.channel}
+                      <div className="nd-sub kit-num">
+                        {[deviceOf(log.userAgent), log.ip && `IP ${log.ip}`]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </div>
+                    </td>
+                    <td className="kit-end">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="inherit"
+                        onClick={() => setSelectedId(log._id)}
+                      >
+                        Chi tiết
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <Pager
+          page={page}
+          pageSize={PAGE_SIZE}
+          shown={logs.length}
+          total={total}
+          unit="lần"
+          onChange={setPage}
+        />
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Stack spacing={3}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-            <Card sx={{ flex: 1, p: 2 }}>
-              <Typography variant="overline" color="text.secondary">
-                Tổng log theo bộ lọc
-              </Typography>
-              <Typography variant="h4">{total}</Typography>
-            </Card>
-            <Card sx={{ flex: 1, p: 2 }}>
-              <Typography variant="overline" color="text.secondary">
-                Thành công trên trang này
-              </Typography>
-              <Typography variant="h4">{summary.success}</Typography>
-            </Card>
-            <Card sx={{ flex: 1, p: 2 }}>
-              <Typography variant="overline" color="text.secondary">
-                Thất bại trên trang này
-              </Typography>
-              <Typography variant="h4">{summary.failed}</Typography>
-            </Card>
-          </Stack>
-
-          <Card>
-            <MDBox p={3}>
-              <Stack
-                direction={{ xs: "column", lg: "row" }}
-                alignItems={{ xs: "stretch", lg: "center" }}
-                justifyContent="space-between"
-                spacing={2}
-                mb={2}
-              >
-                <Box>
-                  <Typography variant="h5">Log đăng ký / đăng nhập</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Theo dõi toàn bộ API đăng ký, đăng nhập web, app mobile và admin.
-                  </Typography>
-                </Box>
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                  <TextField
-                    size="small"
-                    label="Tìm kiếm"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Email, SĐT, IP, user id"
-                    sx={{ minWidth: 240 }}
-                  />
-                  <FormControl size="small" sx={{ minWidth: 130 }}>
-                    <InputLabel>Loại</InputLabel>
-                    <Select
-                      value={action}
-                      label="Loại"
-                      onChange={(e) => {
-                        setAction(e.target.value);
-                        setPage(1);
-                      }}
-                    >
-                      <MenuItem value="">Tất cả</MenuItem>
-                      <MenuItem value="login">Đăng nhập</MenuItem>
-                      <MenuItem value="register">Đăng ký</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 130 }}>
-                    <InputLabel>Kênh</InputLabel>
-                    <Select
-                      value={channel}
-                      label="Kênh"
-                      onChange={(e) => {
-                        setChannel(e.target.value);
-                        setPage(1);
-                      }}
-                    >
-                      <MenuItem value="">Tất cả</MenuItem>
-                      <MenuItem value="web">Web</MenuItem>
-                      <MenuItem value="mobile">Mobile</MenuItem>
-                      <MenuItem value="admin">Admin</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 140 }}>
-                    <InputLabel>Trạng thái</InputLabel>
-                    <Select
-                      value={status}
-                      label="Trạng thái"
-                      onChange={(e) => {
-                        setStatus(e.target.value);
-                        setPage(1);
-                      }}
-                    >
-                      <MenuItem value="">Tất cả</MenuItem>
-                      <MenuItem value="success">Thành công</MenuItem>
-                      <MenuItem value="failed">Thất bại</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <Button variant="outlined" onClick={() => refetch()} disabled={isFetching}>
-                    Tải lại
-                  </Button>
-                </Stack>
-              </Stack>
-
-              {isFetching && (
-                <Typography variant="body2" color="text.secondary" mb={2}>
-                  Đang tải log...
-                </Typography>
-              )}
-
-              <TableContainer sx={{ overflowX: "hidden" }}>
-                <Table
-                  size="small"
-                  sx={{
-                    width: "100%",
-                    tableLayout: "fixed",
-                    "& .MuiTableCell-root": tableCellSx,
-                  }}
-                >
-                  <TableHead sx={{ display: "table-header-group" }}>
-                    <TableRow>
-                      <TableCell sx={{ width: "15%", fontWeight: 700 }}>Thời gian</TableCell>
-                      <TableCell sx={{ width: "23%", fontWeight: 700 }}>User</TableCell>
-                      <TableCell sx={{ width: "22%", fontWeight: 700 }}>API</TableCell>
-                      <TableCell sx={{ width: "24%", fontWeight: 700 }}>IP / Thiết bị</TableCell>
-                      <TableCell align="center" sx={{ width: "10%", fontWeight: 700 }}>
-                        Trạng thái
-                      </TableCell>
-                      <TableCell align="right" sx={{ width: "6%", fontWeight: 700 }}>
-                        Chi tiết
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {logs.map((log) => (
-                      <TableRow key={log._id}>
-                        <TableCell>
-                          <Typography variant="body2">{fmtDate(log.createdAt)}</Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            HTTP {log.statusCode || "-"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Stack
-                            direction="row"
-                            spacing={1.5}
-                            alignItems="center"
-                            sx={{ minWidth: 0 }}
-                          >
-                            <Avatar src={log.user?.avatar || ""}>
-                              {userLabel(log.user, log.loginKey).charAt(0).toUpperCase()}
-                            </Avatar>
-                            <Box sx={{ minWidth: 0 }}>
-                              <Typography variant="button" sx={ellipsisSx}>
-                                {userLabel(log.user, log.loginKey)}
-                              </Typography>
-                              <Typography variant="caption" color="text.secondary" sx={ellipsisSx}>
-                                {log.email || log.phone || log.loginKey || "-"}
-                              </Typography>
-                            </Box>
-                          </Stack>
-                        </TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={1} mb={0.5}>
-                            <Chip size="small" label={log.action} />
-                            <Chip size="small" variant="outlined" label={log.channel} />
-                          </Stack>
-                          <Typography variant="caption" color="text.secondary" sx={ellipsisSx}>
-                            {log.method} {log.path}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="body2">{log.ip || "-"}</Typography>
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={ellipsisSx}
-                          >
-                            {log.userAgent || "-"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="center">
-                          <Chip
-                            size="small"
-                            color={statusColor(log.status)}
-                            label={log.status === "success" ? "Thành công" : "Thất bại"}
-                          />
-                        </TableCell>
-                        <TableCell align="right">
-                          <Button size="small" onClick={() => setSelectedId(log._id)}>
-                            Xem
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {!logs.length && (
-                      <TableRow>
-                        <TableCell colSpan={6}>
-                          <Alert severity="info">Chưa có log trong bộ lọc này.</Alert>
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-
-              <Grid container alignItems="center" justifyContent="space-between" mt={2}>
-                <Grid item>
-                  <Typography variant="caption" color="text.secondary">
-                    Tổng {total} log
-                  </Typography>
-                </Grid>
-                <Grid item>
-                  <Pagination
-                    page={page}
-                    count={totalPages}
-                    color="primary"
-                    onChange={(_, nextPage) => setPage(nextPage)}
-                  />
-                </Grid>
-              </Grid>
-            </MDBox>
-          </Card>
-        </Stack>
-      </MDBox>
-      <Footer />
-
-      <Dialog open={!!selectedId} onClose={() => setSelectedId("")} maxWidth="md" fullWidth>
-        <DialogTitle>Chi tiết log</DialogTitle>
-        <DialogContent dividers>
-          <Box
-            component="pre"
-            sx={{
-              m: 0,
-              p: 2,
-              bgcolor: "var(--dp-soft)",
-              borderRadius: 1,
-              overflow: "auto",
-              fontSize: 13,
-            }}
+      <PageTop
+        desc="Mọi lần đăng nhập và đăng ký trên trang web, ứng dụng và trang quản trị."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            disabled={isFetching}
+            onClick={() => refetch()}
           >
-            {JSON.stringify(detail || {}, null, 2)}
-          </Box>
-        </DialogContent>
-      </Dialog>
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder="Email, số điện thoại, IP, mã người dùng"
+          />
+          <Segments
+            label="Kết quả"
+            value={status}
+            onChange={pickWith(setStatus)}
+            options={[
+              { value: "", label: "Tất cả" },
+              { value: "success", label: "Thành công" },
+              { value: "failed", label: "Thất bại" },
+            ]}
+          />
+          <Pick
+            label="Việc"
+            value={action}
+            onChange={pickWith(setAction)}
+            options={[
+              { value: "", label: "Tất cả" },
+              { value: "login", label: "Đăng nhập" },
+              { value: "register", label: "Đăng ký" },
+            ]}
+          />
+          <Pick
+            label="Vào từ"
+            value={channel}
+            onChange={pickWith(setChannel)}
+            options={[
+              { value: "", label: "Mọi nơi" },
+              { value: "web", label: CHANNEL_LABEL.web },
+              { value: "mobile", label: CHANNEL_LABEL.mobile },
+              { value: "admin", label: CHANNEL_LABEL.admin },
+            ]}
+          />
+        </FilterBar>
+        {!status && logs.length > 0 && failed / logs.length >= 0.5 && failed >= 5 ? (
+          <Alert
+            severity="warning"
+            action={
+              <Button size="small" onClick={() => pickWith(setStatus)("failed")}>
+                Xem lần thất bại
+              </Button>
+            }
+          >
+            Trang này có {failed} trên {logs.length} lần thất bại.
+          </Alert>
+        ) : null}
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+      </div>
+      <Footer />
+      {selectedId ? <DetailDialog id={selectedId} onClose={() => setSelectedId("")} /> : null}
     </DashboardLayout>
   );
 }

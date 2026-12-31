@@ -1,41 +1,36 @@
-// layouts/studio/StudioLicensesPage.jsx — "Bản quyền Studio": cấp quyền dùng app Pickletour Studio
-// (desktop + iPhone/iPad) cho từng tài khoản, và chia sẻ quyền live trên page Facebook giữa các tài khoản.
+// Bản quyền Studio: ai được dùng Pickletour Studio (máy tính + iPhone/iPad), và chia sẻ quyền phát
+// trên trang Facebook giữa các tài khoản.
 import React from "react";
 import PropTypes from "prop-types";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 import {
   Alert,
   Avatar,
-  Box,
   Button,
-  Checkbox,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
-  IconButton,
-  Paper,
-  Stack,
-  Switch,
-  Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Tabs,
   TextField,
-  Typography,
 } from "dreamspos/ui";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import PersonAddAlt1Icon from "@mui/icons-material/PersonAddAlt1";
-import { toast } from "react-toastify";
-
+import {
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  SearchBox,
+  Section,
+  Segments,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useAddStudioPageShareMutation,
   useGetStudioPageStatsMutation,
@@ -48,9 +43,9 @@ import {
   useUpdateStudioSettingsMutation,
   useUpsertStudioLicenseMutation,
 } from "slices/studioAdminApiSlice";
+import { LoadError, LoadingRows, OutLink, errText } from "../liveShared";
 
-const errText = (e, fallback) => e?.data?.message || e?.error || fallback;
-const fmtDateTime = (d) => (d ? new Date(d).toLocaleString("vi-VN") : "");
+const DAY = 86400000;
 const dateInputValue = (d) => {
   if (!d) return "";
   const x = new Date(d);
@@ -58,99 +53,91 @@ const dateInputValue = (d) => {
   const p = (n) => String(n).padStart(2, "0");
   return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`;
 };
-const userLabel = (u) => u?.nickname || u?.name || "(không tên)";
-const userContact = (u) => [u?.phone, u?.email].filter(Boolean).join(" · ");
-const PLATFORM = { darwin: "Mac", win32: "Windows", linux: "Linux", ios: "iPhone/iPad" };
+const fmtDay = (d) => dateInputValue(d).split("-").reverse().join("/");
+const userLabel = (u) => u?.nickname || u?.name || "Tài khoản chưa có tên";
+const userContact = (u) => [u?.phone, u?.email].filter(Boolean).join(", ");
+const PLATFORM = { darwin: "Mac", win32: "Windows", linux: "Linux", ios: "iPhone, iPad", android: "Android" };
 
-function UserCell({ user }) {
+/** Tình trạng một bản quyền: nhãn, màu, có cần để ý không. */
+function licenseState(row) {
+  if (!row.active) {
+    return row.reason === "expired"
+      ? { key: "off", label: "Hết hạn", tone: "bad" }
+      : { key: "off", label: "Đang khoá", tone: "default" };
+  }
+  const left = row.expiresAt ? new Date(row.expiresAt).getTime() - Date.now() : null;
+  if (left !== null && left < 7 * DAY) return { key: "on", label: "Sắp hết hạn", tone: "warn" };
+  return { key: "on", label: "Đang dùng được", tone: "good" };
+}
+
+function UserCell({ user, children }) {
   return (
-    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-      <Avatar
-        src={user?.avatar || undefined}
-        alt={userLabel(user)}
-        sx={{ width: 36, height: 36 }}
-      />
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="body2" fontWeight={700} noWrap>
-          {userLabel(user)}
-          {user?.name && user?.nickname && user.name !== user.nickname ? (
-            <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>
-              {user.name}
-            </Typography>
-          ) : null}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
-          {userContact(user) || "—"}
-        </Typography>
-      </Box>
-    </Stack>
+    <div className="lv-user">
+      <Avatar src={user?.avatar || undefined} alt="" sx={{ width: 36, height: 36 }}>
+        {userLabel(user).slice(0, 1).toUpperCase()}
+      </Avatar>
+      <div>
+        <div className="lv-name">{userLabel(user)}</div>
+        <div className="kit-sub lv-wrapany">
+          {[user?.name && user?.nickname && user.name !== user.nickname ? user.name : "", userContact(user)]
+            .filter(Boolean)
+            .join(", ") || "Chưa có liên hệ"}
+        </div>
+        {children}
+      </div>
+    </div>
   );
 }
-UserCell.propTypes = { user: PropTypes.object };
+UserCell.propTypes = { user: PropTypes.object, children: PropTypes.node };
 
-/** Ô tìm tài khoản (tên, nickname, SĐT, email) — chọn một tài khoản thì gọi onPick. */
+/** Ô tìm tài khoản (tên, biệt danh, số điện thoại, email); chọn một tài khoản thì gọi onPick. */
 function UserSearch({ label, actionLabel, onPick, disabledIds, busy }) {
   const [keyword, setKeyword] = React.useState("");
-  const [search, { data, isFetching }] = useLazySearchStudioUsersQuery();
+  const [search, { data, isFetching, error }] = useLazySearchStudioUsersQuery();
+  const ready = keyword.trim().length >= 2;
   React.useEffect(() => {
     const k = keyword.trim();
     if (k.length < 2) return undefined;
     const t = setTimeout(() => search(k), 300);
     return () => clearTimeout(t);
   }, [keyword, search]);
-  const items = keyword.trim().length >= 2 ? data?.items || [] : [];
+  const items = ready && !error ? data?.items || [] : [];
+  let note = "";
+  if (!ready) note = "Gõ ít nhất 2 ký tự để tìm.";
+  else if (error) note = errText(error, "Chưa tìm được, thử gõ lại.");
+  else if (isFetching && !items.length) note = "Đang tìm…";
+  else if (!items.length) note = "Không tìm thấy tài khoản nào.";
   return (
-    <Box>
+    <div className="lv-form">
       <TextField
         fullWidth
-        size="small"
+        autoFocus
         label={label}
-        placeholder="Nhập tên, nickname, số điện thoại hoặc email (ít nhất 2 ký tự)"
+        placeholder="Tên, biệt danh, số điện thoại hoặc email"
         value={keyword}
         onChange={(e) => setKeyword(e.target.value)}
+        helperText={note}
       />
-      {keyword.trim().length >= 2 ? (
-        <Paper
-          variant="outlined"
-          sx={{ mt: 1, borderRadius: 2, maxHeight: 280, overflowY: "auto" }}
-        >
-          {isFetching && !items.length ? (
-            <Box sx={{ p: 2, textAlign: "center" }}>
-              <CircularProgress size={20} />
-            </Box>
-          ) : null}
-          {!isFetching && !items.length ? (
-            <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-              Không tìm thấy tài khoản nào.
-            </Typography>
-          ) : null}
+      {items.length ? (
+        <ul className="kit-list" style={{ maxHeight: 320, overflowY: "auto" }}>
           {items.map((u) => {
             const taken = disabledIds?.includes(u._id);
             return (
-              <Stack
-                key={u._id}
-                direction="row"
-                spacing={1}
-                alignItems="center"
-                justifyContent="space-between"
-                sx={{ px: 1.5, py: 1, borderBottom: "1px solid", borderColor: "divider" }}
-              >
+              <li key={u._id} className="kit-item" style={{ gridTemplateColumns: "minmax(0, 1fr) auto" }}>
                 <UserCell user={u} />
-                <Button
-                  size="small"
-                  variant={taken ? "outlined" : "contained"}
-                  disabled={taken || busy}
-                  onClick={() => onPick(u)}
-                  sx={{ flex: "none" }}
-                >
-                  {taken ? "Đã có" : actionLabel}
-                </Button>
-              </Stack>
+                {taken ? (
+                  <Tag>Đã có</Tag>
+                ) : (
+                  <Button size="small" variant="outlined" disabled={busy} onClick={() => onPick(u)}>
+                    {actionLabel}
+                  </Button>
+                )}
+              </li>
             );
           })}
-        </Paper>
+        </ul>
       ) : null}
-    </Box>
+    </div>
   );
 }
 UserSearch.propTypes = {
@@ -161,10 +148,9 @@ UserSearch.propTypes = {
   busy: PropTypes.bool,
 };
 
-/** Chọn các camera máy chủ một tài khoản được dùng (không chọn gì = mọi camera đang bật). */
-function RtspSourcesDialog({ row, onClose, onSave }) {
-  const { data, isLoading } = useGetStudioRtspSourcesQuery();
-  const [picked, setPicked] = React.useState(() => new Set(row.rtspSources || []));
+/** Chọn camera máy chủ (không chọn gì = mọi camera đang bật). */
+function SourcePicker({ picked, onChange }) {
+  const { data, isLoading, error, refetch } = useGetStudioRtspSourcesQuery();
   const [keyword, setKeyword] = React.useState("");
   const sources = data?.items || [];
   const needle = keyword.trim().toLowerCase();
@@ -172,323 +158,400 @@ function RtspSourcesDialog({ row, onClose, onSave }) {
     ? sources.filter((s) => `${s.label} ${s.host}`.toLowerCase().includes(needle))
     : sources;
   const toggle = (id) =>
-    setPicked((old) => {
-      const next = new Set(old);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    onChange(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  if (isLoading) return <LoadingRows rows={2} />;
+  if (error) return <LoadError error={error} what="danh sách camera" onRetry={refetch} />;
+  return (
+    <div className="kit-stack" style={{ gap: 8 }}>
+      <span className="kit-sub">
+        {picked.length
+          ? `Chỉ được dùng ${picked.length} camera đã chọn. `
+          : "Chưa chọn camera nào, nên được dùng mọi camera đang bật. "}
+        {picked.length ? (
+          <button type="button" className="kit-link" onClick={() => onChange([])}>
+            Bỏ chọn hết
+          </button>
+        ) : null}
+      </span>
+      {sources.length > 8 ? (
+        <SearchBox value={keyword} onChange={setKeyword} placeholder="Tìm camera" />
+      ) : null}
+      {shown.length ? (
+        <div className="lv-pick" style={{ maxHeight: 220 }}>
+          {shown.map((s) => (
+            <label key={s.id}>
+              <input type="checkbox" checked={picked.includes(s.id)} onChange={() => toggle(s.id)} />
+              <span>
+                {s.label}{" "}
+                <span className="kit-sub">
+                  {[s.host, s.tailnet ? "mạng Tailscale" : "", s.disabled ? "đang tắt" : ""]
+                    .filter(Boolean)
+                    .join(", ")}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : (
+        <span className="kit-sub">Không có camera nào{needle ? " khớp" : ""}.</span>
+      )}
+    </div>
+  );
+}
+SourcePicker.propTypes = { picked: PropTypes.array.isRequired, onChange: PropTypes.func.isRequired };
+
+function LicenseDialog({ row, onClose }) {
+  const [upsert, { isLoading }] = useUpsertStudioLicenseMutation();
+  const [f, setF] = React.useState(() => ({
+    enabled: !!row.enabled,
+    noWatermark: !!row.noWatermark,
+    var: !!row.var,
+    rtsp: !!row.rtsp,
+    rtspSources: row.rtspSources || [],
+    expires: dateInputValue(row.expiresAt),
+    note: row.note || "",
+  }));
+  const set = (patch) => setF((x) => ({ ...x, ...patch }));
+  const save = async () => {
+    const body = {
+      enabled: f.enabled,
+      noWatermark: f.noWatermark,
+      var: f.var,
+      rtsp: f.rtsp,
+      rtspSources: f.rtspSources,
+      note: f.note,
+    };
+    // Không đổi ngày thì không gửi, để giữ nguyên giờ hết hạn cũ
+    if (f.expires !== dateInputValue(row.expiresAt))
+      body.expiresAt = f.expires ? `${f.expires}T23:59:59` : null;
+    try {
+      await upsert({ userId: row.user._id, ...body }).unwrap();
+      toast.success("Đã lưu bản quyền");
+      onClose();
+    } catch (e) {
+      toast.error(errText(e, "Không lưu được"));
+    }
+  };
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Camera máy chủ cho {userLabel(row.user)}</DialogTitle>
+      <DialogTitle>Bản quyền của {userLabel(row.user)}</DialogTitle>
       <DialogContent>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          Không tích camera nào = được dùng mọi camera đang bật. Tích chọn để giới hạn đúng các
-          camera đó.
-        </Typography>
-        <TextField
-          fullWidth
-          size="small"
-          label="Lọc camera"
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          sx={{ mb: 1 }}
+        <SwitchRow
+          label="Được dùng Studio"
+          hint="Tắt để tạm khoá mà vẫn giữ các lựa chọn bên dưới."
+          checked={f.enabled}
+          onChange={(v) => set({ enabled: v })}
         />
-        {isLoading ? <CircularProgress size={22} /> : null}
-        <Stack sx={{ maxHeight: 360, overflowY: "auto" }}>
-          {shown.map((s) => (
-            <FormControlLabel
-              key={s.id}
-              control={<Checkbox checked={picked.has(s.id)} onChange={() => toggle(s.id)} />}
-              label={
-                <span>
-                  {s.label}
-                  <Typography
-                    component="span"
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ ml: 1 }}
-                  >
-                    {s.host}
-                    {s.tailnet ? " · mạng Tailscale" : ""}
-                    {s.disabled ? " · đang tắt" : ""}
-                  </Typography>
-                </span>
-              }
-            />
-          ))}
-        </Stack>
+        <SwitchRow
+          label="Bỏ logo PickleTour"
+          hint="Hình phát ra không có logo."
+          checked={f.noWatermark}
+          onChange={(v) => set({ noWatermark: v })}
+        />
+        <SwitchRow
+          label="Soi VAR"
+          hint="Được dùng máy phân tích để soi bóng trong hay ngoài sân."
+          checked={f.var}
+          onChange={(v) => set({ var: v })}
+        />
+        <SwitchRow
+          label="Camera máy chủ"
+          hint="Được lấy hình từ camera ở các sân."
+          checked={f.rtsp}
+          onChange={(v) => set({ rtsp: v })}
+        />
+        {f.rtsp ? (
+          <SourcePicker picked={f.rtspSources} onChange={(ids) => set({ rtspSources: ids })} />
+        ) : null}
+        <div className="lv-two" style={{ marginTop: 16 }}>
+          <TextField
+            fullWidth
+            type="date"
+            label="Hết hạn"
+            value={f.expires}
+            onChange={(e) => set({ expires: e.target.value })}
+            helperText="Để trống là không hết hạn. Dùng được tới hết ngày này."
+          />
+          <TextField
+            fullWidth
+            label="Ghi chú"
+            value={f.note}
+            onChange={(e) => set({ note: e.target.value })}
+          />
+        </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => setPicked(new Set())}>Bỏ chọn hết (mọi camera)</Button>
-        <Button onClick={onClose}>Huỷ</Button>
-        <Button variant="contained" onClick={() => onSave([...picked])}>
-          Lưu {picked.size ? `(${picked.size} camera)` : "(mọi camera)"}
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Huỷ
+        </Button>
+        <Button variant="contained" disabled={isLoading} onClick={save}>
+          {isLoading ? "Đang lưu…" : "Lưu"}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
-RtspSourcesDialog.propTypes = {
-  row: PropTypes.object.isRequired,
-  onClose: PropTypes.func.isRequired,
-  onSave: PropTypes.func.isRequired,
-};
+LicenseDialog.propTypes = { row: PropTypes.object.isRequired, onClose: PropTypes.func.isRequired };
 
-function LicenseRow({ row, onSources, onRevoke }) {
+function LicenseRow({ row, onEdit }) {
   const [upsert, { isLoading }] = useUpsertStudioLicenseMutation();
-  const [note, setNote] = React.useState(row.note || "");
-  React.useEffect(() => setNote(row.note || ""), [row.note]);
-  const save = async (body) => {
+  const [remove] = useDeleteStudioLicenseMutation();
+  const st = licenseState(row);
+  const name = userLabel(row.user);
+  const toggle = async () => {
     try {
-      await upsert({ userId: row.user._id, ...body }).unwrap();
-    } catch (e) {
-      toast.error(errText(e, "Không lưu được"));
-    }
-  };
-  const flag = (key) => (
-    <Switch
-      checked={!!row[key]}
-      disabled={isLoading}
-      onChange={(e) => save({ [key]: e.target.checked })}
-    />
-  );
-  const seen = row.lastSeenAt
-    ? `Mở app lần cuối ${fmtDateTime(row.lastSeenAt)} · ${
-        PLATFORM[row.lastPlatform] || row.lastPlatform || "?"
-      } ${row.lastVersion || ""}`
-    : "Chưa mở app lần nào";
-  return (
-    <TableRow hover>
-      <TableCell sx={{ minWidth: 200, maxWidth: 300 }}>
-        <UserCell user={row.user} />
-        <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5, pl: 5.75 }}>
-          {!row.active ? (
-            <Chip
-              size="small"
-              color={row.reason === "expired" ? "warning" : "default"}
-              label={row.reason === "expired" ? "Đã hết hạn" : "Đang khoá"}
-            />
-          ) : null}
-          <Typography variant="caption" color="text.secondary">
-            {seen}
-          </Typography>
-        </Stack>
-      </TableCell>
-      <TableCell align="center">{flag("enabled")}</TableCell>
-      <TableCell align="center">{flag("noWatermark")}</TableCell>
-      <TableCell align="center">{flag("var")}</TableCell>
-      <TableCell align="center" sx={{ whiteSpace: "nowrap" }}>
-        {flag("rtsp")}
-        <Button size="small" disabled={!row.rtsp} onClick={() => onSources(row)} sx={{ ml: 0.5 }}>
-          {row.rtspSources?.length ? `${row.rtspSources.length} camera` : "Mọi camera"}
-        </Button>
-      </TableCell>
-      <TableCell>
-        <TextField
-          size="small"
-          type="date"
-          value={dateInputValue(row.expiresAt)}
-          onChange={(e) =>
-            save({ expiresAt: e.target.value ? `${e.target.value}T23:59:59` : null })
-          }
-          sx={{ width: 138 }}
-        />
-      </TableCell>
-      <TableCell sx={{ width: 130 }}>
-        <TextField
-          size="small"
-          placeholder="Ghi chú"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          onBlur={() => note !== (row.note || "") && save({ note })}
-        />
-      </TableCell>
-      <TableCell align="right">
-        <IconButton
-          size="small"
-          color="error"
-          title="Thu hồi bản quyền"
-          onClick={() => onRevoke(row)}
-        >
-          <DeleteOutlineIcon fontSize="small" />
-        </IconButton>
-      </TableCell>
-    </TableRow>
-  );
-}
-LicenseRow.propTypes = {
-  row: PropTypes.object.isRequired,
-  onSources: PropTypes.func.isRequired,
-  onRevoke: PropTypes.func.isRequired,
-};
-
-function LicensesTab() {
-  const { data, isLoading, isError, refetch } = useGetStudioLicensesQuery();
-  const [upsert, { isLoading: granting }] = useUpsertStudioLicenseMutation();
-  const [remove, { isLoading: revoking }] = useDeleteStudioLicenseMutation();
-  const [updateSettings, { isLoading: savingSettings }] = useUpdateStudioSettingsMutation();
-  const [sourcesRow, setSourcesRow] = React.useState(null);
-  const [revokeRow, setRevokeRow] = React.useState(null);
-  const items = data?.items || [];
-
-  const grant = async (user) => {
-    try {
-      await upsert({ userId: user._id, enabled: true }).unwrap();
-      toast.success(`Đã cấp quyền dùng Studio cho ${userLabel(user)}`);
-    } catch (e) {
-      toast.error(errText(e, "Không cấp được quyền"));
-    }
-  };
-  const saveSources = async (ids) => {
-    try {
-      await upsert({ userId: sourcesRow.user._id, rtspSources: ids }).unwrap();
-      setSourcesRow(null);
+      await upsert({ userId: row.user._id, enabled: !row.enabled }).unwrap();
+      toast.success(row.enabled ? `Đã tạm khoá ${name}` : `Đã mở lại cho ${name}`);
     } catch (e) {
       toast.error(errText(e, "Không lưu được"));
     }
   };
   const revoke = async () => {
+    const ok = await confirmDialog({
+      title: `Thu hồi bản quyền của ${name}?`,
+      text: "Trong vòng 10 phút tài khoản này không mở được Pickletour Studio nữa, buổi đang phát không bị cắt. Các lựa chọn đã đặt sẽ mất. Muốn giữ lại thì dùng Tạm khoá.",
+      confirm: "Thu hồi",
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await remove(revokeRow.user._id).unwrap();
+      await remove(row.user._id).unwrap();
       toast.success("Đã thu hồi bản quyền");
-      setRevokeRow(null);
     } catch (e) {
       toast.error(errText(e, "Không thu hồi được"));
     }
   };
+  const extras = [
+    row.noWatermark ? "Bỏ logo" : "",
+    row.var ? "Soi VAR" : "",
+    row.rtsp ? (row.rtspSources?.length ? `${row.rtspSources.length} camera máy chủ` : "Mọi camera máy chủ") : "",
+  ].filter(Boolean);
+  return (
+    <li className="kit-item lv-lic">
+      <UserCell user={row.user}>
+        {row.note ? <div className="kit-sub">Ghi chú: {row.note}</div> : null}
+      </UserCell>
+      <div>
+        <div className="lv-tags" style={{ justifyContent: "flex-start" }}>
+          <Tag tone={st.tone}>{st.label}</Tag>
+          {extras.map((x) => (
+            <Tag key={x}>{x}</Tag>
+          ))}
+        </div>
+      </div>
+      <div className="kit-sub">
+        <div>{row.expiresAt ? `Hết hạn ${fmtDay(row.expiresAt)}` : "Không hết hạn"}</div>
+        <div>
+          {row.lastSeenAt
+            ? `Mở ${fmtDateTime(row.lastSeenAt)}, ${[
+                PLATFORM[row.lastPlatform] || row.lastPlatform,
+                row.lastVersion ? `bản ${row.lastVersion}` : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}`
+            : "Chưa mở Studio lần nào"}
+        </div>
+      </div>
+      <div className="lv-do">
+        <Button size="small" variant="outlined" color="inherit" onClick={() => onEdit(row)}>
+          Sửa quyền
+        </Button>
+        <MoreMenu
+          label={`Thao tác khác với ${name}`}
+          items={[
+            {
+              label: row.enabled ? "Tạm khoá" : "Mở lại",
+              icon: row.enabled ? "lock" : "lock_open",
+              disabled: isLoading,
+              onClick: toggle,
+            },
+            "-",
+            { label: "Thu hồi bản quyền", icon: "delete", danger: true, onClick: revoke },
+          ]}
+        />
+      </div>
+    </li>
+  );
+}
+LicenseRow.propTypes = { row: PropTypes.object.isRequired, onEdit: PropTypes.func.isRequired };
+
+function LicensesTab({ granting, onCloseGrant, onOpenGrant }) {
+  const { data, isError, error, refetch } = useGetStudioLicensesQuery();
+  const [upsert, { isLoading: saving }] = useUpsertStudioLicenseMutation();
+  const [updateSettings, { isLoading: savingSettings }] = useUpdateStudioSettingsMutation();
+  const [editId, setEditId] = React.useState(null);
+  const [keyword, setKeyword] = React.useState("");
+  const [view, setView] = React.useState("all");
+  const items = data?.items || [];
+  const editRow = items.find((r) => r.user._id === editId);
+  const off = items.filter((r) => licenseState(r).key === "off").length;
+  const needle = keyword.trim().toLowerCase();
+  const shown = items.filter((r) => {
+    if (view !== "all" && licenseState(r).key !== view) return false;
+    return `${r.user.name || ""} ${r.user.nickname || ""} ${userContact(r.user)} ${r.note || ""}`
+      .toLowerCase()
+      .includes(needle);
+  });
+
+  const grant = async (user) => {
+    try {
+      await upsert({ userId: user._id, enabled: true }).unwrap();
+      toast.success(`Đã cấp quyền dùng Studio cho ${userLabel(user)}`);
+      onCloseGrant();
+      setEditId(user._id);
+    } catch (e) {
+      toast.error(errText(e, "Không cấp được quyền"));
+    }
+  };
   const setEnforce = async (enforce) => {
+    const ok = await confirmDialog(
+      enforce
+        ? {
+            title: "Chặn cả các bản Studio cũ?",
+            text: "Tài khoản chưa có bản quyền sẽ không tạo được buổi phát Facebook và không soi VAR được từ mọi bản Studio. Chỉ nên bật khi đội phát đã cập nhật bản mới và đã được cấp quyền.",
+            confirm: "Bật chặn",
+          }
+        : {
+            title: "Thôi chặn các bản Studio cũ?",
+            text: "Người dùng bản Studio cũ hơn 0.12 sẽ phát và soi VAR được dù chưa có bản quyền.",
+            confirm: "Thôi chặn",
+          }
+    );
+    if (!ok) return;
     try {
       await updateSettings({ enforce }).unwrap();
+      toast.success("Đã lưu");
     } catch (e) {
       toast.error(errText(e, "Không lưu được"));
     }
   };
 
-  return (
-    <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-        <UserSearch
-          label="Cấp quyền cho tài khoản"
-          actionLabel="Cấp quyền dùng Studio"
-          onPick={grant}
-          busy={granting}
-          disabledIds={items.map((r) => r.user._id)}
-        />
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-          Tài khoản quản trị luôn có đủ quyền, không cần cấp. Tài khoản khác phải có ở danh sách
-          dưới mới mở được Pickletour Studio (bản từ 0.12).
-        </Typography>
-      </Paper>
+  let body;
+  if (isError && !data) {
+    body = (
+      <div className="kit-card-body">
+        <LoadError error={error} what="danh sách bản quyền" onRetry={refetch} />
+      </div>
+    );
+  } else if (!data) body = <LoadingRows />;
+  else if (!shown.length) {
+    body = (
+      <Empty
+        icon={items.length ? "search_off" : "verified_user"}
+        title={items.length ? "Không có tài khoản nào khớp" : "Chưa cấp bản quyền cho ai"}
+        text={
+          items.length
+            ? "Thử gõ ngắn hơn hoặc chọn Tất cả."
+            : "Tài khoản quản trị luôn dùng được Studio. Người khác phải được cấp ở đây."
+        }
+        action={
+          items.length ? null : (
+            <Button variant="outlined" onClick={onOpenGrant}>
+              Cấp quyền cho tài khoản đầu tiên
+            </Button>
+          )
+        }
+      />
+    );
+  } else {
+    body = (
+      <ul className="kit-list">
+        {shown.map((row) => (
+          <LicenseRow key={row.user._id} row={row} onEdit={(r) => setEditId(r.user._id)} />
+        ))}
+      </ul>
+    );
+  }
 
+  return (
+    <>
       {data && !data.networkConfigured ? (
         <Alert severity="warning">
-          Máy chủ chưa cấu hình Tailscale nên quyền “Camera máy chủ” chỉ dùng được trên máy đã cài
+          Máy chủ chưa nối mạng Tailscale, nên quyền Camera máy chủ chỉ dùng được trên máy đã tự cài
           Tailscale.
         </Alert>
       ) : null}
-
-      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
-        {isLoading ? (
-          <Box sx={{ p: 4, textAlign: "center" }}>
-            <CircularProgress size={26} />
-          </Box>
-        ) : null}
-        {isError ? (
-          <Alert severity="error" action={<Button onClick={refetch}>Thử lại</Button>}>
-            Không tải được danh sách bản quyền.
-          </Alert>
-        ) : null}
-        {!isLoading && !isError && !items.length ? (
-          <Typography color="text.secondary" sx={{ p: 3 }}>
-            Chưa cấp bản quyền cho tài khoản nào. Tìm tài khoản ở ô phía trên để cấp.
-          </Typography>
-        ) : null}
-        {items.length ? (
-          <TableContainer>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Tài khoản</TableCell>
-                  <TableCell align="center">Dùng app</TableCell>
-                  <TableCell align="center">Bỏ logo</TableCell>
-                  <TableCell align="center">VAR</TableCell>
-                  <TableCell align="center">Camera máy chủ</TableCell>
-                  <TableCell>Hết hạn</TableCell>
-                  <TableCell>Ghi chú</TableCell>
-                  <TableCell />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {items.map((row) => (
-                  <LicenseRow
-                    key={row.user._id}
-                    row={row}
-                    onSources={setSourcesRow}
-                    onRevoke={setRevokeRow}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        ) : null}
-      </Paper>
-
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-        <FormControlLabel
-          control={
-            <Switch
-              checked={!!data?.enforce}
-              disabled={savingSettings || !data}
-              onChange={(e) => setEnforce(e.target.checked)}
-            />
+      {items.length ? (
+        <FilterBar
+          onClear={
+            needle || view !== "all"
+              ? () => {
+                  setKeyword("");
+                  setView("all");
+                }
+              : undefined
           }
-          label="Chặn cả ở máy chủ (áp dụng cho mọi bản Studio, kể cả bản cũ)"
-        />
-        <Typography variant="body2" color="text.secondary">
-          Bản Studio từ 0.12 tự khoá khi tài khoản chưa có bản quyền. Các bản cũ hơn không có màn
-          khoá; bật công tắc này thì máy chủ từ chối tạo live Facebook qua PickleTour và Soi VAR từ
-          Studio với tài khoản chưa được cấp — nên bật sau khi đội live đã cập nhật bản mới và được
-          cấp quyền.
-        </Typography>
-      </Paper>
-
-      {sourcesRow ? (
-        <RtspSourcesDialog
-          row={sourcesRow}
-          onClose={() => setSourcesRow(null)}
-          onSave={saveSources}
-        />
+        >
+          <SearchBox value={keyword} onChange={setKeyword} placeholder="Tìm tên, số điện thoại, email" />
+          <Segments
+            label="Lọc theo tình trạng"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "all", label: "Tất cả", count: items.length },
+              { value: "on", label: "Dùng được", count: items.length - off },
+              { value: "off", label: "Khoá hoặc hết hạn", count: off },
+            ]}
+          />
+        </FilterBar>
       ) : null}
-      <Dialog open={!!revokeRow} onClose={() => setRevokeRow(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>Thu hồi bản quyền?</DialogTitle>
+      <Section flush className="tl-card">
+        {body}
+      </Section>
+      <Section title="Chặn các bản Studio cũ">
+        <SwitchRow
+          label="Chặn cả ở máy chủ"
+          hint="Studio từ bản 0.12 tự khoá khi tài khoản chưa có bản quyền. Bản cũ hơn không tự khoá được, bật mục này thì máy chủ từ chối thay."
+          checked={!!data?.enforce}
+          disabled={savingSettings || !data}
+          onChange={setEnforce}
+        />
+      </Section>
+
+      {editRow ? (
+        <LicenseDialog key={editRow.user._id} row={editRow} onClose={() => setEditId(null)} />
+      ) : null}
+      <Dialog open={granting} onClose={onCloseGrant} maxWidth="sm" fullWidth>
+        <DialogTitle>Cấp quyền dùng Studio</DialogTitle>
         <DialogContent>
-          <Typography variant="body2">
-            {revokeRow ? userLabel(revokeRow.user) : ""} sẽ không mở được Pickletour Studio nữa (có
-            hiệu lực trong vòng 10 phút; buổi live đang chạy không bị cắt). Muốn tạm khoá mà giữ
-            nguyên các lựa chọn, hãy tắt công tắc “Dùng app”.
-          </Typography>
+          <UserSearch
+            label="Tìm tài khoản"
+            actionLabel="Cấp quyền"
+            onPick={grant}
+            busy={saving}
+            disabledIds={items.map((r) => r.user._id)}
+          />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRevokeRow(null)}>Huỷ</Button>
-          <Button color="error" variant="contained" disabled={revoking} onClick={revoke}>
-            Thu hồi
+          <Button variant="outlined" color="inherit" onClick={onCloseGrant}>
+            Đóng
           </Button>
         </DialogActions>
       </Dialog>
-    </Stack>
+    </>
   );
 }
+LicensesTab.propTypes = {
+  granting: PropTypes.bool,
+  onCloseGrant: PropTypes.func.isRequired,
+  onOpenGrant: PropTypes.func.isRequired,
+};
 
-const fmtCount = (n) => (Number.isFinite(n) ? n.toLocaleString("vi-VN") : null);
-
-function PageCard({ page, onShare, stats }) {
-  const pageUrl = stats?.pageUrl || page.pageUrl || (page.pageId ? `https://www.facebook.com/${page.pageId}` : "");
-  const fanCount = stats ? stats.fanCount : page.fanCount;
-  const followersCount = stats ? stats.followersCount : page.followersCount;
+function PageRow({ page, onShare, stats }) {
+  const pageUrl =
+    stats?.pageUrl || page.pageUrl || (page.pageId ? `https://www.facebook.com/${page.pageId}` : "");
+  const fans = stats ? stats.fanCount : page.fanCount;
+  const followers = stats ? stats.followersCount : page.followersCount;
   const [remove, { isLoading }] = useRemoveStudioPageShareMutation();
   const expired = page.expireAt && new Date(page.expireAt).getTime() < Date.now();
   const unshare = async (user) => {
+    const ok = await confirmDialog({
+      title: `Thu quyền của ${userLabel(user)}?`,
+      text: `${userLabel(user)} sẽ không phát được lên trang ${page.pageName} nữa.`,
+      confirm: "Thu quyền",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await remove({ connectionId: page.id, userId: user._id }).unwrap();
       toast.success(`Đã thu quyền của ${userLabel(user)} trên ${page.pageName}`);
@@ -496,102 +559,70 @@ function PageCard({ page, onShare, stats }) {
       toast.error(errText(e, "Không thu được quyền"));
     }
   };
+  const counts = [
+    Number.isFinite(fans) ? `${fmtNumber(fans)} lượt thích` : "",
+    Number.isFinite(followers) && followers !== fans ? `${fmtNumber(followers)} người theo dõi` : "",
+  ].filter(Boolean);
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-      <Stack
-        direction={{ xs: "column", md: "row" }}
-        spacing={1.5}
-        alignItems={{ md: "center" }}
-        justifyContent="space-between"
-      >
-        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
-          <Avatar
-            src={page.pagePicture || undefined}
-            alt={page.pageName}
-            sx={{ width: 44, height: 44 }}
-          />
-          <Box sx={{ minWidth: 0 }}>
-            <Typography fontWeight={800} noWrap>
-              {pageUrl ? (
-                <Box
-                  component="a"
-                  href={pageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Mở fanpage trên Facebook"
-                  sx={{ color: "inherit", textDecoration: "none", "&:hover": { textDecoration: "underline", color: "primary.main" } }}
+    <li className="kit-item lv-row3">
+      <div className="lv-user" style={{ alignItems: "flex-start" }}>
+        <Avatar src={page.pagePicture || undefined} alt="" sx={{ width: 44, height: 44 }}>
+          {String(page.pageName || "?").slice(0, 1)}
+        </Avatar>
+        <div>
+          <div className="lv-name">{page.pageName}</div>
+          <div className="kit-sub">
+            {[
+              `Kết nối bởi ${userLabel(page.owner)}`,
+              userContact(page.owner),
+              ...counts,
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          </div>
+          {!counts.length && stats !== undefined ? (
+            <div className="kit-sub">
+              Chưa lấy được số lượt thích, có thể kết nối Facebook đã hết hạn.
+            </div>
+          ) : null}
+          <div className="kit-row" style={{ gap: 6, marginTop: 6 }}>
+            <span className="kit-sub">
+              {page.shares.length ? "Cũng được phát:" : "Chỉ người kết nối được phát"}
+            </span>
+            {page.shares.map((s) => (
+              <span className="lv-share" key={s.user._id} title={s.user.phone || undefined}>
+                {userLabel(s.user)}
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  aria-label={`Thu quyền của ${userLabel(s.user)}`}
+                  title="Thu quyền"
+                  onClick={() => unshare(s.user)}
                 >
-                  {page.pageName} ↗
-                </Box>
-              ) : (
-                page.pageName
-              )}
-              {expired ? (
-                <Chip size="small" color="warning" label="Quyền Facebook hết hạn" sx={{ ml: 1 }} />
-              ) : null}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block" }}>
-              Kết nối bởi {userLabel(page.owner)}
-              {userContact(page.owner) ? ` · ${userContact(page.owner)}` : ""}
-            </Typography>
-            {fmtCount(fanCount) || fmtCount(followersCount) ? (
-              <Stack direction="row" spacing={0.75} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
-                {fmtCount(fanCount) ? (
-                  <Chip size="small" color="primary" variant="outlined" label={`👍 ${fmtCount(fanCount)} lượt thích`} />
-                ) : null}
-                {fmtCount(followersCount) && followersCount !== fanCount ? (
-                  <Chip size="small" variant="outlined" label={`${fmtCount(followersCount)} người theo dõi`} />
-                ) : null}
-              </Stack>
-            ) : stats === undefined ? null : (
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-                Chưa lấy được số lượt thích (quyền Facebook của kết nối có thể đã hết hạn)
-              </Typography>
-            )}
-          </Box>
-        </Stack>
-        <Button
-          size="small"
-          variant="outlined"
-          startIcon={<PersonAddAlt1Icon />}
-          onClick={() => onShare(page)}
-          sx={{ flex: "none" }}
-        >
-          Chia sẻ cho tài khoản khác
+                  <Icon>close</Icon>
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="lv-tags">
+        {expired ? <Tag tone="bad">Kết nối hết hạn</Tag> : null}
+        <OutLink href={pageUrl}>Mở trang</OutLink>
+      </div>
+      <div className="lv-do">
+        <Button size="small" variant="outlined" color="inherit" onClick={() => onShare(page)}>
+          Chia sẻ
         </Button>
-      </Stack>
-      <Stack
-        direction="row"
-        spacing={0.75}
-        sx={{ mt: 1.25 }}
-        flexWrap="wrap"
-        useFlexGap
-        alignItems="center"
-      >
-        <Typography variant="caption" color="text.secondary">
-          Được live trên page này:
-        </Typography>
-        {page.shares.length ? (
-          page.shares.map((s) => (
-            <Chip
-              key={s.user._id}
-              size="small"
-              color="info"
-              label={`${userLabel(s.user)}${s.user.phone ? ` · ${s.user.phone}` : ""}`}
-              disabled={isLoading}
-              onDelete={() => unshare(s.user)}
-            />
-          ))
-        ) : (
-          <Typography variant="caption" color="text.secondary">
-            chỉ chủ kết nối
-          </Typography>
-        )}
-      </Stack>
-    </Paper>
+      </div>
+    </li>
   );
 }
-PageCard.propTypes = { page: PropTypes.object.isRequired, onShare: PropTypes.func.isRequired, stats: PropTypes.object };
+PageRow.propTypes = {
+  page: PropTypes.object.isRequired,
+  onShare: PropTypes.func.isRequired,
+  stats: PropTypes.object,
+};
 
 function PagesTab() {
   const [keyword, setKeyword] = React.useState("");
@@ -600,7 +631,7 @@ function PagesTab() {
     const t = setTimeout(() => setApplied(keyword.trim()), 350);
     return () => clearTimeout(t);
   }, [keyword]);
-  const { data, isLoading, isFetching, isError, refetch } = useGetStudioPagesQuery(applied);
+  const { data, isFetching, error, refetch } = useGetStudioPagesQuery(applied);
   const [addShare, { isLoading: adding }] = useAddStudioPageShareMutation();
   const [sharePageId, setSharePageId] = React.useState(null);
   const items = data?.items || [];
@@ -626,93 +657,116 @@ function PagesTab() {
   const share = async (user) => {
     try {
       await addShare({ connectionId: sharePage.id, userId: user._id }).unwrap();
-      toast.success(`${userLabel(user)} đã được live trên ${sharePage.pageName}`);
+      toast.success(`${userLabel(user)} đã được phát trên ${sharePage.pageName}`);
     } catch (e) {
       toast.error(errText(e, "Không chia sẻ được"));
     }
   };
 
-  return (
-    <Stack spacing={2}>
-      <Alert severity="info">
-        Tài khoản A kết nối page (ở mục Kết nối Facebook hoặc trong Studio). Chia sẻ cho tài khoản B
-        thì B thấy page đó trong Pickletour Studio và tự tạo được luồng live trên page — không cần
-        đăng nhập Facebook của A. B không gỡ được kết nối và không thấy khoá của page.
-      </Alert>
-      <TextField
-        size="small"
-        label="Tìm page hoặc chủ kết nối"
-        placeholder="Tên page, tên/SĐT/email người kết nối"
-        value={keyword}
-        onChange={(e) => setKeyword(e.target.value)}
-        sx={{ maxWidth: 480 }}
+  let body;
+  if (error && !data) {
+    body = (
+      <div className="kit-card-body">
+        <LoadError error={error} what="danh sách trang" onRetry={refetch} />
+      </div>
+    );
+  } else if (!data) body = <LoadingRows />;
+  else if (!items.length) {
+    body = (
+      <Empty
+        icon={applied ? "search_off" : "link_off"}
+        title={applied ? "Không có trang nào khớp" : "Chưa ai kết nối trang Facebook"}
+        text={
+          applied
+            ? "Thử gõ ngắn hơn."
+            : "Trang hiện ở đây sau khi người dùng kết nối Facebook trên PickleTour hoặc trong Studio."
+        }
       />
-      {isLoading ? (
-        <Box sx={{ p: 4, textAlign: "center" }}>
-          <CircularProgress size={26} />
-        </Box>
-      ) : null}
-      {isError ? (
-        <Alert severity="error" action={<Button onClick={refetch}>Thử lại</Button>}>
-          Không tải được danh sách page.
-        </Alert>
-      ) : null}
-      {!isLoading && !isError && !items.length ? (
-        <Typography color="text.secondary">
-          {applied ? "Không có page nào khớp." : "Chưa có tài khoản nào kết nối page Facebook."}
-        </Typography>
-      ) : null}
-      <Stack spacing={1.25} sx={{ opacity: isFetching ? 0.6 : 1 }}>
+    );
+  } else {
+    body = (
+      <ul className="kit-list" style={{ opacity: isFetching ? 0.6 : 1 }}>
         {items.map((p) => (
-          <PageCard key={p.id} page={p} stats={statsMap[p.id]} onShare={(page) => setSharePageId(page.id)} />
+          <PageRow key={p.id} page={p} stats={statsMap[p.id]} onShare={(x) => setSharePageId(x.id)} />
         ))}
-      </Stack>
+      </ul>
+    );
+  }
 
+  return (
+    <>
+      <span className="kit-sub">
+        Người được chia sẻ thấy trang đó trong Studio và tự phát được, không cần đăng nhập Facebook của người
+        kết nối. Họ không gỡ được kết nối và không thấy mã của trang.
+      </span>
+      <FilterBar>
+        <SearchBox value={keyword} onChange={setKeyword} placeholder="Tìm tên trang hoặc người kết nối" />
+      </FilterBar>
+      <Section flush className="tl-card">
+        {body}
+      </Section>
       <Dialog open={!!sharePage} onClose={() => setSharePageId(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>Chia sẻ page {sharePage?.pageName}</DialogTitle>
-        <DialogContent sx={{ minHeight: 320 }}>
+        <DialogTitle>Chia sẻ trang {sharePage?.pageName}</DialogTitle>
+        <DialogContent>
           {sharePage ? (
             <UserSearch
-              label="Tài khoản được live trên page này"
+              label="Ai được phát trên trang này"
               actionLabel="Chia sẻ"
               onPick={share}
               busy={adding}
-              disabledIds={[
-                sharePage.owner?._id,
-                ...sharePage.shares.map((s) => s.user._id),
-              ].filter(Boolean)}
+              disabledIds={[sharePage.owner?._id, ...sharePage.shares.map((s) => s.user._id)].filter(Boolean)}
             />
           ) : null}
         </DialogContent>
         <DialogActions>
-          <Button variant="contained" onClick={() => setSharePageId(null)}>
+          <Button variant="outlined" color="inherit" onClick={() => setSharePageId(null)}>
             Xong
           </Button>
         </DialogActions>
       </Dialog>
-    </Stack>
+    </>
   );
 }
 
 export default function StudioLicensesPage() {
-  const [tab, setTab] = React.useState(0);
+  const [tab, setTab] = React.useState("licenses");
+  const [granting, setGranting] = React.useState(false);
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: { xs: 1.5, md: 3 } }}>
-        <Typography variant="h5" fontWeight={800}>
-          Bản quyền Studio
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Cấp quyền dùng app Pickletour Studio (Mac, Windows, iPhone/iPad) cho từng tài khoản
-          PickleTour và chia sẻ quyền live trên page Facebook.
-        </Typography>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-          <Tab label="Tài khoản được cấp" />
-          <Tab label="Chia sẻ page Facebook" />
-        </Tabs>
-        {tab === 0 ? <LicensesTab /> : <PagesTab />}
-      </Box>
+      <PageTop
+        desc="Ai được dùng Pickletour Studio, và ai được phát lên trang Facebook của người khác."
+        actions={
+          tab === "licenses" ? (
+            <Button variant="contained" startIcon={<Icon>person_add</Icon>} onClick={() => setGranting(true)}>
+              Cấp quyền
+            </Button>
+          ) : null
+        }
+      />
+      <div className="kit-stack">
+        <div>
+          <Segments
+            label="Chọn phần cần xem"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "licenses", label: "Quyền dùng Studio" },
+              { value: "pages", label: "Chia sẻ trang Facebook" },
+            ]}
+          />
+        </div>
+        {tab === "licenses" ? (
+          <LicensesTab
+            granting={granting}
+            onCloseGrant={() => setGranting(false)}
+            onOpenGrant={() => setGranting(true)}
+          />
+        ) : (
+          <PagesTab />
+        )}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

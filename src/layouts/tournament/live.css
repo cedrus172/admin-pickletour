@@ -1,0 +1,561 @@
+/* Phát trực tiếp theo sân và nguồn video. Tiền tố al- */
+.al-form {
+  display: grid;
+  gap: 16px;
+}
+/* Ô nhập trong Fold: nội dung thẻ details không kế thừa border-box nên phải đặt lại */
+.al-form .kit-fold > div {
+  box-sizing: border-box;
+}
+.al-form > * {
+  min-width: 0;
+}
+.al-form h6 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--dp-text);
+}
+.al-form h6:not(:first-child) {
+  padding-top: 16px;
+  border-top: 1px solid var(--dp-line);
+}
+.al-two {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: start;
+}
+.al-two > * {
+  min-width: 0;
+}
+.al-eye {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dp-sub);
+  cursor: pointer;
+}
+.al-eye:hover {
+  color: var(--dp-text);
+}
+.al-eye:focus-visible {
+  outline: 2px solid var(--dp-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.al-code {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12.5px;
+  color: var(--dp-sub);
+  overflow-wrap: anywhere;
+}
+
+.al-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+}
+.al-layout > div:first-child {
+  display: grid;
+  gap: 10px;
+}
+.al-frame {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  aspect-ratio: 16 / 9;
+  padding: 8px;
+  border-radius: 8px;
+  background: #2b6b52;
+}
+.al-frame > div {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.al-frame > [data-at$="right"] {
+  align-items: flex-end;
+}
+.al-frame > [data-at^="bottom"] {
+  justify-content: flex-end;
+}
+.al-frame span {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1b2850;
+  font-size: 12px;
+  font-weight: 600;
+}
+.al-frame span[data-kind="scoreboard"] {
+  background: #1b2850;
+  color: #fff;
+}
+
+.al-shot {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+}
+.al-shot img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.al-shot p {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+/* ── Danh sách sân ── */
+.kit-item.al-court {
+  grid-template-columns: minmax(140px, 0.6fr) minmax(220px, 1.6fr) 340px;
+}
+.al-court > .kit-row {
+  justify-content: flex-end;
+}
+.al-tips {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+.al-tips li {
+  list-style: decimal;
+}
+.al-court .kit-row {
+  gap: 6px 8px;
+}
+.al-err {
+  color: var(--kit-bad);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.al-dest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.al-dest > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--dp-field-line);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dp-text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.al-dest a:hover {
+  border-color: var(--dp-primary);
+  color: var(--kit-pri);
+}
+.al-dest button {
+  display: inline-flex;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--dp-sub);
+  cursor: pointer;
+}
+.al-delay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--dp-sub);
+  margin: 0;
+}
+.al-delay input {
+  width: 72px;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--dp-field-line);
+  border-radius: 6px;
+  background: var(--dp-field-bg);
+  color: var(--dp-text);
+  font: inherit;
+}
+
+/* ── Nguồn video ── */
+.al-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  margin: 0;
+  border-top: 1px solid var(--dp-line);
+  background: var(--dp-muted-bg);
+  color: var(--dp-text);
+  font-weight: 700;
+  cursor: pointer;
+}
+.al-group span {
+  font-weight: 400;
+  color: var(--dp-sub);
+  font-size: 13px;
+}
+.kit-item.al-src {
+  grid-template-columns: 24px minmax(0, 1.5fr) minmax(150px, 0.9fr) auto;
+  padding: 12px 16px;
+}
+.al-src[data-off] .kit-item-name {
+  color: var(--dp-sub);
+}
+.al-pick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  margin: 0;
+  cursor: pointer;
+}
+.al-pick input,
+.al-group input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--dp-primary);
+  cursor: pointer;
+}
+.al-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--dp-primary);
+  border-radius: 8px;
+  background: var(--dp-hover);
+  color: var(--dp-text);
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  .kit-item.al-court {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .al-court > .kit-row {
+    justify-content: flex-start;
+  }
+  .kit-item.al-src {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+  }
+  .al-src > :nth-child(3) {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+}
+@media (max-width: 640px) {
+  .al-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Bảng điểm trên livestream ── */
+.al-editor {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  align-items: start;
+}
+.al-editor > * {
+  min-width: 0;
+}
+.al-sticky {
+  position: sticky;
+  top: 76px;
+}
+.al-stage {
+  display: flex;
+  aspect-ratio: 16 / 9;
+  min-height: 220px;
+  width: 100%;
+  padding: 14px;
+  border-radius: 8px;
+  background: #2b6b52;
+  overflow: hidden;
+}
+.al-stage[data-corner$="r"] {
+  justify-content: flex-end;
+}
+.al-stage[data-corner^="b"] {
+  align-items: flex-end;
+}
+@media (max-width: 1100px) {
+  .al-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .al-sticky {
+    position: static;
+  }
+}
+@media (max-width: 480px) {
+  .al-stage > div {
+    zoom: 0.82;
+  }
+}
+
+/* ── Tham số bốc thăm ── */
+.al-algo {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  align-items: start;
+}
+.al-algo > * {
+  min-width: 0;
+}
+.al-wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+.al-json {
+  margin: 0;
+  padding: 12px;
+  max-height: 320px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--dp-muted-bg);
+  color: var(--dp-text);
+  font-size: 12px;
+}
+@media (max-width: 1100px) {
+  .al-algo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.al-savebar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  background: var(--dp-card);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+
+/* ── Cụm sân ── */
+.al-dlg {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.al-clusters {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  align-items: start;
+}
+.al-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dp-sub);
+  cursor: grab;
+  touch-action: none;
+  border-radius: 4px;
+}
+.al-grip:focus-visible {
+  outline: 2px solid var(--dp-primary);
+}
+.kit-item[data-drag] {
+  position: relative;
+  z-index: 2;
+  background: var(--dp-card);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.kit-item.al-cluster {
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  padding: 0 16px 0 10px;
+}
+.al-cluster > button {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--dp-text);
+  cursor: pointer;
+}
+.al-cluster[data-on] {
+  background: var(--dp-hover);
+  box-shadow: inset 3px 0 0 var(--dp-primary);
+}
+.kit-item.al-station {
+  grid-template-columns: 22px minmax(110px, 0.7fr) minmax(0, 1.6fr) auto;
+  padding: 12px 16px 12px 10px;
+}
+.al-match {
+  margin-top: 4px;
+  color: var(--dp-text);
+  overflow-wrap: anywhere;
+}
+.al-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 12px;
+  max-width: 460px;
+}
+.al-people .kit-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-left: 0;
+  padding-right: 0;
+}
+.al-qr {
+  justify-self: center;
+  padding: 10px;
+  border-radius: 8px;
+  background: #fff;
+}
+.al-opt {
+  display: block;
+  font-size: 12.5px;
+  color: var(--dp-sub);
+}
+@media (max-width: 991px) {
+  .al-clusters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .al-cluster-list .kit-list {
+    max-height: 260px;
+    overflow: auto;
+  }
+}
+@media (max-width: 640px) {
+  .kit-item.al-station {
+    grid-template-columns: 22px minmax(0, 1fr);
+  }
+  .al-station > :nth-child(n + 3) {
+    grid-column: 2;
+  }
+}
+
+/* ── Trận đang phát ── */
+.kit-item.al-live {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: start;
+}
+.al-live-teams {
+  margin: 6px 0 4px;
+  font-weight: 700;
+  color: var(--dp-text);
+  overflow-wrap: anywhere;
+}
+.al-outputs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.al-outputs > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.al-outputs > li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.al-outputs .kit-row {
+  flex-wrap: nowrap;
+}
+.al-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.al-chips > button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--dp-field-line);
+  border-radius: 6px;
+  background: var(--dp-card);
+  color: var(--dp-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+.al-chips > button[aria-pressed="true"] {
+  border-color: var(--dp-primary);
+  background: var(--dp-hover);
+  font-weight: 700;
+}
+
+/* ── Thử tính điểm trình ── */
+.al-rating {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.8fr);
+  align-items: start;
+}
+.al-pairs {
+  display: grid;
+  gap: 14px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.al-games {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.al-games > legend {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dp-text);
+}
+.al-game {
+  display: grid;
+  grid-template-columns: 52px 110px 110px auto;
+  gap: 10px;
+  align-items: center;
+  justify-content: start;
+}
+.al-label {
+  margin-bottom: 6px;
+  font-size: 14px;
+  color: var(--dp-text);
+}
+.al-up {
+  color: var(--kit-good);
+}
+.al-down {
+  color: var(--kit-bad);
+}
+@media (max-width: 1100px) {
+  .al-rating {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .al-pairs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kit-item.al-live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .al-game {
+    grid-template-columns: 46px minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+}

@@ -1,438 +1,331 @@
-// src/layouts/admin/AdminMatchDetailPage.jsx
-import { useEffect, useMemo, useState } from "react";
-import { useParams, Link as RouterLink } from "react-router-dom";
-import {
-  Box,
-  Stack,
-  Typography,
-  Chip,
-  Button,
-  Paper,
-  Tabs,
-  Tab,
-  Divider,
-  Tooltip,
-} from "dreamspos/ui";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import BoltIcon from "@mui/icons-material/Bolt";
-import ReplayIcon from "@mui/icons-material/Replay";
-import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
-import SportsTennisIcon from "@mui/icons-material/SportsTennis";
-import StadiumIcon from "@mui/icons-material/Stadium";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
-import WorkspacePremiumIcon from "@mui/icons-material/WorkspacePremium";
+// src/layouts/match/AdminMatchDetailPage.jsx
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import Icon from "@mui/material/Icon";
 import { toast } from "react-toastify";
 
-import { useSocket } from "../../context/SocketContext";
-
+import { Alert, Button, Skeleton } from "dreamspos/ui";
 import {
+  BRACKET_TYPE,
+  Facts,
+  Fold,
+  MATCH_STATUS,
+  PageTop,
+  Section,
+  Segments,
+  StatusTag,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  statusOf,
+} from "dreamspos/kit";
+import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
+import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import { useSocket } from "../../context/SocketContext";
+import {
+  useApplyMatchRatingMutation,
   useGetMatchAdminQuery,
   useGetMatchLogsQuery,
   useGetMatchRatingChangesQuery,
-  useApplyMatchRatingMutation,
 } from "../../slices/matchesApiSlice";
 import AdminMatchLogsPanel from "./AdminMatchLogsPanel";
 import AdminMatchRatingPanel from "./AdminMatchRatingPanel";
-import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
-import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import { MatchBoard, winnerText } from "./MatchParts";
+import {
+  courtText,
+  idOf,
+  isSingles,
+  poolNameOf,
+  refereeText,
+  rulesText,
+  sideOf,
+  singleCoder,
+} from "./matchText";
+import "./match.css";
 
-/* ===================== Helpers ===================== */
-const fmtDateTime = (v) => {
-  if (!v) return "—";
-  const d = new Date(v);
-  return isNaN(d) ? "—" : d.toLocaleString();
-};
+const STATUS = { ...MATCH_STATUS, canceled: { label: "Đã huỷ" }, cancelled: { label: "Đã huỷ" } };
+const errText = (e) => e?.data?.message || "";
 
-const isNum = (x) => typeof x === "number" && isFinite(x);
-
-const viStatus = (s) => {
-  switch (s) {
-    case "scheduled":
-      return "Đã lên lịch";
-    case "queued":
-      return "Trong hàng đợi";
-    case "assigned":
-      return "Chờ vào sân";
-    case "live":
-      return "Đang thi đấu";
-    case "finished":
-      return "Đã kết thúc";
-    case "canceled":
-      return "Đã huỷ";
-    default:
-      return s || "—";
-  }
-};
-
-const viBracketType = (t) => {
-  switch (t) {
-    case "group":
-    case "roundrobin":
-      return "Vòng bảng";
-    case "po":
-    case "roundElim":
-      return "Playoff";
-    case "knockout":
-    case "ko":
-      return "Loại trực tiếp";
-    default:
-      return t || "—";
-  }
-};
-
-const viFormat = (m) => viBracketType(m?.format || m?.bracket?.type);
-
-/** Lấy tên người chơi từ object người */
-const personLabel = (p) => {
-  if (!p || typeof p !== "object") {
-    return typeof p === "string" ? `#${p.slice(-6)}` : "—";
-  }
-  return (
-    p.fullName ||
-    p.nickName ||
-    p.displayName ||
-    p.name ||
-    p.email ||
-    p.phone ||
-    (p.user && typeof p.user === "string" ? `#${p.user.slice(-6)}` : "—")
-  );
-};
-
-/** Lấy tên đội (đôi/đơn) */
-const pairLabel = (pair) => {
-  if (!pair) return "—";
-  if (pair.displayName || pair.name) return pair.displayName || pair.name;
-
-  const names = [];
-  if (pair.player1) names.push(personLabel(pair.player1));
-  if (pair.player2) names.push(personLabel(pair.player2));
-
-  if (!names.length && Array.isArray(pair.participants)) {
-    for (const it of pair.participants) {
-      names.push(personLabel(it?.user || it));
-    }
-  }
-  return names.filter(Boolean).join(" & ") || "—";
-};
-
-/** Ưu tiên globalRound (API), nếu không có thì parse từ code/labelKey; luôn hiển thị V */
-const roundTag = (m) => {
-  if (!m) return "";
-  // 1) globalRound từ API (đã cộng dồn theo bracket)
-  const gr = Number(m.globalRound);
-  if (Number.isFinite(gr) && gr > 0) return `V${gr}`;
-
-  // 2) từ code/labelKey: V{n} hoặc R{n}
-  const fromStr = (s) => {
-    if (!s) return "";
-    const mv = /V(\d+)/i.exec(s);
-    if (mv) return `V${mv[1]}`;
-    const mr = /R(\d+)/i.exec(s);
-    if (mr) return `V${mr[1]}`; // convert R -> V cho hiển thị
-    return "";
-  };
-  const byCode = fromStr(m.code) || fromStr(m.labelKey);
-  if (byCode) return byCode;
-
-  // 3) fallback local: rrRound/round (đổi R->V để nhất quán)
-  if (isNum(m.rrRound)) return `V${m.rrRound}`;
-  if (isNum(m.round)) return `V${m.round}`;
-  if (typeof m.round === "string" && m.round) {
-    const mr = /(\d+)/.exec(m.round);
-    if (mr) return `V${mr[1]}`;
-  }
-  return "";
-};
-
-/** Mã trận: ưu tiên code do BE chuẩn hoá theo V */
-const matchCode = (m) => m?.globalCode || m?.code || m?.labelKey || "";
-
-/** T index: order + 1 (nếu có) */
-const matchTIndex = (m) => (isNum(m?.order) ? m.order + 1 : null);
-
-/** Hiển thị tỉ số */
-const scoresDisplay = (m) => {
-  const arr = Array.isArray(m?.gameScores) ? m.gameScores : null;
-  if (arr && arr.length) {
-    const parts = arr
-      .map((g) => {
-        if (Array.isArray(g) && g.length >= 2 && isNum(g[0]) && isNum(g[1]))
-          return `${g[0]}-${g[1]}`;
-        const a = g?.a ?? g?.A ?? g?.home ?? g?.p1;
-        const b = g?.b ?? g?.B ?? g?.away ?? g?.p2;
-        return isNum(a) && isNum(b) ? `${a}-${b}` : null;
-      })
-      .filter(Boolean);
-    if (parts.length) return parts.join(", ");
-  }
-  return "—";
-};
+function useConnected(socket) {
+  const [on, setOn] = useState(Boolean(socket?.connected));
+  useEffect(() => {
+    if (!socket) return undefined;
+    const sync = () => setOn(Boolean(socket.connected));
+    sync();
+    socket.on?.("connect", sync);
+    socket.on?.("disconnect", sync);
+    return () => {
+      socket.off?.("connect", sync);
+      socket.off?.("disconnect", sync);
+    };
+  }, [socket]);
+  return on;
+}
 
 export default function AdminMatchDetailPage() {
   const { id } = useParams();
   const socket = useSocket();
-  const [tab, setTab] = useState(0);
+  const connected = useConnected(socket);
+  const [tab, setTab] = useState("logs");
   const [auto, setAuto] = useState(true);
 
-  const { data: match, refetch: refetchMatch } = useGetMatchAdminQuery(id);
-  const { data: logs, refetch: refetchLogs } = useGetMatchLogsQuery(id, {
-    pollingInterval: auto ? 4000 : 0,
-  });
-  const { data: ratingRows, refetch: refetchRating } = useGetMatchRatingChangesQuery(id, {
-    pollingInterval: auto ? 6000 : 0,
-  });
+  const { currentData: match, error, refetch: refetchMatch } = useGetMatchAdminQuery(id);
+  const {
+    currentData: logs,
+    error: logsError,
+    refetch: refetchLogs,
+  } = useGetMatchLogsQuery(id, { pollingInterval: auto ? 4000 : 0 });
+  const {
+    currentData: ratingRows,
+    error: ratingError,
+    refetch: refetchRating,
+  } = useGetMatchRatingChangesQuery(id, { pollingInterval: auto ? 6000 : 0 });
   const [applyRating, { isLoading: applying }] = useApplyMatchRatingMutation();
 
-  /* ===== Realtime ===== */
-  useEffect(() => {
-    if (!socket || !id) return;
-    socket.emit?.("match:subscribe", { matchId: id });
+  const reload = useCallback(() => {
+    refetchMatch();
+    refetchLogs();
+    refetchRating();
+  }, [refetchMatch, refetchLogs, refetchRating]);
 
-    const onSnapshot = () => {
-      refetchMatch();
-      refetchLogs();
-      refetchRating();
-    };
+  /* ===== Cập nhật trực tiếp ===== */
+  useEffect(() => {
+    if (!socket || !id) return undefined;
+    socket.emit?.("match:subscribe", { matchId: id });
     const onLog = () => refetchLogs();
     const onRatingUpdated = () => {
       refetchMatch();
       refetchRating();
     };
-
-    socket.on?.("match:snapshot", onSnapshot);
+    socket.on?.("match:snapshot", reload);
     socket.on?.("match:log", onLog);
     socket.on?.("rating:updated", onRatingUpdated);
-
     return () => {
       socket.emit?.("match:unsubscribe", { matchId: id });
-      socket.off?.("match:snapshot", onSnapshot);
+      socket.off?.("match:snapshot", reload);
       socket.off?.("match:log", onLog);
       socket.off?.("rating:updated", onRatingUpdated);
     };
-  }, [socket, id, refetchMatch, refetchLogs, refetchRating]);
+  }, [socket, id, reload, refetchMatch, refetchLogs, refetchRating]);
 
-  const statusChip = useMemo(() => {
-    if (!match) return null;
-    const color =
-      match.status === "finished"
-        ? "success"
-        : match.status === "live"
-        ? "warning"
-        : match.status === "canceled"
-        ? "default"
-        : "info";
-    const icon =
-      match.status === "finished" ? (
-        <CheckCircleIcon sx={{ mr: 0.5 }} />
-      ) : (
-        <PlayArrowIcon sx={{ mr: 0.5 }} />
-      );
-    return <Chip icon={icon} color={color} label={viStatus(match.status)} size="small" />;
-  }, [match]);
-
-  const canApply =
-    match && match.status === "finished" && !match.ratingApplied && match.pairA && match.pairB;
+  const empty = isSingles(match) ? "Chưa có VĐV" : "Chưa có đội";
+  const names = {
+    A: sideOf(match, "A", { coder: singleCoder, empty }),
+    B: sideOf(match, "B", { coder: singleCoder, empty }),
+  };
+  const code = match ? singleCoder.codeOf(match) : "";
+  const finished = match?.status === "finished";
+  const canApply = Boolean(finished && !match.ratingApplied && match.pairA && match.pairB);
 
   const handleApply = async () => {
+    const ok = await confirmDialog({
+      title: `Tính điểm trình cho trận ${code}?`,
+      text: "Hệ thống cộng hoặc trừ điểm trình của các VĐV theo kết quả trận. Trang này không có nút hoàn lại.",
+      items: [`${names.A.text} gặp ${names.B.text}`, `Bên thắng: ${winnerText(match, names)}`],
+      confirm: "Tính điểm trình",
+    });
+    if (!ok) return;
     try {
       await applyRating(id).unwrap();
-      toast.success("Đã áp dụng rating cho trận này.");
+      toast.success("Đã tính điểm trình cho trận này");
       refetchMatch();
       refetchRating();
     } catch (e) {
-      toast.error(e?.data?.message || "Áp dụng rating thất bại.");
+      toast.error(errText(e) || "Chưa tính được điểm trình. Thử lại sau.");
     }
   };
 
-  const code = match ? matchCode(match) : "";
-  const teamA = pairLabel(match?.pairA);
-  const teamB = pairLabel(match?.pairB);
-  const tIdx = matchTIndex(match);
+  let ratingState;
+  if (match?.ratingApplied)
+    ratingState = match.ratingAppliedAt ? `Đã tính lúc ${fmtDateTime(match.ratingAppliedAt)}` : "Đã tính";
+  else if (!finished) ratingState = "Tính được sau khi trận kết thúc";
+  else if (!canApply) ratingState = "Không tính vì trận thiếu đội";
+  else ratingState = "Chưa tính";
+
+  const panelError = tab === "logs" ? logsError : ratingError;
+  const panelData = tab === "logs" ? logs : ratingRows;
+  const pool = poolNameOf(match);
+
+  let body;
+  if (!match && error) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={reload}>
+            Tải lại
+          </Button>
+        }
+      >
+        {error.status === 404
+          ? "Không tìm thấy trận này. Có thể trận đã bị xoá hoặc đường dẫn sai."
+          : `Chưa tải được trận này. ${errText(error)}`}
+      </Alert>
+    );
+  } else if (!match) {
+    body = (
+      <Section>
+        <div aria-busy="true">
+          <Skeleton height={90} />
+          <Skeleton height={140} />
+        </div>
+      </Section>
+    );
+  } else {
+    const stageType = match.bracket?.type && statusOf(BRACKET_TYPE, match.bracket.type).label;
+    body = (
+      <>
+        <Section
+          title={
+            <span className="kit-row">
+              <StatusTag map={STATUS} value={match.status} />
+              {match.ratingApplied ? <Tag tone="good">Đã tính điểm trình</Tag> : null}
+              <Tag tone={connected ? "good" : "warn"}>
+                {connected ? "Đang cập nhật trực tiếp" : "Mất kết nối trực tiếp"}
+              </Tag>
+            </span>
+          }
+        >
+          <div className="kit-stack">
+            <MatchBoard m={match} names={names} />
+            <Facts
+              rows={[
+                ["Bên thắng", winnerText(match, names)],
+                ["Trọng tài", refereeText(match) || "Chưa phân"],
+                ["Sân", courtText(match) || "Chưa gán"],
+                match.courtCluster && [
+                  "Cụm sân",
+                  match.courtCluster === "Main" ? "Cụm mặc định" : match.courtCluster,
+                ],
+                ["Giờ dự kiến", fmtDateTime(match.scheduledAt)],
+                ["Bắt đầu", fmtDateTime(match.startedAt)],
+                ["Kết thúc", fmtDateTime(match.finishedAt)],
+                ["Luật đấu", rulesText(match.rules) || "Chưa đặt"],
+                [
+                  "Giải",
+                  match.tournament?._id ? (
+                    <Link
+                      key="t"
+                      className="kit-link"
+                      to={`/admin/tournaments/${match.tournament._id}/matches`}
+                    >
+                      {match.tournament.name || "Chưa đặt tên"}
+                    </Link>
+                  ) : (
+                    "—"
+                  ),
+                ],
+                [
+                  "Giai đoạn",
+                  [match.bracket?.name, stageType, pool && `bảng ${pool}`]
+                    .filter((x, i, a) => x && a.indexOf(x) === i)
+                    .join(", ") || "—",
+                ],
+                ["Điểm trình", ratingState],
+                typeof match.ratingDelta === "number" &&
+                  match.ratingApplied && [
+                    "Thay đổi trung bình",
+                    match.ratingDelta.toFixed(4),
+                  ],
+              ].filter(Boolean)}
+            />
+            <Fold>
+              <Facts
+                rows={[
+                  ["Mã trận trong hệ thống", idOf(match)],
+                  ["Vòng trong giai đoạn", String(match.round ?? "—")],
+                  ["Trận thứ", Number.isFinite(match.order) ? String(match.order + 1) : "—"],
+                  match.labelKey && ["Nhãn nội bộ", match.labelKey],
+                ].filter(Boolean)}
+              />
+            </Fold>
+          </div>
+        </Section>
+
+        <Section
+          flush
+          title="Theo dõi trận"
+          actions={
+            <Segments
+              label="Nội dung"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: "logs", label: "Diễn biến", count: logs?.length },
+                { value: "rating", label: "Điểm trình", count: ratingRows?.length },
+              ]}
+            />
+          }
+        >
+          <div className="md-auto">
+            <SwitchRow
+              label="Tự cập nhật"
+              hint="Nạp lại vài giây một lần. Tắt khi cần đọc kỹ một dòng."
+              checked={auto}
+              onChange={setAuto}
+            />
+          </div>
+          {panelError && !panelData ? (
+            <div className="md-note">
+              <Alert
+                severity="error"
+                action={
+                  <Button size="small" onClick={tab === "logs" ? refetchLogs : refetchRating}>
+                    Tải lại
+                  </Button>
+                }
+              >
+                Chưa tải được {tab === "logs" ? "diễn biến trận" : "thay đổi điểm trình"}.{" "}
+                {errText(panelError)}
+              </Alert>
+            </div>
+          ) : null}
+          {!(panelError && !panelData) && tab === "logs" ? (
+            <AdminMatchLogsPanel logs={logs} names={names} />
+          ) : null}
+          {!(panelError && !panelData) && tab === "rating" ? (
+            <AdminMatchRatingPanel rows={ratingRows} />
+          ) : null}
+        </Section>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: 2 }}>
-        {/* Header */}
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
-          <Button
-            component={RouterLink}
-            to="/admin/matches"
-            startIcon={<ArrowBackIosNewIcon />}
-            size="small"
-          >
-            Quay về danh sách
-          </Button>
-
-          <Typography variant="h5" sx={{ flex: 1, display: "flex", alignItems: "center", gap: 8 }}>
-            <SportsTennisIcon />
-            Trận đấu {code ? `• ${code}` : ""}
-          </Typography>
-
-          {statusChip}
-          <Chip size="small" label={`Vòng: ${roundTag(match) || "—"}`} />
-          <Chip size="small" label={`Thứ tự: ${tIdx ?? "—"}`} />
-
-          {match?.ratingApplied && (
-            <Chip
-              size="small"
-              color="success"
+      <PageTop
+        title={code ? `Trận ${code}` : undefined}
+        desc={match?.tournament?.name}
+        back="/admin/matches"
+        actions={
+          <>
+            <Button
               variant="outlined"
-              icon={<BoltIcon />}
-              label="Đã áp dụng rating"
-            />
-          )}
-          <Chip
-            size="small"
-            variant="outlined"
-            color={socket?.connected ? "success" : "default"}
-            label={socket?.connected ? "Trực tuyến" : "Ngoại tuyến"}
-          />
-        </Stack>
-
-        {/* Thông tin tổng quan */}
-        <Paper sx={{ mb: 2, p: 2 }}>
-          {/* Tên đội + tỉ số */}
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={2}
-            alignItems={{ xs: "flex-start", md: "center" }}
-            justifyContent="space-between"
-            sx={{ mb: 1 }}
-          >
-            <Stack spacing={0.5}>
-              <Typography variant="subtitle2" color="text.secondary">
-                Đội A
-              </Typography>
-              <Typography variant="h6">{teamA}</Typography>
-            </Stack>
-
-            <Stack alignItems="center" justifyContent="center">
-              <Typography variant="body2" color="text.secondary">
-                Tỷ số
-              </Typography>
-              <Typography variant="h6">{scoresDisplay(match)}</Typography>
-            </Stack>
-
-            <Stack spacing={0.5} alignItems={{ xs: "flex-start", md: "flex-end" }}>
-              <Typography variant="subtitle2" color="text.secondary">
-                Đội B
-              </Typography>
-              <Typography variant="h6" textAlign={{ xs: "left", md: "right" }}>
-                {teamB}
-              </Typography>
-            </Stack>
-          </Stack>
-
-          <Divider sx={{ my: 2 }} />
-
-          {/* Chi tiết ngữ cảnh trận */}
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={2}
-            alignItems={{ xs: "flex-start", md: "center" }}
-            justifyContent="space-between"
-          >
-            <Stack spacing={0.5}>
-              <Typography variant="body2">
-                Giải đấu: <b>{match?.tournament?.name || "—"}</b>
-              </Typography>
-              <Typography variant="body2">
-                Giai đoạn:{" "}
-                <b>
-                  {match?.bracket?.name || "—"}{" "}
-                  {match?.bracket?.type ? `(${viBracketType(match.bracket.type)})` : ""}
-                </b>
-              </Typography>
-              <Typography variant="body2">
-                Định dạng: <b>{viFormat(match)}</b>
-              </Typography>
-              {match?.pool && (
-                <Typography variant="body2">
-                  Bảng: <b>{match?.pool?.name || match?.pool?.code || "—"}</b>
-                </Typography>
-              )}
-              <Typography variant="body2">
-                Người thắng: <b>{match?.winner || "—"}</b>
-              </Typography>
-              {typeof match?.ratingDelta === "number" && (
-                <Typography variant="body2">
-                  Δ rating (|Δ| TB): <b>{(match.ratingDelta || 0).toFixed(4)}</b>
-                </Typography>
-              )}
-            </Stack>
-
-            <Stack spacing={0.5}>
-              {match?.courtCluster && (
-                <Typography variant="body2">
-                  <WorkspacePremiumIcon sx={{ fontSize: 16, mr: 0.5, mb: "-3px" }} />
-                  Cụm sân: <b>{match.courtCluster}</b>
-                </Typography>
-              )}
-              <Typography variant="body2">
-                <StadiumIcon sx={{ fontSize: 16, mr: 0.5, mb: "-3px" }} />
-                Sân: <b>{match?.courtStationName || match?.courtStationLabel || match?.courtLabel || "—"}</b>
-              </Typography>
-              <Typography variant="body2">
-                <AccessTimeIcon sx={{ fontSize: 16, mr: 0.5, mb: "-3px" }} />
-                Dự kiến: <b>{fmtDateTime(match?.scheduledAt)}</b>
-              </Typography>
-              <Typography variant="body2">
-                <AccessTimeIcon sx={{ fontSize: 16, mr: 0.5, mb: "-3px" }} />
-                Bắt đầu: <b>{fmtDateTime(match?.startedAt)}</b>
-              </Typography>
-              <Typography variant="body2">
-                <AccessTimeIcon sx={{ fontSize: 16, mr: 0.5, mb: "-3px" }} />
-                Kết thúc: <b>{fmtDateTime(match?.finishedAt)}</b>
-              </Typography>
-
-              <Tooltip title="Làm mới dữ liệu">
-                <Button
-                  onClick={() => {
-                    refetchMatch();
-                    refetchLogs();
-                    refetchRating();
-                  }}
-                  startIcon={<ReplayIcon />}
-                  variant="outlined"
-                  sx={{ mt: 1 }}
-                >
-                  Làm mới
-                </Button>
-              </Tooltip>
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={reload}
+            >
+              Tải lại
+            </Button>
+            {match && !match.ratingApplied ? (
               <Button
+                variant="contained"
+                startIcon={<Icon>bolt</Icon>}
                 onClick={handleApply}
                 disabled={!canApply || applying}
-                variant="contained"
-                startIcon={<BoltIcon />}
+                title={canApply ? undefined : ratingState}
               >
-                Áp dụng rating
+                {applying ? "Đang tính" : "Tính điểm trình"}
               </Button>
-            </Stack>
-          </Stack>
-        </Paper>
-
-        {/* Logs & Rating */}
-        <Paper>
-          <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable">
-            <Tab label="Nhật ký trực tiếp" />
-            <Tab label="Biến động rating" />
-          </Tabs>
-          <Divider />
-          <Box sx={{ p: 2 }}>
-            {tab === 0 && (
-              <AdminMatchLogsPanel
-                logs={logs}
-                auto={auto}
-                setAuto={setAuto}
-                onRefresh={() => refetchLogs()}
-              />
-            )}
-            {tab === 1 && <AdminMatchRatingPanel rows={ratingRows} />}
-          </Box>
-        </Paper>
-      </Box>
+            ) : null}
+          </>
+        }
+      />
+      <div className="kit-stack">{body}</div>
+      <Footer />
     </DashboardLayout>
   );
 }

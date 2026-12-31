@@ -1,41 +1,26 @@
 /* eslint-disable react/prop-types */
-import React, {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Grid,
-  InputAdornment,
-  Link,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
-import { DataGrid } from "dreamspos/ui/DataGrid";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SearchIcon from "@mui/icons-material/Search";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import ReplayIcon from "@mui/icons-material/Replay";
-import RocketLaunchIcon from "@mui/icons-material/RocketLaunch";
-import CloudUploadIcon from "@mui/icons-material/CloudUpload";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
-
+import { Alert, Button, CircularProgress } from "dreamspos/ui";
+import {
+  Empty,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Stats,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useSocket } from "context/SocketContext";
 import useInfinitePagedQuery from "hooks/useInfinitePagedQuery";
 import useInfiniteScrollSentinel from "hooks/useInfiniteScrollSentinel";
@@ -45,219 +30,103 @@ import {
   useLazyGetFbVodDriveMonitorQuery,
   useRetryLiveRecordingExportMutation,
 } from "slices/liveApiSlice";
-
-dayjs.extend(relativeTime);
+import { Health, LoadError, LoadingRows, OutLink, copyText, errText, viFb } from "./liveShared";
 
 const PAGE_SIZE = 0;
+const STATE = {
+  missing_fallback: {
+    label: "Chưa chép",
+    tone: "warn",
+    note: "Chưa có bản lưu trên Drive. Bấm Chép sang Drive.",
+  },
+  failed: { label: "Chép lỗi", tone: "bad", note: "Bấm Chạy lại để thử lần nữa." },
+  waiting_facebook_vod: {
+    label: "Chờ Facebook",
+    tone: "info",
+    note: "Facebook chưa xử lý xong video, hệ thống sẽ tự thử lại.",
+  },
+  exporting: { label: "Đang chép", tone: "info", note: "Đang làm hoặc chờ tới lượt." },
+  ready: { label: "Đã có trên Drive", tone: "good", note: "" },
+};
+const RANGE_OPTIONS = [
+  { value: "7d", label: "7 ngày qua" },
+  { value: "30d", label: "30 ngày qua" },
+  { value: "all", label: "Từ trước tới nay" },
+];
 const STATUS_OPTIONS = [
   { value: "all", label: "Tất cả" },
-  { value: "missing_fallback", label: "Chưa tạo fallback" },
-  { value: "failed", label: "Thất bại" },
-  { value: "waiting_facebook_vod", label: "Chờ Facebook VOD" },
-  { value: "exporting", label: "Đang xử lý" },
-  { value: "ready", label: "Sẵn sàng" },
+  ...["missing_fallback", "failed", "waiting_facebook_vod", "exporting", "ready"].map((value) => ({
+    value,
+    label: STATE[value].label,
+  })),
 ];
-const RANGE_OPTIONS = [
-  { value: "7d", label: "7 ngày" },
-  { value: "30d", label: "30 ngày" },
-  { value: "all", label: "Tất cả" },
-];
-const STATE_META = {
-  missing_fallback: { color: "warning", label: "Chưa tạo fallback" },
-  failed: { color: "error", label: "Thất bại" },
-  waiting_facebook_vod: { color: "secondary", label: "Chờ Facebook VOD" },
-  exporting: { color: "info", label: "Đang xử lý" },
-  ready: { color: "success", label: "Sẵn sàng" },
+// Bước đang chạy, máy chủ trả bằng mã tiếng Anh
+const STAGE = {
+  queued: "Đang chờ tới lượt",
+  queued_retry: "Chờ chạy lại",
+  downloading: "Đang tải video từ Facebook",
+  merging: "Đang ghép video",
+  uploading: "Đang đưa lên Drive",
+  uploading_drive: "Đang đưa lên Drive",
+  delayed_until_window: "Chờ tới khung giờ đêm",
+  awaiting_queue_sync: "Đang xếp hàng",
+  stale_no_job: "Bị kẹt, cần chạy lại",
+  worker_offline: "Máy xử lý video đang tắt",
 };
 
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = dayjs(value);
-  return date.isValid() ? date.format("DD/MM/YYYY HH:mm:ss") : "-";
-}
-
-function formatRelative(value) {
-  if (!value) return "-";
-  const date = dayjs(value);
-  return date.isValid() ? date.fromNow() : "-";
-}
-
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
+function Row({ row, busy, working, actions, main }) {
+  const st = STATE[row.state] || { label: row.stateLabel || "Chưa rõ", tone: "default", note: "" };
+  const stage =
+    row.state === "ready"
+      ? ""
+      : STAGE[String(row.pipelineStage || "").toLowerCase()] ||
+        (st.note ? "" : String(row.pipelineDetail || "").replace(/\.$/, ""));
+  const names =
+    !row.participantsLabel || row.participantsLabel === "Unknown match"
+      ? "Trận chưa rõ tên đội"
+      : row.participantsLabel;
+  const court = String(row.courtLabel || "").replace(/^Court\b/, "Sân");
+  const place = [row.tournamentName, row.bracketName, court].filter(Boolean).join(", ");
   return (
-    <Card sx={{ height: "100%", borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={0.5}>
-          <Typography variant="body2" sx={{ opacity: 0.72 }}>
-            {title}
-          </Typography>
-          <Typography variant="h4" fontWeight={800} color={color}>
-            {value}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.68 }}>
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function StateChip({ row }) {
-  const meta = STATE_META[row.state] || {
-    color: "default",
-    label: row.stateLabel || row.state || "Unknown",
-  };
-  return <Chip size="small" color={meta.color} label={row.stateLabel || meta.label} />;
-}
-
-function MatchCell({ row }) {
-  return (
-    <Stack spacing={0.45} sx={{ py: 0.75 }}>
-      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-        <Typography variant="body2" fontWeight={700}>
-          {row.matchCode || "-"}
-        </Typography>
-        {row.courtLabel ? <Chip size="small" variant="outlined" label={row.courtLabel} /> : null}
-      </Stack>
-      <Typography variant="body2" sx={{ whiteSpace: "normal" }}>
-        {row.participantsLabel || "-"}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.74, whiteSpace: "normal" }}>
-        {[row.tournamentName, row.bracketName].filter(Boolean).join(" - ") || "-"}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.62 }}>
-        Cập nhật: {formatRelative(row.updatedAt)}
-      </Typography>
-    </Stack>
-  );
-}
-
-function FacebookCell({ row }) {
-  return (
-    <Stack spacing={0.45} sx={{ py: 0.75 }}>
-      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-        <Chip size="small" variant="outlined" label={row.facebook?.status || "ENDED"} />
-        {row.facebook?.videoId ? (
-          <Typography variant="caption" sx={{ opacity: 0.74 }}>
-            videoId: {row.facebook.videoId}
-          </Typography>
+    <li className="kit-item lv-row4">
+      <div>
+        <div className="lv-name">{names}</div>
+        <div className="kit-sub">
+          Trận {row.matchCode || "chưa có mã"}
+          {place ? `, ${place}` : ""}
+        </div>
+      </div>
+      <div>
+        <Tag tone={st.tone}>{st.label}</Tag>
+        {row.lastError ? <div className="lv-err">{viFb(row.lastError)}</div> : null}
+        {stage || st.note ? <div className="kit-sub">{stage ? `${stage}.` : st.note}</div> : null}
+        {row.state !== "ready" && row.nextAttemptAt ? (
+          <div className="kit-sub">
+            Thử lại lúc {fmtDateTime(row.nextAttemptAt)}
+            {row.deadlineAt ? `, bỏ cuộc sau ${fmtDateTime(row.deadlineAt)}` : ""}
+          </div>
         ) : null}
-      </Stack>
-      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-        Ended: {formatDateTime(row.facebook?.endedAt)}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-        Next retry: {formatDateTime(row.nextAttemptAt)}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-        Deadline: {formatDateTime(row.deadlineAt)}
-      </Typography>
-      {row.facebook?.watchUrl ? (
-        <Link
-          href={row.facebook.watchUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          underline="hover"
-          sx={{ fontSize: 12, width: "fit-content" }}
-        >
-          Mở Facebook
-        </Link>
-      ) : (
-        <Typography variant="caption" sx={{ opacity: 0.52 }}>
-          Không có link Facebook
-        </Typography>
-      )}
-    </Stack>
-  );
-}
-
-function ExportCell({ row }) {
-  const statusBits = [row.recordingStatus, row.pipelineStage].filter(Boolean).join(" / ");
-  return (
-    <Stack spacing={0.45} sx={{ py: 0.75 }}>
-      <StateChip row={row} />
-      <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-        {statusBits || "Chưa có recording fallback"}
-      </Typography>
-      {row.lastError ? (
-        <Typography variant="caption" color="error" sx={{ whiteSpace: "normal" }}>
-          {row.lastError}
-        </Typography>
-      ) : row.pipelineDetail ? (
-        <Typography variant="caption" sx={{ opacity: 0.62, whiteSpace: "normal" }}>
-          {row.pipelineDetail}
-        </Typography>
-      ) : (
-        <Typography variant="caption" sx={{ opacity: 0.55 }}>
-          Không có lỗi gần đây
-        </Typography>
-      )}
-    </Stack>
-  );
-}
-
-function LinksCell({ row }) {
-  return (
-    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ py: 0.75 }}>
-      {row.playbackUrl ? (
-        <Button
-          size="small"
-          variant="outlined"
-          color="success"
-          component="a"
-          href={row.playbackUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<OpenInNewIcon />}
-        >
-          Playback
-        </Button>
-      ) : null}
-      {row.drivePreviewUrl ? (
-        <Button
-          size="small"
-          variant="outlined"
-          component="a"
-          href={row.drivePreviewUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<OpenInNewIcon />}
-        >
-          Preview
-        </Button>
-      ) : null}
-      {row.driveRawUrl ? (
-        <Button
-          size="small"
-          variant="outlined"
-          component="a"
-          href={row.driveRawUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<OpenInNewIcon />}
-        >
-          Raw URL
-        </Button>
-      ) : null}
-      {row.rawStreamUrl ? (
-        <Button
-          size="small"
-          variant="outlined"
-          component="a"
-          href={row.rawStreamUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<OpenInNewIcon />}
-        >
-          Raw stream
-        </Button>
-      ) : null}
-      {!row.playbackUrl && !row.drivePreviewUrl && !row.driveRawUrl && !row.rawStreamUrl ? (
-        <Typography variant="caption" sx={{ opacity: 0.55 }}>
-          Chưa có link Drive
-        </Typography>
-      ) : null}
-    </Stack>
+      </div>
+      <div>
+        <div className="kit-sub">
+          {row.facebook?.endedAt ? `Phát xong ${fmtDateTime(row.facebook.endedAt)}` : "Chưa rõ giờ phát xong"}
+        </div>
+        <div className="kit-sub">Cập nhật {fmtRelative(row.updatedAt)}</div>
+        <div className="kit-row" style={{ gap: "2px 14px" }}>
+          <OutLink href={row.facebook?.watchUrl}>Facebook</OutLink>
+          <OutLink href={row.playbackUrl}>Xem lại</OutLink>
+          <OutLink href={row.drivePreviewUrl}>Drive</OutLink>
+        </div>
+      </div>
+      <div className="lv-do">
+        {main ? (
+          <Button size="small" variant="outlined" color="inherit" disabled={busy} onClick={main.onClick}>
+            {working ? "Đang gửi…" : main.label}
+          </Button>
+        ) : null}
+        <MoreMenu label={`Thao tác khác với trận ${row.matchCode || ""}`} items={actions} />
+      </div>
+    </li>
   );
 }
 
@@ -322,7 +191,7 @@ export default function FbVodDriveMonitorPage() {
       realtimeTimerRef.current = setTimeout(() => {
         realtimeTimerRef.current = null;
         lastRealtimeRefetchAtRef.current = Date.now();
-        void refresh();
+        refresh().catch(() => {}); // lỗi đã nằm trong queryError
       }, waitMs);
     },
     [refresh]
@@ -374,21 +243,20 @@ export default function FbVodDriveMonitorPage() {
   }, [scheduleRealtimeRefetch, socket]);
 
   const busy = Boolean(ensuringMatchId || retryingRecordingId || forcingRecordingId);
+  const reload = () => refresh().catch(() => {});
 
   const handleEnsureExport = async (matchId) => {
     try {
       setEnsuringMatchId(matchId);
       const response = await ensureExport(matchId).unwrap();
       if (response?.skipped) {
-        toast.info(response?.message || "Không thể tạo fallback cho trận này.");
-      } else if (response?.created) {
-        toast.success("Đã tạo fallback recording và xếp hàng export.");
+        toast.info(response?.message || "Trận này chưa chép được.");
       } else {
-        toast.success("Đã xếp hàng lại fallback Facebook VOD.");
+        toast.success("Đã xếp hàng chép video sang Drive");
       }
-      await refresh();
-    } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể bootstrap fallback.");
+      await reload();
+    } catch (e) {
+      toast.error(errText(e, "Chưa xếp hàng được"));
     } finally {
       setEnsuringMatchId(null);
     }
@@ -398,353 +266,276 @@ export default function FbVodDriveMonitorPage() {
     try {
       setRetryingRecordingId(recordingId);
       await retryExport(recordingId).unwrap();
-      toast.success("Đã đưa recording vào hàng đợi retry export.");
-      await refresh();
-    } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể retry export.");
+      toast.success("Đã xếp hàng chạy lại");
+      await reload();
+    } catch (e) {
+      toast.error(errText(e, "Chưa chạy lại được"));
     } finally {
       setRetryingRecordingId(null);
     }
   };
 
   const handleForceExport = async (recordingId) => {
+    const ok = await confirmDialog({
+      title: "Chép ngay bây giờ?",
+      text: "Không chờ khung giờ đêm. Nếu đang có trận phát trực tiếp, việc chép có thể làm máy chủ chậm lại.",
+      confirm: "Chép ngay",
+    });
+    if (!ok) return;
     try {
       setForcingRecordingId(recordingId);
       await forceExport(recordingId).unwrap();
-      toast.success("Đã force export ngay.");
-      await refresh();
-    } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể force export.");
+      toast.success("Đang chép ngay");
+      await reload();
+    } catch (e) {
+      toast.error(errText(e, "Chưa chép ngay được"));
     } finally {
       setForcingRecordingId(null);
     }
   };
 
-  const columns = useMemo(
-    () => [
-      {
-        field: "match",
-        headerName: "Trận đấu",
-        flex: 1.25,
-        minWidth: 280,
-        sortable: false,
-        renderCell: (params) => <MatchCell row={params.row} />,
-      },
-      {
-        field: "facebook",
-        headerName: "Facebook VOD",
-        flex: 1.05,
-        minWidth: 245,
-        sortable: false,
-        renderCell: (params) => <FacebookCell row={params.row} />,
-      },
-      {
-        field: "exportState",
-        headerName: "Trạng thái",
-        flex: 0.95,
-        minWidth: 230,
-        sortable: false,
-        renderCell: (params) => <ExportCell row={params.row} />,
-      },
-      {
-        field: "links",
-        headerName: "Drive / Playback",
-        flex: 1.05,
-        minWidth: 260,
-        sortable: false,
-        renderCell: (params) => <LinksCell row={params.row} />,
-      },
-      {
-        field: "actions",
-        headerName: "Tác vụ",
-        flex: 1.1,
-        minWidth: 290,
-        sortable: false,
-        renderCell: (params) => {
-          const row = params.row;
-          const ensuringThisRow = ensuringMatchId === row.matchId;
-          const retryingThisRow = retryingRecordingId === row.recordingId;
-          const forcingThisRow = forcingRecordingId === row.recordingId;
+  const ensureAct = (row) =>
+    row.canEnsureExport
+      ? { label: "Chép sang Drive", icon: "cloud_upload", onClick: () => handleEnsureExport(row.matchId) }
+      : null;
+  const retryAct = (row) =>
+    row.canRetryExport && row.recordingId
+      ? { label: "Chạy lại", icon: "replay", onClick: () => handleRetryExport(row.recordingId) }
+      : null;
+  const forceAct = (row) =>
+    row.canForceExport && row.recordingId
+      ? {
+          label: "Chép ngay",
+          hint: "Không chờ khung giờ đêm",
+          icon: "bolt",
+          onClick: () => handleForceExport(row.recordingId),
+        }
+      : null;
 
-          return (
-            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ py: 0.75 }}>
-              {row.canEnsureExport ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="primary"
-                  disabled={busy}
-                  onClick={() => handleEnsureExport(row.matchId)}
-                  startIcon={
-                    ensuringThisRow ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <CloudUploadIcon />
-                    )
-                  }
-                >
-                  {ensuringThisRow ? "Đang xử lý..." : "Tạo + xếp hàng"}
-                </Button>
-              ) : null}
-              {row.canRetryExport ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="warning"
-                  disabled={busy || !row.recordingId}
-                  onClick={() => handleRetryExport(row.recordingId)}
-                  startIcon={
-                    retryingThisRow ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <ReplayIcon />
-                    )
-                  }
-                >
-                  {retryingThisRow ? "Đang retry..." : "Xếp hàng lại"}
-                </Button>
-              ) : null}
-              {row.canForceExport ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="secondary"
-                  disabled={busy || !row.recordingId}
-                  onClick={() => handleForceExport(row.recordingId)}
-                  startIcon={
-                    forcingThisRow ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <RocketLaunchIcon />
-                    )
-                  }
-                >
-                  {forcingThisRow ? "Đang force..." : "Xuất ngay"}
-                </Button>
-              ) : null}
-              {row.facebook?.watchUrl ? (
-                <Button
-                  size="small"
-                  variant="text"
-                  color="inherit"
-                  component="a"
-                  href={row.facebook.watchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  startIcon={<OpenInNewIcon />}
-                >
-                  FB
-                </Button>
-              ) : null}
-            </Stack>
-          );
-        },
-      },
-    ],
-    [busy, ensuringMatchId, forcingRecordingId, retryingRecordingId]
-  );
+  const filtering = Boolean(search || statusFilter !== "all" || range !== "7d");
+  const clear = () => {
+    setSearch("");
+    setStatusFilter("all");
+    setRange("7d");
+  };
+  const loading = isInitialLoading || isLoadingMore || isRefreshing;
+  const failed = summary.failed || 0;
+  const missing = summary.missingFallback || 0;
+  const pickState = (value) => () => setStatusFilter((s) => (s === value ? "all" : value));
+
+  let health = null;
+  if (!queryError && !isInitialLoading && summary.total) {
+    if (failed) {
+      health = (
+        <Health
+          tone="bad"
+          title={`${failed} trận chép lỗi`}
+          text="Lọc các trận lỗi, xem lý do rồi bấm Chạy lại. Nên làm sớm, phòng khi video trên Facebook bị xoá."
+          action={
+            statusFilter === "failed" ? null : (
+              <Button variant="outlined" color="inherit" onClick={() => setStatusFilter("failed")}>
+                Xem các trận lỗi
+              </Button>
+            )
+          }
+        />
+      );
+    } else if (missing) {
+      health = (
+        <Health
+          tone="warn"
+          title={`${missing} trận chưa có bản lưu trên Drive`}
+          text="Bấm Chép sang Drive ở từng trận để giữ video."
+        />
+      );
+    } else {
+      health = <Health tone="good" title="Việc chép video đang chạy bình thường" />;
+    }
+  }
+
+  let body;
+  if (queryError && !rows.length) {
+    body = (
+      <div className="kit-card-body">
+        <LoadError error={queryError} what="danh sách trận" onRetry={reload} />
+      </div>
+    );
+  } else if (isInitialLoading && !rows.length) {
+    body = <LoadingRows />;
+  } else if (!rows.length) {
+    body = (
+      <Empty
+        icon={filtering ? "search_off" : "video_library"}
+        title={filtering ? "Không có trận nào khớp" : "7 ngày qua không có trận nào cần chép"}
+        text={
+          filtering
+            ? "Thử gõ ngắn hơn hoặc bỏ bớt điều kiện lọc."
+            : "Trang này chỉ hiện trận phát trên Facebook mà không có bản ghi riêng."
+        }
+        action={
+          filtering ? (
+            <Button variant="outlined" onClick={clear}>
+              Xoá lọc
+            </Button>
+          ) : (
+            <Button variant="outlined" onClick={() => setRange("30d")}>
+              Xem 30 ngày qua
+            </Button>
+          )
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={loading}>
+          {rows.map((row) => {
+            const acts = [retryAct(row), ensureAct(row), forceAct(row)].filter(Boolean);
+            return (
+              <Row
+                key={row.id}
+                row={row}
+                busy={busy}
+                working={
+                  (ensuringMatchId && ensuringMatchId === row.matchId) ||
+                  (row.recordingId && [retryingRecordingId, forcingRecordingId].includes(row.recordingId))
+                }
+                main={acts[0]}
+                actions={[
+                  ...acts.slice(1).map((a) => ({ ...a, disabled: busy })),
+                  row.driveRawUrl
+                    ? {
+                        label: "Mở tệp gốc trên Drive",
+                        icon: "download",
+                        onClick: () => window.open(row.driveRawUrl, "_blank", "noopener"),
+                      }
+                    : null,
+                  row.rawStreamUrl
+                    ? {
+                        label: "Mở luồng video gốc",
+                        icon: "play_circle",
+                        onClick: () => window.open(row.rawStreamUrl, "_blank", "noopener"),
+                      }
+                    : null,
+                  row.facebook?.videoId
+                    ? {
+                        label: "Chép mã video Facebook",
+                        icon: "content_copy",
+                        onClick: () => copyText(row.facebook.videoId),
+                      }
+                    : null,
+                ]}
+              />
+            );
+          })}
+        </ul>
+        <div className="kit-pager">
+          <span>
+            Đang hiện {fmtNumber(rows.length)} trong {fmtNumber(total)} trận
+          </span>
+          {hasMore ? <span>Kéo xuống để xem thêm</span> : null}
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            alignItems={{ xs: "flex-start", md: "center" }}
-            justifyContent="space-between"
-          >
-            <Stack spacing={0.35}>
-              <Typography variant="h4" fontWeight={800}>
-                FB VOD {"->"} Drive
-              </Typography>
-              <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                Quản lý các trận chỉ có Facebook VOD và pipeline đưa video hoàn chỉnh lên Drive.
-              </Typography>
-            </Stack>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-              <Chip
-                color={socketOn ? "success" : "default"}
-                label={socketOn ? "Socket realtime OK" : "Socket mất kết nối"}
-              />
-              <Button
-                variant="outlined"
-                onClick={() => void refresh()}
-                disabled={isInitialLoading || isLoadingMore || isRefreshing}
-                startIcon={
-                  isInitialLoading || isLoadingMore || isRefreshing ? (
-                    <CircularProgress size={16} color="inherit" />
-                  ) : (
-                    <RefreshIcon />
-                  )
-                }
-              >
-                Làm mới
-              </Button>
-            </Stack>
-          </Stack>
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <SummaryCard
-                title="Tổng row"
-                value={summary.total || 0}
-                hint="Số trận FB-only trong phạm vi đã chọn"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <SummaryCard
-                title="Chưa fallback"
-                value={summary.missingFallback || 0}
-                hint="Cần tạo hoặc bootstrap fallback"
-                color="warning.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <SummaryCard
-                title="Chờ Facebook"
-                value={summary.waitingFacebookVod || 0}
-                hint="Đang đợi VOD Facebook hoàn tất"
-                color="secondary.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <SummaryCard
-                title="Đang xử lý"
-                value={summary.exporting || 0}
-                hint="Đang export hoặc chờ khung giờ đêm"
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={3}>
-              <SummaryCard
-                title="Sẵn sàng / Lỗi"
-                value={`${summary.ready || 0} / ${summary.failed || 0}`}
-                hint="Ready và failed"
-                color="success.main"
-              />
-            </Grid>
-          </Grid>
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Stack
-                  direction={{ xs: "column", lg: "row" }}
-                  spacing={1.5}
-                  alignItems={{ xs: "stretch", lg: "center" }}
-                >
-                  <TextField
-                    fullWidth
-                    label="Tìm kiếm"
-                    placeholder="Mã trận, giải đấu, videoId, lỗi..."
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <SearchIcon fontSize="small" />
-                        </InputAdornment>
-                      ),
-                    }}
-                  />
-                  <TextField
-                    select
-                    label="Range"
-                    value={range}
-                    onChange={(event) => setRange(event.target.value)}
-                    sx={{ minWidth: 160 }}
-                  >
-                    {RANGE_OPTIONS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
-                    label="Trạng thái"
-                    value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
-                    sx={{ minWidth: 220 }}
-                  >
-                    {STATUS_OPTIONS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Stack>
-
-                {queryError ? (
-                  <Alert severity="error">
-                    {queryError?.data?.message ||
-                      queryError?.error ||
-                      "Không tải được FB VOD monitor."}
-                  </Alert>
-                ) : null}
-
-                <Box sx={{ width: "100%" }}>
-                  <DataGrid
-                    autoHeight
-                    disableColumnMenu
-                    disableSelectionOnClick
-                    rows={rows}
-                    columns={columns}
-                    loading={isInitialLoading && rows.length === 0}
-                    hideFooter
-                    getRowHeight={() => "auto"}
-                    sx={{
-                      border: 0,
-                      "& .MuiDataGrid-columnHeaders": {
-                        borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-                      },
-                      "& .MuiDataGrid-cell": {
-                        alignItems: "flex-start",
-                        py: 1,
-                      },
-                    }}
-                  />
-                </Box>
-
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.25}
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  justifyContent="space-between"
-                >
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    Hiển thị {rows.length}/{total} dòng
-                  </Typography>
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    {hasMore ? "Kéo xuống để tải thêm" : "Đã tải hết dữ liệu"}
-                  </Typography>
-                </Stack>
-
-                <Box
-                  ref={sentinelRef}
-                  sx={{
-                    minHeight: 28,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {isLoadingMore ? (
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <CircularProgress size={16} />
-                      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-                        Đang tải thêm dữ liệu...
-                      </Typography>
-                    </Stack>
-                  ) : null}
-                </Box>
-              </Stack>
-            </CardContent>
-          </Card>
-        </Stack>
-      </Box>
+      <PageTop
+        desc="Các trận chỉ có video trên Facebook, được chép sang Google Drive để giữ lâu dài."
+        actions={
+          <>
+            <Tag tone={socketOn ? "good" : "warn"}>
+              {socketOn ? "Đang cập nhật trực tiếp" : "Mất kết nối, tự tải lại mỗi 15 giây"}
+            </Tag>
+            <Button variant="outlined" color="inherit" onClick={reload} disabled={loading}>
+              {loading ? "Đang tải…" : "Tải lại"}
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {health}
+        <Stats
+          items={[
+            {
+              label: "Tất cả trận",
+              value: fmtNumber(summary.total),
+              active: statusFilter === "all",
+              onClick: () => setStatusFilter("all"),
+            },
+            {
+              label: "Chưa chép",
+              value: fmtNumber(missing),
+              tone: missing ? "warn" : undefined,
+              active: statusFilter === "missing_fallback",
+              onClick: pickState("missing_fallback"),
+            },
+            {
+              label: "Chép lỗi",
+              value: fmtNumber(failed),
+              tone: failed ? "bad" : undefined,
+              active: statusFilter === "failed",
+              onClick: pickState("failed"),
+            },
+            {
+              label: "Chờ Facebook",
+              value: fmtNumber(summary.waitingFacebookVod),
+              active: statusFilter === "waiting_facebook_vod",
+              onClick: pickState("waiting_facebook_vod"),
+            },
+            {
+              label: "Đang chép",
+              value: fmtNumber(summary.exporting),
+              active: statusFilter === "exporting",
+              onClick: pickState("exporting"),
+            },
+            {
+              label: "Đã có trên Drive",
+              value: fmtNumber(summary.ready),
+              active: statusFilter === "ready",
+              onClick: pickState("ready"),
+            },
+          ]}
+        />
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox value={search} onChange={setSearch} placeholder="Tìm mã trận, đội, giải, lỗi" />
+          <Pick label="Thời gian" value={range} onChange={setRange} options={RANGE_OPTIONS} />
+          <Pick
+            label="Trạng thái"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS}
+          />
+        </FilterBar>
+        {queryError && rows.length ? (
+          <Alert severity="warning">
+            Chưa tải được số liệu mới, đang hiện số liệu cũ. {errText(queryError)}
+          </Alert>
+        ) : null}
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+        <div ref={sentinelRef}>
+          {isLoadingMore ? (
+            <div className="kit-row" style={{ justifyContent: "center" }}>
+              <CircularProgress size={16} />
+              <span className="kit-sub">Đang tải thêm…</span>
+            </div>
+          ) : null}
+        </div>
+        <Fold title="Trạng thái nghĩa là gì">
+          <ul className="lv-notes">
+            {Object.values(STATE).map((s) => (
+              <li key={s.label}>
+                <strong>{s.label}</strong>: {s.note || "Video đã nằm trên Drive, xem lại được bất cứ lúc nào."}
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

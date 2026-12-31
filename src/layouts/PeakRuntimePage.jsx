@@ -1,29 +1,48 @@
+/* eslint-disable react/prop-types */
 import { useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { Navigate } from "react-router-dom";
-import PropTypes from "prop-types";
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  FormControlLabel,
-  Grid,
-  LinearProgress,
-  Stack,
-  Switch,
-  Typography,
-} from "dreamspos/ui";
+import Icon from "@mui/material/Icon";
+import { Alert, Box, Button, CircularProgress, Skeleton } from "dreamspos/ui";
 import { DataGrid } from "dreamspos/ui/DataGrid";
-import RefreshIcon from "@mui/icons-material/Refresh";
+import {
+  Empty,
+  Facts,
+  Fold,
+  PageTop,
+  Section,
+  Stats,
+  StatusTag,
+  Tag,
+  fmtNumber,
+  statusOf,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useVerifyQuery } from "slices/authApiSlice";
 import { useGetPeakRuntimeQuery } from "slices/dashboardApiSlice";
 import { isAdminUser } from "utils/authz";
+import {
+  AutoRefresh,
+  Bar,
+  HOT_PATHS,
+  Verdict,
+  errorText,
+  fmtClock,
+  fmtDec,
+  fmtMb,
+  fmtMs,
+  has,
+  level,
+} from "./giamsat/parts";
+
+// Ngưỡng cảnh báo của máy chủ
+const MAX_REQ_PER_SEC = 25;
+const SLOW_MS = 700;
+const TOO_SLOW_MS = 1000;
+const RAM_WARN_MB = 700;
+const RAM_MAX_MB = 800;
 
 function extractUser(data) {
   if (!data) return null;
@@ -31,84 +50,140 @@ function extractUser(data) {
   return data;
 }
 
-function formatNumber(value, fractionDigits = 0) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
-  }).format(numeric);
-}
+const perSecond = (reqPerMin) => (has(reqPerMin) ? Number(reqPerMin) / 60 : undefined);
 
-function formatReqPerSec(reqPerMin) {
-  const numeric = Number(reqPerMin);
-  if (!Number.isFinite(numeric)) return "-";
-  return `${formatNumber(numeric / 60, 2)} req/s`;
-}
+const timeColumns = [
+  {
+    field: "reqPerMin",
+    headerName: "Yêu cầu mỗi phút",
+    width: 160,
+    renderCell: ({ value }) => <span className="kit-num">{fmtDec(value, 2)}</span>,
+  },
+  {
+    field: "reqPerSec",
+    headerName: "Mỗi giây",
+    width: 100,
+    sortable: false,
+    renderCell: ({ row }) => <span className="kit-num">{fmtDec(perSecond(row.reqPerMin), 2)}</span>,
+  },
+  {
+    field: "avgMs",
+    headerName: "Trung bình",
+    width: 120,
+    renderCell: ({ value }) => <span className="kit-num">{fmtMs(value)}</span>,
+  },
+  {
+    field: "p95Ms",
+    headerName: "Lúc chậm",
+    width: 130,
+    renderCell: ({ value }) => {
+      const tone = level(value, SLOW_MS, TOO_SLOW_MS);
+      return tone === "good" ? (
+        <span className="kit-num">{fmtMs(value)}</span>
+      ) : (
+        <Tag tone={tone}>{fmtMs(value)}</Tag>
+      );
+    },
+  },
+];
 
-function formatPercent(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return `${formatNumber(numeric, 1)}%`;
-}
+const hotPathColumns = [
+  {
+    field: "key",
+    headerName: "Việc",
+    flex: 1,
+    minWidth: 240,
+    renderCell: ({ value }) => HOT_PATHS[value] || <span className="gs-code">{value}</span>,
+  },
+  ...timeColumns,
+];
 
-function formatMs(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return `${formatNumber(numeric, numeric >= 100 ? 0 : 1)} ms`;
-}
+const endpointColumns = [
+  { field: "method", headerName: "Kiểu", width: 80 },
+  {
+    field: "path",
+    headerName: "Địa chỉ",
+    flex: 1,
+    minWidth: 260,
+    renderCell: ({ value }) => <span className="gs-code">{value}</span>,
+  },
+  ...timeColumns,
+  {
+    field: "errors",
+    headerName: "Từ chối / Lỗi",
+    width: 130,
+    sortable: false,
+    renderCell: ({ row }) => (
+      <span className={`kit-num${Number(row.errors5xx) > 0 ? " gs-bad" : ""}`}>
+        {fmtNumber(row.errors4xx)} / {fmtNumber(row.errors5xx)}
+      </span>
+    ),
+  },
+];
 
-function formatMb(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return `${formatNumber(numeric, numeric >= 100 ? 0 : 1)} MB`;
-}
-
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("vi-VN", {
-    dateStyle: "short",
-    timeStyle: "medium",
-    timeZone: "Asia/Ho_Chi_Minh",
-  }).format(date);
-}
-
-function severityColor(value, warning, danger) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "default";
-  if (numeric >= danger) return "error";
-  if (numeric >= warning) return "warning";
-  return "success";
-}
-
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
-  return (
-    <Card sx={{ borderRadius: 3, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={0.6}>
-          <Typography variant="body2" color="text.secondary">
-            {title}
-          </Typography>
-          <Typography variant="h4" fontWeight={800} color={color}>
-            {value}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-SummaryCard.propTypes = {
-  title: PropTypes.string.isRequired,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
-  hint: PropTypes.string,
-  color: PropTypes.string,
+const plainGrid = { border: "none" };
+const rowId = (row) => row.id;
+const byTraffic = {
+  pagination: { paginationModel: { pageSize: 10, page: 0 } },
+  sorting: { sortModel: [{ field: "reqPerMin", sort: "desc" }] },
 };
+
+// Đối chiếu số liệu với ngưỡng, trả về những chỗ cần xử lý
+function findIssues({ totals, processInfo, hotPathRows, worker, counts }) {
+  const issues = [];
+  const rps = perSecond(totals.reqPerMin);
+  if (rps > MAX_REQ_PER_SEC) {
+    issues.push({
+      tone: "bad",
+      overload: true,
+      text: `Lượng truy cập ${fmtDec(rps, 1)} yêu cầu mỗi giây, vượt mức ${MAX_REQ_PER_SEC}.`,
+    });
+  }
+  const ram = level(processInfo.rssMb, RAM_WARN_MB, RAM_MAX_MB);
+  if (ram === "warn" || ram === "bad") {
+    issues.push({
+      tone: ram,
+      overload: true,
+      text: `Bộ nhớ đang dùng ${fmtMb(processInfo.rssMb)} trên mức cho phép ${RAM_MAX_MB} MB.`,
+    });
+  }
+  const slow = level(totals.p95Ms, SLOW_MS, TOO_SLOW_MS);
+  if (slow === "warn" || slow === "bad") {
+    issues.push({
+      tone: slow,
+      overload: true,
+      text: `Toàn máy chủ phản hồi chậm, có lúc tới ${fmtMs(totals.p95Ms)}.`,
+    });
+  }
+  hotPathRows.forEach((row) => {
+    const tone = level(row.p95Ms, SLOW_MS, TOO_SLOW_MS);
+    if (tone === "warn" || tone === "bad") {
+      issues.push({
+        tone,
+        overload: true,
+        text: `"${HOT_PATHS[row.key] || row.key}" phản hồi chậm, có lúc tới ${fmtMs(row.p95Ms)}.`,
+      });
+    }
+  });
+  if (Number(totals.errors5xx) > 0) {
+    issues.push({
+      tone: "warn",
+      text: `${fmtNumber(
+        totals.errors5xx
+      )} yêu cầu vừa bị lỗi máy chủ. Mở chi tiết kỹ thuật để xem địa chỉ nào lỗi.`,
+    });
+  }
+  if (!worker.alive) {
+    const waiting = Number(counts.waiting) || 0;
+    issues.push({
+      tone: waiting ? "bad" : "warn",
+      text: waiting
+        ? `Máy xử lý bản ghi không chạy, ${fmtNumber(waiting)} bản ghi đang phải chờ.`
+        : "Máy xử lý bản ghi không chạy. Video ghi trận mới sẽ chưa được ghép và tải lên.",
+    });
+  }
+  return issues;
+}
 
 export default function PeakRuntimePage() {
   const { userInfo } = useSelector((state) => state.auth || {});
@@ -157,93 +232,15 @@ export default function PeakRuntimePage() {
     [hotPaths]
   );
 
-  const endpointColumns = useMemo(
-    () => [
-      { field: "method", headerName: "Method", width: 90 },
-      { field: "path", headerName: "Path", flex: 1, minWidth: 260 },
-      {
-        field: "reqPerMin",
-        headerName: "Req/min",
-        width: 110,
-        renderCell: ({ value }) => (
-          <Typography variant="body2">{formatNumber(value, 2)}</Typography>
-        ),
-      },
-      {
-        field: "reqPerSec",
-        headerName: "Req/s",
-        width: 110,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Typography variant="body2">{formatReqPerSec(row.reqPerMin)}</Typography>
-        ),
-      },
-      {
-        field: "avgMs",
-        headerName: "Avg",
-        width: 110,
-        renderCell: ({ value }) => <Typography variant="body2">{formatMs(value)}</Typography>,
-      },
-      {
-        field: "p95Ms",
-        headerName: "P95",
-        width: 120,
-        renderCell: ({ value }) => (
-          <Chip size="small" color={severityColor(value, 700, 1000)} label={formatMs(value)} />
-        ),
-      },
-      {
-        field: "errors",
-        headerName: "4xx / 5xx",
-        width: 120,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Typography variant="body2">
-            {formatNumber(row.errors4xx)} / {formatNumber(row.errors5xx)}
-          </Typography>
-        ),
-      },
-    ],
-    []
-  );
-
-  const hotPathColumns = useMemo(
-    () => [
-      { field: "key", headerName: "Hot Path", flex: 1, minWidth: 220 },
-      {
-        field: "reqPerMin",
-        headerName: "Req/min",
-        width: 110,
-        renderCell: ({ value }) => (
-          <Typography variant="body2">{formatNumber(value, 2)}</Typography>
-        ),
-      },
-      {
-        field: "reqPerSec",
-        headerName: "Req/s",
-        width: 110,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Typography variant="body2">{formatReqPerSec(row.reqPerMin)}</Typography>
-        ),
-      },
-      {
-        field: "avgMs",
-        headerName: "Avg",
-        width: 110,
-        renderCell: ({ value }) => <Typography variant="body2">{formatMs(value)}</Typography>,
-      },
-      {
-        field: "p95Ms",
-        headerName: "P95",
-        width: 120,
-        renderCell: ({ value }) => (
-          <Chip size="small" color={severityColor(value, 700, 1000)} label={formatMs(value)} />
-        ),
-      },
-    ],
-    []
-  );
+  const issues = data
+    ? findIssues({
+        totals,
+        processInfo,
+        hotPathRows,
+        worker: recordingWorker,
+        counts: recordingQueue?.counts || {},
+      })
+    : [];
 
   if (!hasLocalSession) {
     return <Navigate to="/authentication/sign-in" replace />;
@@ -264,238 +261,194 @@ export default function PeakRuntimePage() {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const counts = recordingQueue?.counts || {};
+  const overloaded = issues.some((it) => it.overload);
+  const broken = issues.some((it) => it.tone === "bad");
+  const ramTone = level(processInfo.rssMb, RAM_WARN_MB, RAM_MAX_MB);
+  const slowTone = level(totals.p95Ms, SLOW_MS, TOO_SLOW_MS);
+  const quiet = (tone) => (tone === "good" ? undefined : tone);
+
+  let verdict;
+  if (issues.length) {
+    verdict = (
+      <Verdict
+        tone={broken ? "bad" : "warn"}
+        title={broken ? "Máy chủ đang có vấn đề" : "Máy chủ vẫn chạy, có chỗ cần để ý"}
+        issues={issues}
+        text={
+          overloaded
+            ? "Nên tạm dừng máy xử lý bản ghi trước, rồi đóng bớt các trang quản trị nặng cho tới khi số liệu hạ xuống."
+            : undefined
+        }
+      />
+    );
+  } else {
+    verdict = (
+      <Verdict
+        tone="good"
+        title="Máy chủ đang chạy tốt"
+        text="Lượng truy cập, tốc độ phản hồi và bộ nhớ đều trong mức an toàn."
+      />
+    );
+  }
+
+  const table = (rows, columns, sizes, emptyText) => {
+    if (isLoading) {
+      return (
+        <div className="kit-card-body">
+          <Skeleton height={36} />
+          <Skeleton height={36} />
+          <Skeleton height={36} />
+        </div>
+      );
+    }
+    if (!rows.length) {
+      return <Empty icon="speed" title="Chưa có số liệu" text={emptyText} />;
+    }
+    return (
+      <DataGrid
+        autoHeight
+        getRowId={rowId}
+        disableRowSelectionOnClick
+        sx={plainGrid}
+        rows={rows}
+        columns={columns}
+        pageSizeOptions={sizes}
+        initialState={byTraffic}
+      />
+    );
+  };
+
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            justifyContent="space-between"
-            alignItems={{ xs: "stretch", md: "center" }}
-          >
-            <Box>
-              <Typography variant="h4" fontWeight={800}>
-                Peak Runtime
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                Hot-path telemetry for the current Node process. Use this page to watch req/min,
-                req/s, latency, queue depth, and worker health during live tournaments.
-              </Typography>
-            </Box>
-
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems="center">
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={autoRefresh}
-                    onChange={(event) => setAutoRefresh(event.target.checked)}
-                  />
-                }
-                label="Auto refresh 10s"
-              />
-              <Button
-                variant="outlined"
-                startIcon={<RefreshIcon />}
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                Refresh
+      <PageTop
+        desc="Xem máy chủ có chịu nổi lượng truy cập không, nhất là khi đang có giải phát trực tiếp."
+        actions={
+          <>
+            <AutoRefresh on={autoRefresh} onChange={setAutoRefresh} seconds={10} />
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={() => refetch()}
+              disabled={isFetching}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {error ? (
+          <Alert
+            severity="error"
+            action={
+              <Button size="small" onClick={() => refetch()}>
+                Tải lại
               </Button>
-            </Stack>
-          </Stack>
+            }
+          >
+            Chưa tải được số liệu máy chủ. {errorText(error, "Kiểm tra kết nối rồi thử lại.")}
+          </Alert>
+        ) : null}
 
-          {error ? (
-            <Alert severity="error">
-              {error?.data?.message || "Failed to load peak runtime metrics."}
-            </Alert>
-          ) : null}
+        {isLoading ? <Skeleton variant="rounded" height={84} /> : null}
 
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Total Throughput"
-                value={formatReqPerSec(totals.reqPerMin)}
-                hint={`${formatNumber(totals.reqPerMin, 2)} req/min`}
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Global P95"
-                value={formatMs(totals.p95Ms)}
-                hint={`Avg ${formatMs(totals.avgMs)} · 4xx ${formatNumber(
-                  totals.errors4xx
-                )} · 5xx ${formatNumber(totals.errors5xx)}`}
-                color={
-                  severityColor(totals.p95Ms, 700, 1000) === "error" ? "error.main" : "text.primary"
-                }
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Process RSS"
-                value={formatMb(processInfo.rssMb)}
-                hint={`Heap ${formatMb(processInfo.heapUsedMb)} / ${formatMb(
-                  processInfo.heapTotalMb
-                )}`}
-                color={
-                  severityColor(processInfo.rssMb, 700, 800) === "error"
-                    ? "error.main"
-                    : "warning.main"
-                }
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Recording Worker"
-                value={String(recordingWorker?.status || "unknown")}
-                hint={`Queue waiting ${formatNumber(
-                  recordingQueue?.counts?.waiting
-                )} · active ${formatNumber(recordingQueue?.counts?.active)}`}
-                color={recordingWorker?.alive ? "success.main" : "error.main"}
-              />
-            </Grid>
-          </Grid>
+        {data ? (
+          <>
+            {verdict}
+            <Stats
+              items={[
+                {
+                  label: "Lượng truy cập",
+                  value: `${fmtDec(perSecond(totals.reqPerMin), 2)} / giây`,
+                  note: `${fmtDec(
+                    totals.reqPerMin,
+                    1
+                  )} yêu cầu mỗi phút, mức tối đa ${MAX_REQ_PER_SEC} / giây`,
+                  tone: perSecond(totals.reqPerMin) > MAX_REQ_PER_SEC ? "bad" : undefined,
+                },
+                {
+                  label: "Phản hồi lúc chậm",
+                  value: fmtMs(totals.p95Ms),
+                  note: `Trung bình ${fmtMs(totals.avgMs)}`,
+                  tone: quiet(slowTone),
+                },
+                {
+                  label: "Bộ nhớ đang dùng",
+                  value: fmtMb(processInfo.rssMb),
+                  note: `Mức cho phép ${RAM_MAX_MB} MB`,
+                  tone: quiet(ramTone),
+                },
+                {
+                  label: "Yêu cầu bị lỗi",
+                  value: fmtNumber(totals.errors5xx),
+                  note: `${fmtNumber(totals.errors4xx)} yêu cầu bị từ chối`,
+                  tone: Number(totals.errors5xx) > 0 ? "warn" : undefined,
+                },
+              ]}
+            />
 
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Typography variant="h6" fontWeight={800}>
-                  Runtime Health
-                </Typography>
-                <Grid container spacing={2}>
-                  <Grid item xs={12} md={4}>
-                    <Stack spacing={1}>
-                      <Typography variant="body2" color="text.secondary">
-                        Updated
-                      </Typography>
-                      <Typography variant="body1" fontWeight={700}>
-                        {formatDateTime(data?.updatedAt || runtime?.capturedAt)}
-                      </Typography>
-                    </Stack>
-                  </Grid>
-                  <Grid item xs={12} md={4}>
-                    <Stack spacing={1}>
-                      <Typography variant="body2" color="text.secondary">
-                        Worker Alive
-                      </Typography>
-                      <Chip
-                        size="small"
-                        color={recordingWorker?.alive ? "success" : "error"}
-                        label={recordingWorker?.alive ? "alive" : "not alive"}
-                      />
-                    </Stack>
-                  </Grid>
-                  <Grid item xs={12} md={4}>
-                    <Stack spacing={1}>
-                      <Typography variant="body2" color="text.secondary">
-                        Queue Depth
-                      </Typography>
-                      <Typography variant="body1" fontWeight={700}>
-                        waiting {formatNumber(recordingQueue?.counts?.waiting)} · delayed{" "}
-                        {formatNumber(recordingQueue?.counts?.delayed)}
-                      </Typography>
-                    </Stack>
-                  </Grid>
-                </Grid>
-
-                <Stack spacing={0.75}>
-                  <Typography variant="body2" color="text.secondary">
-                    Guard rails
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Total req/s &gt; 25, hot-path p95 &gt; 700-1000ms, or process RSS &gt; 700-800MB
-                    means the box is entering the danger zone. If that happens, scale the recording
-                    worker to 0 first and stop opening heavy admin pages.
-                  </Typography>
-                </Stack>
-
-                <LinearProgress
-                  variant="determinate"
-                  value={Math.min(100, (Number(processInfo.rssMb || 0) / 800) * 100)}
-                  color={
-                    severityColor(processInfo.rssMb, 700, 800) === "error"
-                      ? "error"
-                      : severityColor(processInfo.rssMb, 700, 800) === "warning"
-                      ? "warning"
-                      : "primary"
-                  }
-                  sx={{ height: 8, borderRadius: 999 }}
+            <Section
+              title="Máy xử lý bản ghi"
+              desc="Ghép và tải video trận lên kho. Chạy riêng nên có thể tạm dừng khi máy chủ quá tải."
+              actions={
+                recordingWorker?.alive ? (
+                  <StatusTag value={recordingWorker?.status || "active"} />
+                ) : (
+                  <Tag tone="bad">{statusOf({}, recordingWorker?.status || "offline").label}</Tag>
+                )
+              }
+            >
+              <div className="gs-facts">
+                <Facts
+                  rows={[
+                    ["Đang chờ", fmtNumber(counts.waiting, "—")],
+                    ["Đang xử lý", fmtNumber(counts.active, "—")],
+                    ["Hẹn chạy sau", fmtNumber(counts.delayed, "—")],
+                  ]}
                 />
-                <Typography variant="caption" color="text.secondary">
-                  RSS budget indicator based on 800MB per API process.
-                </Typography>
-              </Stack>
-            </CardContent>
-          </Card>
+              </div>
+            </Section>
+          </>
+        ) : null}
 
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Typography variant="h6" fontWeight={800}>
-                  Hot Paths
-                </Typography>
-                {isLoading ? (
-                  <Stack alignItems="center" py={6} spacing={1.5}>
-                    <CircularProgress />
-                    <Typography variant="body2" color="text.secondary">
-                      Loading hot-path runtime data...
-                    </Typography>
-                  </Stack>
-                ) : (
-                  <DataGrid
-                    autoHeight
-                    rows={hotPathRows}
-                    columns={hotPathColumns}
-                    getRowId={(row) => row.id}
-                    disableRowSelectionOnClick
-                    pageSizeOptions={[5, 10, 25]}
-                    initialState={{
-                      pagination: { paginationModel: { pageSize: 10, page: 0 } },
-                      sorting: { sortModel: [{ field: "reqPerMin", sort: "desc" }] },
-                    }}
-                    sx={{ border: "none" }}
-                  />
-                )}
-              </Stack>
-            </CardContent>
-          </Card>
+        <Section
+          flush
+          title="Việc nào đang tốn máy chủ nhất"
+          desc="Những việc chạy nhiều khi có giải. Lúc chậm: cứ 100 yêu cầu thì 95 yêu cầu nhanh hơn mức này."
+        >
+          {table(hotPathRows, hotPathColumns, [5, 10, 25], "Chưa có yêu cầu nào thuộc nhóm này.")}
+        </Section>
 
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Typography variant="h6" fontWeight={800}>
-                  Endpoint Breakdown
-                </Typography>
-                {isLoading ? (
-                  <Stack alignItems="center" py={6} spacing={1.5}>
-                    <CircularProgress />
-                    <Typography variant="body2" color="text.secondary">
-                      Loading endpoint metrics...
-                    </Typography>
-                  </Stack>
-                ) : (
-                  <DataGrid
-                    autoHeight
-                    rows={endpointRows}
-                    columns={endpointColumns}
-                    getRowId={(row) => row.id}
-                    disableRowSelectionOnClick
-                    pageSizeOptions={[10, 25, 50]}
-                    initialState={{
-                      pagination: { paginationModel: { pageSize: 10, page: 0 } },
-                      sorting: { sortModel: [{ field: "reqPerMin", sort: "desc" }] },
-                    }}
-                    sx={{ border: "none" }}
-                  />
-                )}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Stack>
-      </Box>
+        <Section className="gs-foldcard">
+          <Fold title={`Chi tiết kỹ thuật (${fmtNumber(endpointRows.length)} địa chỉ)`}>
+            <div className="gs-gap">
+              <Facts
+                rows={[
+                  ["Số liệu lúc", fmtClock(data?.updatedAt || runtime?.capturedAt)],
+                  [
+                    "Bộ nhớ heap",
+                    `${fmtMb(processInfo.heapUsedMb)} / ${fmtMb(processInfo.heapTotalMb)}`,
+                  ],
+                  ["Tổng bộ nhớ tiến trình (RSS)", fmtMb(processInfo.rssMb)],
+                ]}
+              />
+              <Bar
+                value={(Number(processInfo.rssMb || 0) / RAM_MAX_MB) * 100}
+                tone={ramTone === "good" ? undefined : ramTone}
+              />
+              <p className="kit-sub">
+                Ngưỡng nguy hiểm: trên {MAX_REQ_PER_SEC} yêu cầu mỗi giây, phản hồi lúc chậm (P95)
+                trên {SLOW_MS} đến {TOO_SLOW_MS} ms, bộ nhớ trên {RAM_WARN_MB} đến {RAM_MAX_MB} MB.
+              </p>
+              {table(endpointRows, endpointColumns, [10, 25, 50], "Máy chủ chưa nhận yêu cầu nào.")}
+            </div>
+          </Fold>
+        </Section>
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

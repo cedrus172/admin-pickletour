@@ -1,1047 +1,500 @@
-// src/layouts/match/AdminMatchesListGrouped.jsx
-import React, { useState, useEffect, useMemo, useCallback, memo } from "react";
+// src/layouts/match/AdminMatchesList.jsx
+/* eslint-disable react/prop-types */
+// Trận của mọi giải: mở từng giải để xem trận theo giai đoạn, gán trọng tài, hoặc dán mã để tới thẳng một trận.
+import { useEffect, useMemo, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
+
 import {
-  Box,
-  Typography,
-  Accordion,
-  AccordionSummary,
-  AccordionDetails,
-  Card,
-  Stack,
-  IconButton,
-  CircularProgress,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  TextField,
-  MenuItem,
-  Snackbar,
   Alert,
-  Grid,
-  TableContainer,
-  Paper,
-  Table,
-  TableHead,
-  TableRow,
-  TableCell,
-  TableBody,
-  Avatar,
-  Divider,
-  FormControl,
-  InputLabel,
-  Select,
+  Autocomplete,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Pagination,
-  Tooltip,
+  Skeleton,
+  TextField,
 } from "dreamspos/ui";
 import {
-  ExpandMore as ExpandMoreIcon,
-  Edit as EditIcon,
-  Info as InfoIcon,
-  Search as SearchIcon,
-  Clear as ClearIcon,
-} from "@mui/icons-material";
-import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
-import {
-  useListMatchGroupsQuery,
-  useListMatchesPagedQuery,
-  useGetMatchQuery,
-  useAssignRefereeMutation,
-} from "slices/tournamentsApiSlice";
-import { useGetUsersQuery } from "slices/adminApiSlice";
+  Empty,
+  FilterBar,
+  MATCH_STATUS,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import PropTypes from "prop-types";
+import Footer from "examples/Footer";
+import {
+  useAssignRefereeMutation,
+  useGetMatchQuery,
+  useListMatchesPagedQuery,
+  useListMatchGroupsQuery,
+} from "slices/tournamentsApiSlice";
+import { useGetUsersQuery } from "slices/adminApiSlice";
+import { MatchDialog, MatchRow, sharedRules } from "./MatchParts";
+import { idOf, isSingles, refereeId, refereeText, sideOf, singleCoder } from "./matchText";
+import "./match.css";
 
-/* ========= helpers ========= */
-const toNum = (v, d = null) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : d;
+const errText = (e, fallback) => e?.data?.message || fallback;
+const refereeName = (u) => u?.nickname || u?.nickName || u?.name || "Chưa có tên";
+const PAGE_SIZES = [10, 5, 20, 50, 100].map((n) => ({ value: String(n), label: `${n} trận` }));
+const namesOf = (m) => {
+  const empty = isSingles(m) ? "Chưa có VĐV" : "Chưa có đội";
+  return {
+    A: sideOf(m, "A", { coder: singleCoder, empty }),
+    B: sideOf(m, "B", { coder: singleCoder, empty }),
+  };
 };
 
-const maskPhone = (p) => {
-  if (!p) return "—";
-  const s = String(p).replace(/\D/g, "");
-  if (s.length < 7) return p;
-  return `${s}`;
-};
-
-// Ưu tiên nickname
-const preferNick = (obj) =>
-  (obj?.nickname && String(obj.nickname).trim()) ||
-  (obj?.nickName && String(obj.nickName).trim()) ||
-  (obj?.nick_name && String(obj.nick_name).trim()) ||
-  "";
-
-// Lấy label người chơi (ưu tiên nickname)
-const personLabel = (p) => {
-  if (!p || typeof p !== "object") return "—";
-  return (
-    preferNick(p) ||
-    p.displayName ||
-    p.name ||
-    p.fullName ||
-    (p.user && typeof p.user === "string" ? `#${p.user.slice(-6)}` : "—")
-  );
-};
-
-// Nhận diện singles: ưu tiên theo eventType, fallback theo việc có player2
-const isSinglesFromObj = (obj) => {
-  const et = String(obj?.tournament?.eventType || obj?.eventType || "").toLowerCase();
-  if (et === "single" || et === "singles") return true;
-  if (et === "double" || et === "doubles") return false;
-
-  const hasP2A = !!obj?.pairA?.player2;
-  const hasP2B = !!obj?.pairB?.player2;
-  return !(hasP2A || hasP2B);
-};
-
-// Label đội
-const sideLabel = (pair, singles) => {
-  if (!pair) return "—";
-  const n1 = personLabel(pair.player1);
-  if (singles) return n1;
-  const n2 = personLabel(pair.player2);
-  return `${n1} & ${n2}`;
-};
-
-const isGroupType = (t) => {
-  const s = String(t || "").toLowerCase();
-  return s === "group" || s === "roundrobin" || s === "round_robin" || s === "gsl";
-};
-
-// Tính mã hiển thị V…-T… (ưu tiên global*)
-const NORMALIZED_MATCH_CODE_RE = /^V\d+(?:-B\d+)?-T\d+$/i;
-
-const normalizeDisplayCode = (value) => {
-  const text = String(value || "").trim().toUpperCase();
-  return NORMALIZED_MATCH_CODE_RE.test(text) ? text : "";
-};
-
-const letterToIndex = (value) => {
-  const text = String(value || "").trim().toUpperCase();
-  if (!/^[A-Z]$/.test(text)) return null;
-  return text.charCodeAt(0) - 64;
-};
-
-const resolvePoolIndex = (match) => {
-  const candidates = [
-    match?.pool?.index,
-    match?.pool?.idx,
-    match?.pool?.no,
-    match?.pool?.order,
-    match?.pool?.code,
-    match?.pool?.name,
-    match?.poolName,
-    match?.poolKey,
-    match?.group,
-    match?.groupCode,
-    match?.groupNo,
-  ];
-
-  for (const candidate of candidates) {
-    const numeric = Number(candidate);
-    if (Number.isFinite(numeric) && numeric > 0) return Math.trunc(numeric);
-
-    const text = String(candidate || "").trim();
-    if (!text) continue;
-
-    const byBCode = /^B(\d+)$/i.exec(text);
-    if (byBCode) return Number(byBCode[1]);
-
-    const byLetter = letterToIndex(text);
-    if (byLetter) return byLetter;
-  }
-
-  if (Number.isFinite(Number(match?.groupIndex))) {
-    return Number(match.groupIndex) + 1;
-  }
-
-  return null;
-};
-
-const isGroupLikeMatch = (match) => {
-  const type = String(match?.bracket?.type || match?.format || match?.phase || "").toLowerCase();
-  return Boolean(
-    match?.pool ||
-      match?.poolName ||
-      match?.poolKey ||
-      match?.group ||
-      match?.groupCode ||
-      match?.groupNo ||
-      Number.isFinite(Number(match?.groupIndex)) ||
-      isGroupType(type) ||
-      type.includes("group") ||
-      type.includes("roundrobin") ||
-      type.includes("round-robin") ||
-      type.includes("rr")
-  );
-};
-
-const resolveDisplayCode = (match, groupsBaseMaps = null) => {
-  if (!match) return "";
-
-  const explicit =
-    normalizeDisplayCode(match?.displayCode) ||
-    normalizeDisplayCode(match?.codeResolved) ||
-    normalizeDisplayCode(match?.code) ||
-    normalizeDisplayCode(match?.globalCode);
-  if (explicit) return explicit;
-
-  const orderIndex = Number(match?.order);
-  const tIdx = Number.isFinite(orderIndex) ? Math.trunc(orderIndex) + 1 : null;
-  if (!tIdx) return "";
-
-  if (isGroupLikeMatch(match)) {
-    const poolIndex = resolvePoolIndex(match);
-    return poolIndex ? `V1-B${poolIndex}-T${tIdx}` : `V1-T${tIdx}`;
-  }
-
-  const v =
-    (Number.isFinite(match?.globalRound) ? Number(match.globalRound) : null) ??
-    (groupsBaseMaps ? globalRoundFromDetail(match, groupsBaseMaps) : null) ??
-    (Number.isFinite(match?.round) ? Number(match.round) : 1);
-
-  return `V${v}-T${tIdx}`;
-};
-
-const matchCodeV = (m) => resolveDisplayCode(m);
-
-/* ====== Base V theo groups (fallback khi dialog không có global*) ====== */
-const roundsCountFromGroupBracket = (b) => {
-  if (!b) return 1;
-  if (isGroupType(b.type)) return 1;
-  const cands = [
-    b.rounds,
-    b.maxRounds,
-    b.drawRounds,
-    b?.meta?.maxRounds,
-    b?.config?.roundElim?.maxRounds,
-  ]
-    .map((x) => Number(x))
-    .filter((x) => Number.isFinite(x) && x > 0);
-  return cands.length ? Math.max(...cands) : 1;
-};
-
-const buildBaseMapByTournament = (groups) => {
-  // Map<tourId, Map<bracketId, baseStart>>
-  const out = new Map();
-  (groups || []).forEach((g) => {
-    const arr = (g.brackets || []).slice().sort((a, b) => {
-      const sa = toNum(a?.stage, 9999);
-      const sb = toNum(b?.stage, 9999);
-      if (sa !== sb) return sa - sb;
-      const oa = toNum(a?.order, 9999);
-      const ob = toNum(b?.order, 9999);
-      if (oa !== ob) return oa - ob;
-      return String(a.bracketId).localeCompare(String(b.bracketId));
-    });
-
-    let acc = 0;
-    const m = new Map();
-    arr.forEach((b) => {
-      m.set(String(b.bracketId), acc + 1);
-      acc += roundsCountFromGroupBracket(b);
-    });
-    out.set(String(g.tournamentId), m);
-  });
-  return out;
-};
-
-const globalRoundFromDetail = (detail, groupsBaseMaps) => {
-  if (!detail) return null;
-  if (Number.isFinite(detail?.globalRound)) return Number(detail.globalRound);
-
-  const tId =
-    String(detail?.tournament?._id || detail?.tournamentId || detail?.tournament || "") || "";
-  const bId = String(detail?.bracket?._id || detail?.bracketId || detail?.bracket || "") || "";
-  const baseMap = groupsBaseMaps.get(tId);
-  const base = baseMap?.get(bId) || 1;
-
-  const type = detail?.bracket?.type;
-  if (isGroupType(type)) return base;
-
-  const local = Number.isFinite(detail?.round) ? Number(detail.round) : 1;
-  return base + (local - 1);
-};
-
-const codeFromDetail = (detail, groupsBaseMaps, hint) => {
-  if (!detail) return "";
-  const explicit =
-    normalizeDisplayCode(detail?.displayCode) ||
-    normalizeDisplayCode(detail?.codeResolved) ||
-    normalizeDisplayCode(detail?.code) ||
-    normalizeDisplayCode(detail?.globalCode);
-  if (explicit) return explicit;
-
-  // hint từ list (khi click card)
-  if (hint?.code) return hint.code;
-
-  return resolveDisplayCode(detail, groupsBaseMaps);
-};
-
-/* -------- BracketSection: gọi API theo trang ở BE -------- */
-const BracketSection = memo(function BracketSection({
-  tournamentId,
-  bracketId,
-  bracketName,
-  expanded, // chỉ fetch khi true
-  onOpenAssign,
-  onOpenDetail,
-  highlightId,
-  statusFilter, // "all" | "scheduled" | "live" | "finished"
-}) {
+/* ── Trận của một giai đoạn, máy chủ chia trang ── */
+function StageMatches({ tournamentId, stage, status, highlightId, tick, onOpen, onAssign }) {
   const [page, setPage] = useState(1);
-  const [rowsPerPage, setRpp] = useState(10);
-
-  const queryArgs = useMemo(() => {
-    const args = { tournament: tournamentId, bracket: bracketId, page, limit: rowsPerPage };
-    if (statusFilter && statusFilter !== "all") args.status = statusFilter;
-    return args;
-  }, [tournamentId, bracketId, page, rowsPerPage, statusFilter]);
-
-  const { data, isFetching, isLoading, error } = useListMatchesPagedQuery(queryArgs, {
-    skip: !expanded,
-  });
-
+  const [limit, setLimit] = useState("10");
+  const args = { tournament: tournamentId, bracket: String(stage.bracketId), page, limit: Number(limit) };
+  if (status) args.status = status;
+  const { data, isFetching, error, refetch } = useListMatchesPagedQuery(args);
   const total = data?.total || 0;
-  const listRaw = data?.list || [];
-  const list =
-    statusFilter && statusFilter !== "all"
-      ? listRaw.filter((m) => (m?.status || "").toLowerCase() === statusFilter)
-      : listRaw;
+  const list = data?.list || [];
+  const pages = Math.max(1, Math.ceil(total / Number(limit)));
+  const rules = sharedRules(list);
 
-  const totalPages = Math.max(
-    1,
-    Math.ceil((statusFilter && statusFilter !== "all" ? list.length : total) / rowsPerPage)
-  );
-
+  useEffect(() => setPage(1), [status, limit]);
   useEffect(() => {
-    if (page > totalPages) setPage(1);
-  }, [totalPages, page]);
+    if (tick) refetch();
+  }, [tick, refetch]);
+  useEffect(() => {
+    if (data && page > pages) setPage(1);
+  }, [data, page, pages]);
 
-  const handleChangePage = useCallback((_e, v) => setPage(v), []);
-  const handleChangeRpp = useCallback((e) => {
-    const v = Number(e.target.value) || 10;
-    setRpp(v);
-    setPage(1);
-  }, []);
+  const found = list.some((m) => m._id === highlightId);
+  useEffect(() => {
+    if (found)
+      document.getElementById(`match-${highlightId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [found, highlightId]);
 
-  const from = total === 0 ? 0 : (page - 1) * rowsPerPage + 1;
-  const to = Math.min(page * rowsPerPage, total);
+  let body;
+  if (error) {
+    body = (
+      <div className="md-note">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetch}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được trận của giai đoạn này. {errText(error, "")}
+        </Alert>
+      </div>
+    );
+  } else if (!data) {
+    body = (
+      <div className="md-note" aria-busy="true">
+        <Skeleton height={48} />
+        <Skeleton height={48} />
+      </div>
+    );
+  } else if (!list.length) {
+    body = (
+      <p className="md-note">
+        {status ? "Không có trận nào ở trạng thái đang lọc." : "Giai đoạn này chưa có trận nào."}
+      </p>
+    );
+  } else {
+    body = (
+      <ul className="kit-list" style={isFetching ? { opacity: 0.6 } : undefined}>
+        {list.map((m) => {
+          const code = singleCoder.codeOf(m);
+          return (
+            <MatchRow
+              key={m._id}
+              m={m}
+              code={code}
+              names={namesOf(m)}
+              hit={m._id === highlightId}
+              hideRules={Boolean(rules)}
+              onOpen={() => onOpen({ id: m._id, code })}
+              actions={
+                <MoreMenu
+                  label={`Thao tác với trận ${code}`}
+                  items={[
+                    { label: "Gán trọng tài", icon: "sports", onClick: () => onAssign({ m, code, refetch }) },
+                    { label: "Xem nhanh", icon: "visibility", onClick: () => onOpen({ id: m._id, code }) },
+                    { label: "Mở trang chi tiết", icon: "open_in_new", to: `/admin/matches/${m._id}` },
+                  ]}
+                />
+              }
+            />
+          );
+        })}
+      </ul>
+    );
+  }
 
   return (
-    <Box sx={{ mb: 3 }}>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        justifyContent="space-between"
-        alignItems={{ xs: "flex-start", sm: "center" }}
-        spacing={1}
-        sx={{ mb: 1 }}
-      >
-        <Typography variant="subtitle1">📋 Bảng: {bracketName}</Typography>
-
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography variant="caption" color="text.secondary">
-            {from}-{to}/{total}
-          </Typography>
-          <TextField
-            select
-            size="small"
-            label="Rows"
-            value={rowsPerPage}
-            onChange={handleChangeRpp}
-            sx={{ width: 100 }}
-          >
-            {[5, 10, 20, 50, 100].map((n) => (
-              <MenuItem key={n} value={n}>
-                {n}
-              </MenuItem>
-            ))}
-          </TextField>
-          <Pagination
-            size="small"
-            page={page}
-            count={totalPages}
-            onChange={handleChangePage}
-            siblingCount={0}
-            boundaryCount={1}
-          />
-        </Stack>
-      </Stack>
-
-      {!expanded ? (
-        <Typography variant="body2" color="text.secondary">
-          Mở để tải trận…
-        </Typography>
-      ) : isLoading ? (
-        <Box textAlign="center" py={2}>
-          <CircularProgress size={20} />
-        </Box>
-      ) : error ? (
-        <Alert severity="error">{error?.data?.message || error.error || "Lỗi tải dữ liệu"}</Alert>
-      ) : list.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">
-          Không có trận nào
-        </Typography>
-      ) : (
-        <Stack spacing={1}>
-          {list.map((m) => {
-            const singles = isSinglesFromObj(m);
-            const labelA = sideLabel(m?.pairA, singles);
-            const labelB = sideLabel(m?.pairB, singles);
-            const isHL = highlightId === m._id;
-
-            const code = matchCodeV(m);
-
-            return (
-              <Card
-                key={m._id}
-                sx={{
-                  p: 2,
-                  opacity: isFetching ? 0.7 : 1,
-                  border: "1px solid",
-                  borderColor: isHL ? "primary.main" : "divider",
-                  boxShadow: isHL ? 3 : 0,
-                  bgcolor: isHL ? "action.hover" : "background.paper",
-                  scrollMarginTop: "96px",
-                }}
-                id={isHL ? `match-${m._id}` : undefined}
-              >
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Box>
-                    {/* Dòng tiêu đề: mã V…-T… + cặp đấu (hiển thị theo nickname) */}
-                    <Typography>
-                      <strong>{code}</strong>: <strong>{labelA}</strong> vs{" "}
-                      <strong>{labelB}</strong>
-                    </Typography>
-
-                    <Typography variant="caption" color="text.secondary">
-                      Trạng thái:{" "}
-                      {m.status === "scheduled"
-                        ? "Chưa diễn ra"
-                        : m.status === "live"
-                        ? "Đang diễn ra"
-                        : "Đã kết thúc"}
-                      {" • "}
-                      Thắng{" "}
-                      {m?.rules?.bestOf
-                        ? Math.ceil(m.rules.bestOf / 2) + "/" + m.rules.bestOf
-                        : "-"}{" "}
-                      ván, tới {m?.rules?.pointsToWin ?? "-"} điểm (
-                      {m?.rules?.winByTwo ? "phải hơn 2 điểm" : "không cần hơn 2 điểm"})
-                    </Typography>
-                    <Typography variant="caption" display="block" color="text.secondary">
-                      Trọng tài: {preferNick(m?.referee) || m?.referee?.name || "Chưa phân"}
-                    </Typography>
-                    <Typography variant="caption" display="block" color="text.secondary">
-                      _id: {m._id}
-                    </Typography>
-                  </Box>
-                  <Stack direction="row" spacing={1}>
-                    <Tooltip title="Chi tiết">
-                      <IconButton
-                        onClick={() =>
-                          onOpenDetail({
-                            id: m._id,
-                            code, // hint cho dialog
-                            round: Number.isFinite(m?.globalRound)
-                              ? Number(m.globalRound)
-                              : Number.isFinite(m?.round)
-                              ? Number(m.round)
-                              : 1,
-                          })
-                        }
-                        size="small"
-                      >
-                        <InfoIcon />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Gán trọng tài">
-                      <IconButton onClick={() => onOpenAssign(m)} size="small">
-                        <EditIcon />
-                      </IconButton>
-                    </Tooltip>
-                  </Stack>
-                </Stack>
-              </Card>
-            );
-          })}
-        </Stack>
-      )}
-    </Box>
+    <section className="md-stage">
+      <header>
+        <h6>{stage.bracketName || "Chưa đặt tên"}</h6>
+        <span className="kit-sub">
+          {[data && `${total} trận`, rules].filter(Boolean).join(". ")}
+        </span>
+      </header>
+      {body}
+      {total > 5 ? (
+        <div className="kit-pager">
+          <span>
+            Trận {(page - 1) * Number(limit) + 1} đến {Math.min(page * Number(limit), total)} trong{" "}
+            {total}
+          </span>
+          <Pick label="Mỗi trang" value={limit} onChange={setLimit} options={PAGE_SIZES} />
+          {pages > 1 ? (
+            <Pagination count={pages} page={page} onChange={(_, v) => setPage(v)} size="small" />
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
-});
+}
 
-BracketSection.propTypes = {
-  tournamentId: PropTypes.string.isRequired,
-  bracketId: PropTypes.string.isRequired,
-  bracketName: PropTypes.string.isRequired,
-  expanded: PropTypes.bool,
-  onOpenAssign: PropTypes.func.isRequired,
-  onOpenDetail: PropTypes.func.isRequired,
-  highlightId: PropTypes.string,
-  statusFilter: PropTypes.string,
-};
-
-BracketSection.defaultProps = {
-  expanded: false,
-  highlightId: undefined,
-  statusFilter: "all",
-};
-
-/* ================== MAIN ================== */
-export default function AdminMatchesListGrouped() {
-  // 1) skeleton nhóm: giải → các bracket
-  const {
-    data: groups = [],
-    isLoading: groupsLoading,
-    error: groupsError,
-  } = useListMatchGroupsQuery({});
-
-  // Base map cho toàn bộ tournaments (fallback dialog)
-  const baseMapsByTour = useMemo(() => buildBaseMapByTournament(groups), [groups]);
-
-  // filter state (tournament / bracket / status)
-  const [tourFilter, setTourFilter] = useState("all");
-  const [bracketFilter, setBracketFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all"); // scheduled | live | finished
-
-  // điều khiển accordion open theo giải
-  const [openTourIds, setOpenTourIds] = useState({});
-
-  // 2) referees
-  const { data: users = { users: [] } } = useGetUsersQuery({
+/* ── Gán trọng tài ── */
+function AssignDialog({ target, onClose }) {
+  const { data, isLoading, error, refetch } = useGetUsersQuery({
     page: 1,
     keyword: "",
     role: "referee",
   });
+  const [assign, { isLoading: saving }] = useAssignRefereeMutation();
+  const [picked, setPicked] = useState(null);
+  const m = target?.m;
+  useEffect(() => {
+    const now = Array.isArray(m?.referee) ? m.referee[0] : m?.referee;
+    setPicked(now?._id ? now : null);
+  }, [m]);
 
-  // dialog state
-  const [assignDlg, setAssignDlg] = useState(null); // { match, refereeId }
-  const [detailId, setDetailId] = useState(null); // match._id
-  const [detailHint, setDetailHint] = useState(null); // { code, round } từ list (nếu có)
+  const users = data?.users || [];
+  const options = picked && !users.some((u) => idOf(u) === idOf(picked)) ? [picked, ...users] : users;
+  const names = m ? namesOf(m) : null;
+  const many = Array.isArray(m?.referee) && m.referee.length > 1;
 
-  const [snack, setSnack] = useState({ open: false, type: "success", msg: "" });
-  const showSnack = (type, msg) => setSnack({ open: true, type, msg });
-
-  // mutation gán referee
-  const [assignReferee, { isLoading: assigning }] = useAssignRefereeMutation();
-  const openAssign = useCallback(
-    (m) => setAssignDlg({ match: m, refereeId: m?.referee?._id || "" }),
-    []
-  );
-  const saveAssign = useCallback(async () => {
+  const save = async () => {
     try {
-      await assignReferee({
-        matchId: assignDlg.match._id,
-        refereeId: assignDlg.refereeId || null,
-      }).unwrap();
-      showSnack("success", "Gán trọng tài thành công");
-      setAssignDlg(null);
+      await assign({ matchId: m._id, refereeId: idOf(picked) || null }).unwrap();
+      toast.success(
+        picked
+          ? `Đã gán ${refereeName(picked)} cho trận ${target.code}`
+          : `Đã bỏ trọng tài của trận ${target.code}`
+      );
+      target.refetch();
+      onClose();
     } catch (e) {
-      showSnack("error", e?.data?.message || e?.error || "Cập nhật thất bại");
+      toast.error(errText(e, "Chưa gán được trọng tài. Thử lại sau."));
     }
-  }, [assignDlg, assignReferee]);
+  };
 
-  // ===== SEARCH BY _id =====
-  const [searchInput, setSearchInput] = useState("");
-  const [searchId, setSearchId] = useState(""); // trigger id
+  return (
+    <Dialog open={Boolean(target)} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>
+        Gán trọng tài cho trận {target?.code}
+        {names ? (
+          <div className="kit-sub">
+            {names.A.text}, {names.B.text}
+          </div>
+        ) : null}
+      </DialogTitle>
+      <DialogContent>
+        <div className="kit-stack" style={{ paddingTop: 8 }}>
+          {error ? (
+            <Alert
+              severity="error"
+              action={
+                <Button size="small" onClick={refetch}>
+                  Tải lại
+                </Button>
+              }
+            >
+              Chưa tải được danh sách trọng tài. {errText(error, "")}
+            </Alert>
+          ) : null}
+          {many ? (
+            <Alert severity="warning">
+              Trận đang có {m.referee.length} trọng tài: {refereeText(m)}. Lưu ở đây sẽ thay bằng một
+              người bạn chọn.
+            </Alert>
+          ) : null}
+          <Autocomplete
+            options={options}
+            value={picked}
+            onChange={(_, v) => setPicked(v)}
+            loading={isLoading}
+            getOptionLabel={refereeName}
+            isOptionEqualToValue={(a, b) => idOf(a) === idOf(b)}
+            noOptionsText="Không có trọng tài nào khớp"
+            renderInput={(params) => (
+              <TextField {...params} label="Trọng tài" placeholder="Để trống là chưa phân" />
+            )}
+          />
+          <span className="kit-sub">
+            {data && !users.length
+              ? "Chưa có tài khoản nào mang vai trò trọng tài. Đặt vai trò ở trang Người dùng."
+              : "Xoá ô này rồi lưu để bỏ trọng tài khỏi trận."}
+            {data?.total > users.length
+              ? ` Danh sách chỉ hiện ${users.length} trong ${data.total} trọng tài.`
+              : ""}
+          </span>
+        </div>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Huỷ
+        </Button>
+        <Button
+          variant="contained"
+          onClick={save}
+          disabled={saving || (!many && idOf(picked) === refereeId(m))}
+        >
+          {saving ? "Đang lưu" : "Lưu"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export default function AdminMatchesListGrouped() {
+  const { data: groups, error, isFetching, refetch } = useListMatchGroupsQuery({});
+
+  const [query, setQuery] = useState("");
+  const [tour, setTour] = useState("");
+  const [stage, setStage] = useState("");
+  const [status, setStatus] = useState("");
+  const [opened, setOpened] = useState({});
+  const [detail, setDetail] = useState(null); // { id, code }
+  const [assigning, setAssigning] = useState(null); // { m, code, refetch }
+  const [highlightId, setHighlightId] = useState("");
+  const [tick, setTick] = useState(0); // bấm Tải lại thì các danh sách đang mở cũng nạp lại
+
+  // Dán mã trận hoặc cả đường dẫn trận thì tới thẳng trận đó
+  const searchId = /(?:^|[^a-f\d])([a-f\d]{24})(?![a-f\d])/i.exec(query)?.[1] || "";
   const {
-    data: foundMatch,
+    currentData: found,
     isFetching: searching,
     error: searchError,
   } = useGetMatchQuery(searchId, { skip: !searchId });
 
-  // highlight theo kết quả search
-  const [highlightId, setHighlightId] = useState(null);
-
   useEffect(() => {
-    if (searchError && searchId) {
-      showSnack("error", "Không tìm thấy trận với _id đã nhập");
-    }
-  }, [searchError, searchId]);
+    if (!found?._id) return;
+    const tId = idOf(found.tournament || found.tournamentId);
+    setTour(tId);
+    setStage(idOf(found.bracket || found.bracketId));
+    setStatus("");
+    if (tId) setOpened({ [tId]: true });
+    setHighlightId(found._id);
+    setDetail({ id: found._id });
+  }, [found]);
 
-  useEffect(() => {
-    if (!foundMatch?._id) return;
-    const tId = foundMatch?.tournament?._id || foundMatch?.tournamentId || foundMatch?.tournament;
-    const bId = foundMatch?.bracket?._id || foundMatch?.bracketId || foundMatch?.bracket;
+  const list = useMemo(() => groups || [], [groups]);
+  const word = searchId ? "" : query.trim().toLowerCase();
+  const shown = list
+    .filter((g) => !tour || String(g.tournamentId) === tour)
+    .filter((g) => String(g.tournamentName || "").toLowerCase().includes(word))
+    .map((g) => ({
+      ...g,
+      brackets: (g.brackets || []).filter((b) => !stage || String(b.bracketId) === stage),
+    }))
+    .filter((g) => g.brackets.length);
 
-    if (tId) {
-      setTourFilter(String(tId));
-      setOpenTourIds({ [tId]: true });
-    }
-    if (bId) setBracketFilter(String(bId));
-    setHighlightId(foundMatch._id);
-
-    // mở dialog chi tiết ngay
-    setDetailId(foundMatch._id);
-    setDetailHint(null); // không có hint từ list khi đi đường search
-
-    setTimeout(() => {
-      const el = document.getElementById(`match-${foundMatch._id}`);
-      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 250);
-  }, [foundMatch]);
-
-  const handleSubmitSearch = useCallback(() => {
-    const v = (searchInput || "").trim();
-    if (!v) return;
-    setSearchId(v);
-  }, [searchInput]);
-
-  const clearSearch = useCallback(() => {
-    setSearchInput("");
-    setSearchId("");
-    setHighlightId(null);
-  }, []);
-
-  // ====== lọc groups theo filter chọn ======
-  const filteredGroups = useMemo(() => {
-    if (!groups?.length) return [];
-    let gs = groups;
-    if (tourFilter !== "all") {
-      gs = gs.filter((g) => String(g.tournamentId) === String(tourFilter));
-    }
-    if (bracketFilter !== "all") {
-      gs = gs
-        .map((g) => ({
-          ...g,
-          brackets: g.brackets.filter((b) => String(b.bracketId) === String(bracketFilter)),
-        }))
-        .filter((g) => g.brackets.length > 0);
-    }
-    return gs;
-  }, [groups, tourFilter, bracketFilter]);
-
-  // Khi đổi giải thì reset bracket filter
-  const handleTourChange = useCallback((e) => {
-    const v = e.target.value;
-    setTourFilter(v);
-    setBracketFilter("all");
-    if (v !== "all") setOpenTourIds({ [v]: true });
-  }, []);
-
-  // list tournament options & bracket options phụ thuộc tourFilter
-  const tourOptions = useMemo(() => {
-    return groups.map((g) => ({
-      id: g.tournamentId,
-      name: g.tournamentName,
-      brackets: g.brackets,
-    }));
-  }, [groups]);
-
-  const bracketOptions = useMemo(() => {
-    if (tourFilter === "all") {
-      const all = [];
-      groups.forEach((g) =>
-        g.brackets.forEach((b) =>
-          all.push({ id: b.bracketId, name: `${g.tournamentName} • ${b.bracketName}` })
-        )
-      );
-      return all;
-    }
-    const selected = groups.find((g) => String(g.tournamentId) === String(tourFilter));
-    return (selected?.brackets || []).map((b) => ({ id: b.bracketId, name: b.bracketName }));
-  }, [groups, tourFilter]);
-
-  // chi tiết trận
-  const {
-    data: detail,
-    isLoading: detailLoading,
-    error: detailError,
-  } = useGetMatchQuery(detailId, { skip: !detailId });
-
-  const singlesDetail = useMemo(() => (detail ? isSinglesFromObj(detail) : false), [detail]);
-  const entityWord = singlesDetail ? "VĐV" : "Đôi";
-
-  // ----- Mã trận/round chuẩn cho dialog (fix) -----
-  const dialogCode = useMemo(
-    () => (detail ? codeFromDetail(detail, baseMapsByTour, detailHint) : ""),
-    [detail, baseMapsByTour, detailHint]
+  const chosen = list.find((g) => String(g.tournamentId) === tour);
+  const stageOptions = (chosen ? [chosen] : list).flatMap((g) =>
+    (g.brackets || []).map((b) => ({
+      value: String(b.bracketId),
+      label: chosen ? b.bracketName : `${b.bracketName}, ${g.tournamentName}`,
+    }))
   );
 
-  const dialogRound = useMemo(() => {
-    if (!detail) return null;
-    if (Number.isFinite(detail?.globalRound)) return Number(detail.globalRound);
-    if (Number.isFinite(detailHint?.round)) return Number(detailHint.round);
-    return globalRoundFromDetail(detail, baseMapsByTour);
-  }, [detail, detailHint, baseMapsByTour]);
+  const pickTour = (v) => {
+    setTour(v);
+    setStage("");
+    if (v) setOpened({ [v]: true });
+  };
+  const filtering = Boolean(query || tour || stage || status);
+  const clear = () => {
+    setQuery("");
+    setTour("");
+    setStage("");
+    setStatus("");
+    setOpened({});
+    setHighlightId("");
+  };
+
+  let body;
+  if (error) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={refetch}>
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được danh sách giải. {errText(error, "")}
+      </Alert>
+    );
+  } else if (!groups) {
+    body = (
+      <Section>
+        <div aria-busy="true">
+          {[1, 2, 3].map((n) => (
+            <Skeleton key={n} height={48} />
+          ))}
+        </div>
+      </Section>
+    );
+  } else if (!shown.length) {
+    body = (
+      <Section>
+        <Empty
+          icon={filtering ? "search_off" : "sports_tennis"}
+          title={filtering ? "Không có giải nào khớp" : "Chưa có trận nào"}
+          text={
+            filtering
+              ? "Thử gõ ngắn hơn hoặc bỏ bớt điều kiện lọc."
+              : "Khi một giải có trận, giải đó sẽ hiện ở đây."
+          }
+          action={
+            filtering ? (
+              <Button variant="outlined" color="inherit" onClick={clear}>
+                Xoá lọc
+              </Button>
+            ) : null
+          }
+        />
+      </Section>
+    );
+  } else {
+    body = shown.map((g) => {
+      const id = String(g.tournamentId);
+      const open = Boolean(opened[id]);
+      return (
+        <Section key={id} flush className="md-flat">
+          <button
+            type="button"
+            className="md-fold"
+            aria-expanded={open}
+            onClick={() => setOpened((prev) => ({ ...prev, [id]: !open }))}
+          >
+            <span>
+              <strong>{g.tournamentName || "Giải chưa đặt tên"}</strong>
+              <span className="kit-sub" style={{ display: "block" }}>
+                {g.brackets.map((b) => b.bracketName).join(", ")}
+              </span>
+            </span>
+            <Icon>expand_more</Icon>
+          </button>
+          {open
+            ? g.brackets.map((b) => (
+                <StageMatches
+                  key={b.bracketId}
+                  tournamentId={id}
+                  stage={b}
+                  status={status}
+                  highlightId={highlightId}
+                  tick={tick}
+                  onOpen={setDetail}
+                  onAssign={setAssigning}
+                />
+              ))
+            : null}
+        </Section>
+      );
+    });
+  }
+
+  let note = null;
+  if (searchId && searching) note = "Đang tìm trận…";
+  else if (searchId && searchError)
+    note = "Không tìm thấy trận nào có mã này. Kiểm tra lại mã vừa dán.";
+  else if (searchId && found)
+    note = `Trận này thuộc ${found.tournament?.name || "giải"}, giai đoạn ${found.bracket?.name || ""}.`;
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box p={3}>
-        <Typography variant="h4" gutterBottom>
-          Quản lý trận đấu
-        </Typography>
-
-        {/* ===== Filter & Search Bar ===== */}
-        <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-          <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} md={4}>
-              <TextField
-                fullWidth
-                size="small"
-                label="Tìm theo Match _id"
-                placeholder="Nhập chính xác _id (ObjectId)"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSubmitSearch()}
-                InputProps={{
-                  endAdornment: (
-                    <Stack direction="row" spacing={0.5}>
-                      {searchInput ? (
-                        <IconButton size="small" onClick={clearSearch} title="Xoá">
-                          <ClearIcon fontSize="small" />
-                        </IconButton>
-                      ) : null}
-                      <IconButton
-                        size="small"
-                        onClick={handleSubmitSearch}
-                        disabled={searching}
-                        title="Tìm"
-                      >
-                        <SearchIcon fontSize="small" />
-                      </IconButton>
-                    </Stack>
-                  ),
-                }}
-              />
-              {searchId ? (
-                searching ? (
-                  <Typography variant="caption" color="text.secondary">
-                    Đang tìm…
-                  </Typography>
-                ) : foundMatch?._id ? (
-                  <Typography variant="caption" color="success.main">
-                    Đã định vị trận trong {foundMatch?.tournament?.name} /{" "}
-                    {foundMatch?.bracket?.name}
-                  </Typography>
-                ) : searchError ? (
-                  <Typography variant="caption" color="error.main">
-                    Không tìm thấy _id đã nhập
-                  </Typography>
-                ) : null
-              ) : null}
-            </Grid>
-
-            <Grid item xs={12} md={3}>
-              <FormControl fullWidth size="small">
-                <InputLabel id="tour-filter-label">Giải</InputLabel>
-                <Select
-                  labelId="tour-filter-label"
-                  value={tourFilter}
-                  onChange={handleTourChange}
-                  label="Giải"
-                  IconComponent={ArrowDropDownIcon}
-                >
-                  <MenuItem value="all">Tất cả</MenuItem>
-                  {tourOptions.map((t) => (
-                    <MenuItem key={t.id} value={String(t.id)}>
-                      {t.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Grid>
-
-            <Grid item xs={12} md={3}>
-              <FormControl
-                fullWidth
-                size="small"
-                disabled={tourFilter === "all" && bracketOptions.length === 0}
-              >
-                <InputLabel id="bracket-filter-label">Bracket</InputLabel>
-                <Select
-                  labelId="bracket-filter-label"
-                  value={bracketFilter}
-                  onChange={(e) => setBracketFilter(e.target.value)}
-                  label="Bracket"
-                  IconComponent={ArrowDropDownIcon}
-                >
-                  <MenuItem value="all">Tất cả</MenuItem>
-                  {bracketOptions.map((b) => (
-                    <MenuItem key={b.id} value={String(b.id)}>
-                      {b.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Grid>
-
-            <Grid item xs={12} md={2}>
-              <FormControl fullWidth size="small">
-                <InputLabel id="status-filter-label">Trạng thái</InputLabel>
-                <Select
-                  labelId="status-filter-label"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  label="Trạng thái"
-                  IconComponent={ArrowDropDownIcon}
-                >
-                  <MenuItem value="all">Tất cả</MenuItem>
-                  <MenuItem value="scheduled">Chưa diễn ra</MenuItem>
-                  <MenuItem value="live">Đang diễn ra</MenuItem>
-                  <MenuItem value="finished">Đã kết thúc</MenuItem>
-                </Select>
-              </FormControl>
-            </Grid>
-
-            <Grid item xs={12} md={12}>
-              <Stack direction="row" spacing={1}>
-                <Button
-                  variant="text"
-                  onClick={() => {
-                    setTourFilter("all");
-                    setBracketFilter("all");
-                    setStatusFilter("all");
-                    setOpenTourIds({});
-                    setHighlightId(null);
-                  }}
-                  startIcon={<ClearIcon />}
-                >
-                  Xoá bộ lọc
-                </Button>
-              </Stack>
-            </Grid>
-          </Grid>
-        </Paper>
-
-        {groupsLoading ? (
-          <Box textAlign="center" py={6}>
-            <CircularProgress />
-          </Box>
-        ) : groupsError ? (
-          <Alert severity="error">{groupsError?.data?.message || groupsError.error}</Alert>
-        ) : filteredGroups.length === 0 ? (
-          <Alert severity="info">Không có dữ liệu theo bộ lọc</Alert>
-        ) : (
-          filteredGroups.map((g) => {
-            const tId = g.tournamentId;
-            const expanded = !!openTourIds[tId] || tourFilter === String(tId);
-            return (
-              <Accordion
-                key={tId}
-                expanded={expanded}
-                onChange={(_e, isExp) => setOpenTourIds((prev) => ({ ...prev, [tId]: isExp }))}
-                sx={{ mb: 2 }}
-              >
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                  <Typography variant="h6">Giải: {g.tournamentName}</Typography>
-                </AccordionSummary>
-                <AccordionDetails>
-                  {g.brackets.map((b) => (
-                    <BracketSection
-                      key={b.bracketId}
-                      tournamentId={String(tId)}
-                      bracketId={String(b.bracketId)}
-                      bracketName={b.bracketName}
-                      expanded={expanded}
-                      onOpenAssign={openAssign}
-                      onOpenDetail={(payload) => {
-                        // payload: { id, code, round } từ list
-                        if (payload && typeof payload === "object") {
-                          setDetailId(payload.id);
-                          setDetailHint({ code: payload.code, round: payload.round });
-                        } else {
-                          setDetailId(payload);
-                          setDetailHint(null);
-                        }
-                      }}
-                      highlightId={highlightId}
-                      statusFilter={statusFilter}
-                    />
-                  ))}
-                </AccordionDetails>
-              </Accordion>
-            );
-          })
-        )}
-      </Box>
-
-      {/* Dialog Gán Trọng tài */}
-      <Dialog open={!!assignDlg} onClose={() => setAssignDlg(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>Gán trọng tài</DialogTitle>
-        <DialogContent>
-          <FormControl fullWidth size="small" sx={{ mt: 2 }} variant="outlined">
-            <InputLabel id="select-referee-label">Chọn trọng tài</InputLabel>
-            <Select
-              labelId="select-referee-label"
-              id="select-referee"
-              value={assignDlg?.refereeId || ""}
-              onChange={(e) => setAssignDlg((d) => ({ ...d, refereeId: e.target.value }))}
-              label="Chọn trọng tài"
-              IconComponent={ArrowDropDownIcon}
-              sx={{
-                minHeight: 56,
-                "& .MuiSelect-select": { display: "flex", alignItems: "center" },
-              }}
-            >
-              <MenuItem value="">
-                <em>Chưa phân</em>
-              </MenuItem>
-              {users.users.map((u) => (
-                <MenuItem key={u._id} value={u._id}>
-                  {preferNick(u) || u.name || "—"}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setAssignDlg(null)} color="error">
-            Hủy
+      <PageTop
+        desc="Trận của mọi giải. Bấm một giải để mở danh sách trận."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            onClick={() => {
+              refetch();
+              setTick((n) => n + 1);
+            }}
+            disabled={isFetching}
+          >
+            Tải lại
           </Button>
-          <Button onClick={saveAssign} disabled={assigning} variant="contained">
-            Lưu
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Dialog Chi tiết trận */}
-      <Dialog open={!!detailId} onClose={() => setDetailId(null)} maxWidth="md" fullWidth>
-        <DialogTitle>Chi tiết trận đấu</DialogTitle>
-        <DialogContent dividers>
-          {detailLoading ? (
-            <Box textAlign="center" py={4}>
-              <CircularProgress size={24} />
-            </Box>
-          ) : detailError ? (
-            <Alert severity="error">{detailError?.data?.message || detailError.error}</Alert>
-          ) : detail ? (
-            <>
-              <Typography variant="h6" gutterBottom>
-                {detail?.tournament?.name} • {detail?.bracket?.name} • {dialogCode}
-                {dialogRound ? ` • Vòng V${dialogRound}` : ""}
-              </Typography>
-              <Divider sx={{ mb: 2 }} />
-              <Grid container spacing={2}>
-                {["pairA", "pairB"].map((key) => {
-                  const p = detail[key];
-                  const title = key === "pairA" ? `${entityWord} A` : `${entityWord} B`;
-                  return (
-                    <Grid item xs={12} sm={6} key={key}>
-                      <Paper variant="outlined" sx={{ p: 2, height: "100%" }}>
-                        <Typography variant="subtitle1" gutterBottom>
-                          {title}
-                        </Typography>
-
-                        <Stack direction="row" spacing={2} alignItems="center" mb={1}>
-                          <Avatar sx={{ width: 48, height: 48 }} />
-                          <Box>
-                            <Typography>{sideLabel(p, singlesDetail)}</Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {singlesDetail
-                                ? maskPhone(p?.player1?.phone)
-                                : `${maskPhone(p?.player1?.phone)} – ${maskPhone(
-                                    p?.player2?.phone
-                                  )}`}
-                            </Typography>
-                          </Box>
-                        </Stack>
-
-                        <Typography variant="body2" color="text.secondary">
-                          {singlesDetail ? (
-                            <>Điểm đăng ký: {p?.player1?.score ?? "—"}</>
-                          ) : (
-                            <>
-                              Điểm đăng ký: {p?.player1?.score ?? "—"} + {p?.player2?.score ?? "—"}{" "}
-                              ={" "}
-                              {typeof p?.player1?.score === "number" &&
-                              typeof p?.player2?.score === "number"
-                                ? p.player1.score + p.player2.score
-                                : "—"}
-                            </>
-                          )}
-                        </Typography>
-                      </Paper>
-                    </Grid>
-                  );
-                })}
-              </Grid>
-
-              <Typography variant="subtitle1" sx={{ mt: 3, mb: 1 }}>
-                Bảng điểm từng ván
-              </Typography>
-              <TableContainer component={Paper} variant="outlined">
-                <Table size="small" sx={{ tableLayout: "fixed", minWidth: 360 }}>
-                  <TableHead sx={{ display: "table-header-group" }}>
-                    <TableRow>
-                      <TableCell sx={{ width: "20%" }}>Ván</TableCell>
-                      <TableCell sx={{ width: "40%", textAlign: "center" }}>
-                        {entityWord} A
-                      </TableCell>
-                      <TableCell sx={{ width: "40%", textAlign: "center" }}>
-                        {entityWord} B
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {(detail?.gameScores || []).map((g, i) => (
-                      <TableRow key={i}>
-                        <TableCell>#{i + 1}</TableCell>
-                        <TableCell sx={{ textAlign: "center" }}>{g?.a ?? "—"}</TableCell>
-                        <TableCell sx={{ textAlign: "center" }}>{g?.b ?? "—"}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-
-              <Stack spacing={1} sx={{ mt: 3 }}>
-                <Typography>
-                  <strong>Trạng thái:</strong>{" "}
-                  {detail?.status === "scheduled"
-                    ? "Chưa diễn ra"
-                    : detail?.status === "live"
-                    ? "Đang diễn ra"
-                    : "Đã kết thúc"}
-                </Typography>
-                <Typography>
-                  <strong>Người thắng:</strong>{" "}
-                  {detail?.winner === "A"
-                    ? `${entityWord} A`
-                    : detail?.winner === "B"
-                    ? `${entityWord} B`
-                    : "Chưa xác định"}
-                </Typography>
-                <Typography>
-                  <strong>Trọng tài:</strong>{" "}
-                  {preferNick(detail?.referee) || detail?.referee?.name || "Chưa phân"}
-                </Typography>
-                <Typography>
-                  <strong>Mã trận (V/T):</strong> {dialogCode}
-                  {dialogRound ? ` • Vòng: V${dialogRound}` : ""}
-                </Typography>
-                <Typography>
-                  <strong>Match _id:</strong> {detail?._id}
-                </Typography>
-                {detail?.note && (
-                  <Typography>
-                    <strong>Ghi chú:</strong> {detail.note}
-                  </Typography>
-                )}
-              </Stack>
-            </>
-          ) : null}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDetailId(null)}>Đóng</Button>
-        </DialogActions>
-      </Dialog>
-
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={3000}
-        onClose={() => setSnack((s) => ({ ...s, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity={snack.type} variant="filled">
-          {snack.msg}
-        </Alert>
-      </Snackbar>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox
+            value={query}
+            onChange={(v) => {
+              setQuery(v);
+              // bộ lọc giải do lần dán mã trước đặt ra thì gỡ khi tìm sang thứ khác
+              if (highlightId && !v.includes(highlightId)) {
+                setHighlightId("");
+                pickTour("");
+              }
+            }}
+            placeholder="Tên giải, mã hoặc đường dẫn trận"
+          />
+          <Pick
+            label="Giải"
+            value={tour}
+            onChange={pickTour}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...list.map((g) => ({ value: String(g.tournamentId), label: g.tournamentName })),
+            ]}
+          />
+          <Pick
+            label="Giai đoạn"
+            value={stage}
+            onChange={setStage}
+            options={[{ value: "", label: "Tất cả" }, ...stageOptions]}
+          />
+          <Pick
+            label="Trạng thái"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...Object.entries(MATCH_STATUS).map(([value, s]) => ({ value, label: s.label })),
+            ]}
+          />
+        </FilterBar>
+        {note ? (
+          <Alert severity={searchError && !searching ? "warning" : "info"}>{note}</Alert>
+        ) : null}
+        {body}
+      </div>
+      <AssignDialog target={assigning} onClose={() => setAssigning(null)} />
+      <MatchDialog
+        id={detail?.id}
+        code={detail?.code}
+        coder={singleCoder}
+        onClose={() => setDetail(null)}
+      />
+      <Footer />
     </DashboardLayout>
   );
 }

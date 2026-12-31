@@ -1,0 +1,17 @@
+/* Giải tự tạo. Tiền tố st- */
+.kit-item.st-item { grid-template-columns: 72px minmax(0, 1fr) auto; align-items: start; padding: 18px 20px; }
+.st-face { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; background: var(--dp-muted-bg); color: var(--dp-sub); display: inline-flex; align-items: center; justify-content: center; font-style: normal; font-size: 24px; font-weight: 700; }
+.st-body { display: grid; gap: 6px; min-width: 0; color: var(--dp-text); }
+.st-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.st-line .kit-item-name { font-size: 16px; }
+.st-line a[href^="tel:"] { font-weight: 700; color: var(--kit-pri); }
+.st-desc { margin: 0; max-width: 75ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-reason { margin: 0; color: var(--kit-bad); overflow-wrap: anywhere; }
+.st-do { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.st-card > .kit-card-flush { padding: 0; }
+@media (max-width: 760px) {
+  .kit-item.st-item { grid-template-columns: 48px minmax(0, 1fr); padding: 16px; }
+  .st-face { width: 48px; height: 48px; font-size: 18px; }
+  .st-do .kit-icon { margin-left: auto; }
+  .st-do { grid-column: 1 / -1; justify-content: space-between; }
+}

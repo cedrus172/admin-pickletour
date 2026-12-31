@@ -1,44 +1,32 @@
-// layouts/pcoin/PcoinPage.jsx
-// Tab PCoin trong Quản lý người dùng: tổng quan, số dư từng tài khoản, nạp / trừ, lịch sử giao dịch, giá tính năng.
-import React, { useEffect, useState } from "react";
-import PropTypes from "prop-types";
+/* eslint-disable react/prop-types */
+// src/layouts/pcoin/PcoinPage.jsx
+// Phần PCoin trong trang Quản lý người dùng: tổng quan, số dư từng tài khoản, nạp, trừ, lịch sử, giá tính năng.
+import { useEffect, useState } from "react";
+import { toast } from "react-toastify";
+import Icon from "@mui/material/Icon";
 import {
-  Alert,
   Avatar,
-  Box,
   Button,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
-  InputAdornment,
-  MenuItem,
-  Paper,
-  Stack,
-  Switch,
-  Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TablePagination,
-  TableRow,
-  Tabs,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
 } from "dreamspos/ui";
-import AddIcon from "@mui/icons-material/AddCircleOutline";
-import RemoveIcon from "@mui/icons-material/RemoveCircleOutline";
-import HistoryIcon from "@mui/icons-material/History";
-import SearchIcon from "@mui/icons-material/Search";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import { toast } from "react-toastify";
-
+import {
+  Empty,
+  FilterBar,
+  MoreMenu,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  StatusTag,
+  fmtDateTime,
+  fmtNumber,
+  promptDialog,
+} from "dreamspos/kit";
 import {
   useAdjustPcoinMutation,
   useGetPcoinSummaryQuery,
@@ -46,52 +34,49 @@ import {
   useGetPcoinUsersQuery,
   useSetPcoinPricesMutation,
 } from "slices/pcoinAdminApiSlice";
-
-const fmt = (n) => Number(n || 0).toLocaleString("vi-VN");
-const fmtDate = (d) => {
-  if (!d) return "-";
-  const x = new Date(d);
-  return `${x.toLocaleDateString("vi-VN")} ${x.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
-};
+import { LoadError, LoadRows, Pager, errorText } from "../noidung/parts";
 
 export const TX_TYPE = {
-  topup: { label: "Nạp", color: "success" },
-  deduct: { label: "Admin trừ", color: "warning" },
-  spend: { label: "Sử dụng", color: "info" },
-  refund: { label: "Hoàn", color: "secondary" },
+  topup: { label: "Nạp", color: "success", tone: "good" },
+  deduct: { label: "Quản trị viên trừ", color: "warning", tone: "warn" },
+  spend: { label: "Sử dụng", color: "info", tone: "info" },
+  refund: { label: "Hoàn lại", color: "secondary", tone: "purple" },
 };
-const FEATURE = { highlightVar: "Highlight & VAR" };
+const FEATURE = { highlightVar: "Video Highlight và VAR" };
+const SIZES = [20, 50, 100];
+const QUICK = [5, 10, 20, 50, 100, 500];
+const USER_COLUMNS = "minmax(0, 1.6fr) minmax(0, 1.4fr) 130px 130px";
+const TX_COLUMNS = "minmax(0, 1.4fr) 150px 130px minmax(0, 1.4fr)";
 
-function useDebounced(v, ms = 350) {
-  const [d, setD] = useState(v);
+const nameOf = (u) => u?.name || u?.nickname || u?.phone || "Chưa có tên";
+const subOf = (u) =>
+  [u?.name && u.nickname !== u.name ? u.nickname : "", u?.phone].filter(Boolean).join(", ");
+const digits = (v) => v.replace(/[^\d]/g, "").slice(0, 9);
+
+function useDebounced(value, ms = 350) {
+  const [late, setLate] = useState(value);
   useEffect(() => {
-    const t = setTimeout(() => setD(v), ms);
+    const t = setTimeout(() => setLate(value), ms);
     return () => clearTimeout(t);
-  }, [v, ms]);
-  return d;
+  }, [value, ms]);
+  return late;
 }
 
-function UserCell({ u }) {
-  if (!u) return <Typography variant="body2">-</Typography>;
+function Person({ user, sub }) {
   return (
-    <Stack direction="row" spacing={1} alignItems="center">
-      <Avatar src={u.avatar || ""} sx={{ width: 32, height: 32 }}>
-        {(u.name || u.nickname || "?").slice(0, 1)}
+    <div className="bc-user">
+      <Avatar src={user?.avatar || undefined} alt="">
+        {nameOf(user).charAt(0).toUpperCase()}
       </Avatar>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="body2" fontWeight={600} noWrap>
-          {u.name || u.nickname || "(không tên)"}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" noWrap>
-          {[u.nickname && `@${u.nickname}`, u.phone].filter(Boolean).join(" · ")}
-        </Typography>
-      </Box>
-    </Stack>
+      <div>
+        <div className="kit-item-name">{user ? nameOf(user) : "Tài khoản đã xoá"}</div>
+        <div className="kit-sub">{sub ?? subOf(user)}</div>
+      </div>
+    </div>
   );
 }
-UserCell.propTypes = { u: PropTypes.object };
 
-/** Hộp thoại nạp / trừ PCoin — dùng chung ở trang PCoin và Quản lý người dùng. */
+/** Hộp nạp, trừ PCoin. Dùng ở phần PCoin và ở danh sách tài khoản. */
 export function PcoinAdjustDialog({ user, initialMode, onClose }) {
   const [mode, setMode] = useState(initialMode || "topup");
   const [amount, setAmount] = useState("");
@@ -103,348 +88,453 @@ export function PcoinAdjustDialog({ user, initialMode, onClose }) {
     setNote("");
   }, [user?._id, initialMode]);
   if (!user) return null;
+
+  const adding = mode === "topup";
   const n = Math.trunc(Number(amount) || 0);
   const balance = Number(user.pcoin || 0);
-  const after = mode === "topup" ? balance + n : balance - n;
-  const invalid = n <= 0 || (mode === "deduct" && n > balance);
+  const short = !adding && n > balance;
+  const after = adding ? balance + n : balance - n;
+
   const submit = async () => {
     try {
-      const r = await adjust({ id: user._id, amount: mode === "topup" ? n : -n, note }).unwrap();
-      toast.success(`${mode === "topup" ? "Đã nạp" : "Đã trừ"} ${fmt(n)} PCoin · số dư mới ${fmt(r.balance)}`);
+      const r = await adjust({ id: user._id, amount: adding ? n : -n, note }).unwrap();
+      toast.success(
+        `Đã ${adding ? "nạp" : "trừ"} ${fmtNumber(n)} PCoin. Số dư mới: ${fmtNumber(r.balance)}`
+      );
       onClose(r.balance);
     } catch (e) {
-      toast.error(e?.data?.message || e?.error || "Không thực hiện được");
+      toast.error(errorText(e, "Chưa thực hiện được"));
     }
   };
+
+  let help = "Mỗi lần nạp hoặc trừ đều được ghi vào lịch sử.";
+  if (short) help = `Chỉ còn ${fmtNumber(balance)} PCoin, không đủ để trừ`;
+  else if (n) help = `Số dư sẽ từ ${fmtNumber(balance)} thành ${fmtNumber(after)} PCoin`;
+
   return (
-    <Dialog open onClose={() => onClose()} maxWidth="xs" fullWidth>
-      <DialogTitle>{mode === "topup" ? "Nạp PCoin" : "Trừ PCoin"}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <UserCell u={user} />
-          <ToggleButtonGroup exclusive size="small" value={mode} onChange={(_, v) => v && setMode(v)} fullWidth>
-            <ToggleButton value="topup">Nạp thêm</ToggleButton>
-            <ToggleButton value="deduct">Trừ bớt</ToggleButton>
-          </ToggleButtonGroup>
+    <Dialog open onClose={isLoading ? undefined : () => onClose()} maxWidth="xs" fullWidth>
+      <DialogTitle>{adding ? "Nạp PCoin" : "Trừ PCoin"}</DialogTitle>
+      <DialogContent dividers>
+        <div className="ct-form">
+          <Person
+            user={user}
+            sub={[subOf(user), `đang có ${fmtNumber(balance)} PCoin`].filter(Boolean).join(", ")}
+          />
+          <div>
+            <Segments
+              label="Nạp hay trừ"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: "topup", label: "Nạp thêm" },
+                { value: "deduct", label: "Trừ bớt" },
+              ]}
+            />
+          </div>
           <TextField
             label="Số PCoin"
-            type="number"
             autoFocus
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ""))}
-            inputProps={{ min: 1, step: 1 }}
-            InputProps={{ endAdornment: <InputAdornment position="end">PCoin</InputAdornment> }}
+            inputProps={{ inputMode: "numeric" }}
+            value={amount ? fmtNumber(amount) : ""}
+            onChange={(e) => setAmount(digits(e.target.value))}
+            error={short}
+            helperText={help}
+            fullWidth
           />
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {[5, 10, 20, 50, 100, 500].map((v) => (
-              <Chip key={v} label={`${mode === "topup" ? "+" : "−"}${v}`} onClick={() => setAmount(String(v))} variant={n === v ? "filled" : "outlined"} color={n === v ? "primary" : "default"} />
+          <div className="kit-row">
+            {QUICK.map((v) => (
+              <Button
+                key={v}
+                size="small"
+                variant="outlined"
+                color={n === v ? "primary" : "inherit"}
+                onClick={() => setAmount(String(v))}
+              >
+                {v}
+              </Button>
             ))}
-          </Stack>
-          <TextField label="Ghi chú (vd: chuyển khoản 50.000đ ngày 18/11)" value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} inputProps={{ maxLength: 300 }} />
-          <Alert severity={mode === "deduct" && n > balance ? "error" : "info"} icon={false}>
-            Số dư hiện tại <b>{fmt(balance)}</b> → sau khi {mode === "topup" ? "nạp" : "trừ"} <b>{fmt(Math.max(after, 0))}</b> PCoin
-            {mode === "deduct" && n > balance ? " (không đủ để trừ)" : ""}
-          </Alert>
-        </Stack>
+          </div>
+          <TextField
+            label="Ghi chú"
+            placeholder="Ví dụ: chuyển khoản 50.000đ ngày 18/11"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            multiline
+            minRows={2}
+            inputProps={{ maxLength: 300 }}
+            fullWidth
+          />
+        </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => onClose()}>Đóng</Button>
-        <Button variant="contained" color={mode === "topup" ? "success" : "warning"} disabled={invalid || isLoading} onClick={submit} sx={{ color: "#fff !important" }}>
-          {isLoading ? <CircularProgress size={18} /> : mode === "topup" ? "Nạp PCoin" : "Trừ PCoin"}
+        <Button variant="outlined" color="inherit" onClick={() => onClose()} disabled={isLoading}>
+          Huỷ
+        </Button>
+        <Button
+          variant="contained"
+          color={adding ? "primary" : "error"}
+          disabled={n <= 0 || short || isLoading}
+          onClick={submit}
+        >
+          {isLoading ? "Đang lưu…" : `${adding ? "Nạp" : "Trừ"} ${n ? fmtNumber(n) : ""} PCoin`}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
-PcoinAdjustDialog.propTypes = { user: PropTypes.object, initialMode: PropTypes.string, onClose: PropTypes.func.isRequired };
 
-function StatCard({ label, value, sub, color }) {
-  return (
-    <Paper variant="outlined" sx={{ p: 2, flex: "1 1 180px", minWidth: 160 }}>
-      <Typography variant="caption" color="text.secondary">
-        {label}
-      </Typography>
-      <Typography variant="h4" sx={{ color, lineHeight: 1.2 }}>
-        {value}
-      </Typography>
-      {sub ? (
-        <Typography variant="caption" color="text.secondary">
-          {sub}
-        </Typography>
-      ) : null}
-    </Paper>
-  );
-}
-StatCard.propTypes = { label: PropTypes.node, value: PropTypes.node, sub: PropTypes.node, color: PropTypes.string };
-
-function PriceCard({ summary }) {
-  const [v, setV] = useState("");
+function Price({ value }) {
   const [save, { isLoading }] = useSetPcoinPricesMutation();
-  const cur = summary?.prices?.highlightVar;
-  useEffect(() => {
-    if (cur != null) setV(String(cur));
-  }, [cur]);
-  const changed = v !== "" && Number(v) !== cur;
+  const edit = async () => {
+    const next = await promptDialog({
+      title: "Giá tạo một video Highlight và VAR",
+      text: "Người dùng bị trừ số PCoin này khi tạo video. Nhập 0 là miễn phí.",
+      label: "Số PCoin",
+      value: String(value ?? ""),
+      type: "number",
+      required: true,
+      confirm: "Lưu giá",
+      validate: (v) => (/^\d+$/.test(String(v).trim()) ? "" : "Nhập số nguyên từ 0 trở lên"),
+    });
+    if (next === null || Number(next) === value) return;
+    try {
+      await save({ highlightVar: Number(next) }).unwrap();
+      toast.success("Đã lưu giá mới");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa lưu được giá"));
+    }
+  };
   return (
-    <Paper variant="outlined" sx={{ p: 2, flex: "1 1 240px", minWidth: 220 }}>
-      <Typography variant="caption" color="text.secondary">
-        Giá tạo 1 video Highlight & VAR
-      </Typography>
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
-        <TextField
-          size="small"
-          type="number"
-          value={v}
-          onChange={(e) => setV(e.target.value.replace(/[^\d]/g, ""))}
-          InputProps={{ endAdornment: <InputAdornment position="end">PCoin</InputAdornment> }}
-          sx={{ width: 150 }}
-        />
-        <Button
-          size="small"
-          variant="contained"
-          disabled={!changed || isLoading}
-          sx={{ color: "#fff !important" }}
-          onClick={async () => {
-            try {
-              await save({ highlightVar: Number(v) }).unwrap();
-              toast.success("Đã lưu giá");
-            } catch (e) {
-              toast.error(e?.data?.message || "Không lưu được");
-            }
-          }}
-        >
-          Lưu
-        </Button>
-      </Stack>
-      <Typography variant="caption" color="text.secondary">
-        0 = miễn phí. Lỗi hoặc huỷ trước khi phân tích sẽ tự hoàn.
-      </Typography>
-    </Paper>
+    <Section
+      flush
+      title="Giá tạo một video Highlight và VAR"
+      desc="Video lỗi hoặc huỷ trước khi phân tích sẽ tự hoàn PCoin."
+      actions={
+        <div className="kit-row">
+          <strong className="ct-strong">
+            {value === 0 ? "Miễn phí" : `${fmtNumber(value ?? 0)} PCoin`}
+          </strong>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={edit}
+            disabled={isLoading || value == null}
+          >
+            Đổi giá
+          </Button>
+        </div>
+      }
+    />
   );
 }
-PriceCard.propTypes = { summary: PropTypes.object };
 
-function UsersTab({ onAdjust, onHistory }) {
-  const [q, setQ] = useState("");
-  const [onlyBalance, setOnlyBalance] = useState(false);
-  const [page, setPage] = useState(0);
+function Users({ tabs, onAdjust, onHistory }) {
+  const [text, setText] = useState("");
+  const [only, setOnly] = useState("");
+  const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const dq = useDebounced(q);
-  useEffect(() => setPage(0), [dq, onlyBalance]);
-  const { data, isFetching, refetch } = useGetPcoinUsersQuery({ q: dq, onlyBalance: onlyBalance ? "1" : "", page: page + 1, pageSize });
-  return (
-    <>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }} sx={{ mb: 2 }}>
-        <TextField
-          size="small"
-          placeholder="Tìm tên, biệt danh, SĐT, email…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          sx={{ flex: 1, maxWidth: 420 }}
-          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
-        />
-        <FormControlLabel control={<Switch checked={onlyBalance} onChange={(e) => setOnlyBalance(e.target.checked)} />} label="Chỉ tài khoản có số dư" />
-        <Button startIcon={<RefreshIcon />} onClick={refetch} disabled={isFetching}>
-          Tải lại
-        </Button>
-      </Stack>
-      <Paper variant="outlined" sx={{ overflow: "auto" }}>
-        <Table size="small">
-          <TableHead sx={{ display: "table-header-group" }}>
-            <TableRow>
-              <TableCell>Tài khoản</TableCell>
-              <TableCell>Email</TableCell>
-              <TableCell align="right">Số dư PCoin</TableCell>
-              <TableCell align="right">Thao tác</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {(data?.users || []).map((u) => (
-              <TableRow key={u._id} hover>
-                <TableCell sx={{ maxWidth: 320 }}>
-                  <UserCell u={u} />
-                </TableCell>
-                <TableCell>
-                  <Typography variant="body2">{u.email || "-"}</Typography>
-                </TableCell>
-                <TableCell align="right">
-                  <Typography variant="h6" sx={{ color: u.pcoin > 0 ? "#f59e0b" : "text.secondary" }}>
-                    {fmt(u.pcoin)}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                  <Button size="small" color="success" startIcon={<AddIcon />} onClick={() => onAdjust(u, "topup")}>
-                    Nạp
-                  </Button>
-                  <Button size="small" color="warning" startIcon={<RemoveIcon />} disabled={!u.pcoin} onClick={() => onAdjust(u, "deduct")}>
-                    Trừ
-                  </Button>
-                  <Button size="small" startIcon={<HistoryIcon />} onClick={() => onHistory(u)}>
-                    Lịch sử
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isFetching && !(data?.users || []).length ? (
-              <TableRow>
-                <TableCell colSpan={4} align="center" sx={{ py: 4, color: "text.secondary" }}>
-                  Không có tài khoản phù hợp
-                </TableCell>
-              </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        {isFetching && !data ? (
-          <Box sx={{ p: 3, textAlign: "center" }}>
-            <CircularProgress size={24} />
-          </Box>
-        ) : null}
-      </Paper>
-      <TablePagination
-        component="div"
-        count={data?.total || 0}
-        page={page}
-        onPageChange={(_, p) => setPage(p)}
-        rowsPerPage={pageSize}
-        onRowsPerPageChange={(e) => {
-          setPageSize(Number(e.target.value));
-          setPage(0);
-        }}
-        rowsPerPageOptions={[20, 50, 100]}
-        labelRowsPerPage="Mỗi trang"
+  const q = useDebounced(text);
+  useEffect(() => setPage(1), [q, only]);
+  const { data, error, isFetching, refetch } = useGetPcoinUsersQuery({
+    q,
+    onlyBalance: only,
+    page,
+    pageSize,
+  });
+  const users = data?.users || [];
+  const filtering = Boolean(text || only);
+  const clear = () => {
+    setText("");
+    setOnly("");
+  };
+
+  let body;
+  if (error && !data) body = <LoadError what="số dư" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows />;
+  else if (!users.length) {
+    body = (
+      <Empty
+        icon="search_off"
+        title="Không có tài khoản nào khớp"
+        action={
+          filtering ? (
+            <Button variant="outlined" color="inherit" onClick={clear}>
+              Xoá lọc
+            </Button>
+          ) : null
+        }
       />
-    </>
-  );
-}
-UsersTab.propTypes = { onAdjust: PropTypes.func.isRequired, onHistory: PropTypes.func.isRequired };
-
-function TransactionsTab({ user, onClearUser }) {
-  const [type, setType] = useState("");
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(20);
-  useEffect(() => setPage(0), [type, user?._id]);
-  const { data, isFetching, refetch } = useGetPcoinTransactionsQuery({ user: user?._id || "", type, page: page + 1, pageSize });
-  return (
-    <>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
-        <TextField select size="small" label="Loại" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 180 }}>
-          <MenuItem value="">Tất cả</MenuItem>
-          {Object.entries(TX_TYPE).map(([k, v]) => (
-            <MenuItem key={k} value={k}>
-              {v.label}
-            </MenuItem>
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={isFetching}>
+          {users.map((u) => (
+            <li key={u._id} className="kit-item ct-row" style={{ "--ct": USER_COLUMNS }}>
+              <Person user={u} />
+              <div className="kit-sub">{u.email || "Chưa có email"}</div>
+              <div className={u.pcoin > 0 ? "ct-strong kit-num" : "kit-sub"}>
+                {fmtNumber(u.pcoin || 0)} PCoin
+              </div>
+              <div className="ct-do">
+                <Button size="small" variant="outlined" onClick={() => onAdjust(u, "topup")}>
+                  Nạp
+                </Button>
+                <MoreMenu
+                  items={[
+                    { label: "Xem lịch sử", icon: "history", onClick: () => onHistory(u) },
+                    {
+                      label: "Trừ PCoin",
+                      icon: "remove_circle_outline",
+                      danger: true,
+                      disabled: !u.pcoin,
+                      onClick: () => onAdjust(u, "deduct"),
+                    },
+                  ]}
+                />
+              </div>
+            </li>
           ))}
-        </TextField>
-        {user ? <Chip label={`Tài khoản: ${user.name || user.nickname || user.phone || user._id}`} onDelete={onClearUser} color="primary" variant="outlined" /> : null}
-        <Button startIcon={<RefreshIcon />} onClick={refetch} disabled={isFetching}>
-          Tải lại
-        </Button>
-      </Stack>
-      <Paper variant="outlined" sx={{ overflow: "auto" }}>
-        <Table size="small">
-          <TableHead sx={{ display: "table-header-group" }}>
-            <TableRow>
-              <TableCell>Thời gian</TableCell>
-              <TableCell>Tài khoản</TableCell>
-              <TableCell>Loại</TableCell>
-              <TableCell align="right">PCoin</TableCell>
-              <TableCell align="right">Số dư sau</TableCell>
-              <TableCell>Nội dung</TableCell>
-              <TableCell>Người thao tác</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {(data?.transactions || []).map((t) => (
-              <TableRow key={t._id} hover>
-                <TableCell sx={{ whiteSpace: "nowrap" }}>{fmtDate(t.createdAt)}</TableCell>
-                <TableCell sx={{ maxWidth: 260 }}>
-                  <UserCell u={t.user} />
-                </TableCell>
-                <TableCell>
-                  <Chip size="small" label={TX_TYPE[t.type]?.label || t.type} color={TX_TYPE[t.type]?.color || "default"} variant="outlined" />
-                </TableCell>
-                <TableCell align="right">
-                  <Typography variant="body2" fontWeight={700} sx={{ color: t.amount > 0 ? "success.main" : "error.main" }}>
-                    {t.amount > 0 ? "+" : "−"}
-                    {fmt(Math.abs(t.amount))}
-                  </Typography>
-                </TableCell>
-                <TableCell align="right">{fmt(t.balanceAfter)}</TableCell>
-                <TableCell sx={{ maxWidth: 320 }}>
-                  <Typography variant="body2">{t.note || (t.feature ? FEATURE[t.feature] || t.feature : "-")}</Typography>
-                  {t.feature && t.note ? (
-                    <Typography variant="caption" color="text.secondary">
-                      {FEATURE[t.feature] || t.feature}
-                    </Typography>
-                  ) : null}
-                </TableCell>
-                <TableCell>{t.by?.name || (t.type === "spend" || t.type === "refund" ? "Hệ thống" : "-")}</TableCell>
-              </TableRow>
-            ))}
-            {!isFetching && !(data?.transactions || []).length ? (
-              <TableRow>
-                <TableCell colSpan={7} align="center" sx={{ py: 4, color: "text.secondary" }}>
-                  Chưa có giao dịch
-                </TableCell>
-              </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-      </Paper>
-      <TablePagination
-        component="div"
-        count={data?.total || 0}
-        page={page}
-        onPageChange={(_, p) => setPage(p)}
-        rowsPerPage={pageSize}
-        onRowsPerPageChange={(e) => {
-          setPageSize(Number(e.target.value));
-          setPage(0);
-        }}
-        rowsPerPageOptions={[20, 50, 100]}
-        labelRowsPerPage="Mỗi trang"
-      />
+        </ul>
+        <Pager
+          page={page}
+          pageSize={pageSize}
+          shown={users.length}
+          total={data.total || 0}
+          unit="tài khoản"
+          sizes={SIZES}
+          onPage={setPage}
+          onPageSize={(v) => {
+            setPageSize(Number(v));
+            setPage(1);
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <FilterBar onClear={filtering ? clear : undefined} end={<Reload {...{ refetch, isFetching }} />}>
+        {tabs}
+        <SearchBox
+          label="Tìm tài khoản"
+          placeholder="Tên, biệt danh, số điện thoại, email"
+          value={text}
+          onChange={setText}
+        />
+        <Pick
+          label="Số dư"
+          value={only}
+          onChange={setOnly}
+          options={[
+            { value: "", label: "Tất cả" },
+            { value: "1", label: "Đang có PCoin" },
+          ]}
+        />
+      </FilterBar>
+      <Section flush className="ct-flat">
+        {body}
+      </Section>
     </>
   );
 }
-TransactionsTab.propTypes = { user: PropTypes.object, onClearUser: PropTypes.func.isRequired };
 
-/** Nội dung quản lý PCoin — nhúng làm tab "PCoin" trong Quản lý người dùng. */
+function Reload({ refetch, isFetching }) {
+  return (
+    <Button
+      variant="outlined"
+      color="inherit"
+      startIcon={<Icon>refresh</Icon>}
+      onClick={refetch}
+      disabled={isFetching}
+    >
+      Tải lại
+    </Button>
+  );
+}
+
+function Transactions({ tabs, user, onClearUser }) {
+  const [type, setType] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  useEffect(() => setPage(1), [type, user?._id]);
+  const { data, error, isFetching, refetch } = useGetPcoinTransactionsQuery({
+    user: user?._id || "",
+    type,
+    page,
+    pageSize,
+  });
+  const rows = data?.transactions || [];
+  const filtering = Boolean(type || user);
+  const clear = () => {
+    setType("");
+    onClearUser();
+  };
+
+  let body;
+  if (error && !data) body = <LoadError what="lịch sử" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows />;
+  else if (!rows.length) {
+    body = (
+      <Empty
+        icon="receipt_long"
+        title={filtering ? "Không có giao dịch nào khớp" : "Chưa có giao dịch nào"}
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={isFetching}>
+          {rows.map((t) => {
+            const feature = t.feature ? FEATURE[t.feature] || t.feature : "";
+            const auto = t.type === "spend" || t.type === "refund";
+            const by = t.by?.name || (auto ? "Hệ thống tự ghi" : "");
+            return (
+              <li key={t._id} className="kit-item ct-row" style={{ "--ct": TX_COLUMNS }}>
+                <Person user={t.user} />
+                <div>
+                  <StatusTag map={TX_TYPE} value={t.type} />
+                  <div className="kit-sub">{fmtDateTime(t.createdAt)}</div>
+                </div>
+                <div className="kit-num">
+                  <strong className={t.amount > 0 ? "ct-good" : "ct-bad"}>
+                    {t.amount > 0 ? "+" : "-"}
+                    {fmtNumber(Math.abs(t.amount))}
+                  </strong>
+                  <div className="kit-sub">còn {fmtNumber(t.balanceAfter)}</div>
+                </div>
+                <div>
+                  <div>{t.note || feature || "Không ghi chú"}</div>
+                  <div className="kit-sub">
+                    {[t.note ? feature : "", by].filter(Boolean).join(", ")}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={pageSize}
+          shown={rows.length}
+          total={data.total || 0}
+          unit="giao dịch"
+          sizes={SIZES}
+          onPage={setPage}
+          onPageSize={(v) => {
+            setPageSize(Number(v));
+            setPage(1);
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <FilterBar onClear={filtering ? clear : undefined} end={<Reload {...{ refetch, isFetching }} />}>
+        {tabs}
+        <Pick
+          label="Loại"
+          value={type}
+          onChange={setType}
+          options={[
+            { value: "", label: "Tất cả" },
+            ...Object.entries(TX_TYPE).map(([value, { label }]) => ({ value, label })),
+          ]}
+        />
+      </FilterBar>
+      <Section
+        flush
+        className={user ? undefined : "ct-flat"}
+        title={user ? `Giao dịch của ${nameOf(user)}` : undefined}
+        actions={
+          user ? (
+            <Button size="small" variant="outlined" color="inherit" onClick={onClearUser}>
+              Xem của mọi người
+            </Button>
+          ) : null
+        }
+      >
+        {body}
+      </Section>
+    </>
+  );
+}
+
+/** Nội dung quản lý PCoin, nhúng trong trang Quản lý người dùng. */
 export function PcoinPanel() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState("users");
   const [adjust, setAdjust] = useState(null); // { user, mode }
   const [historyUser, setHistoryUser] = useState(null);
-  const { data: summary } = useGetPcoinSummaryQuery();
+  const { data: s, error, refetch } = useGetPcoinSummaryQuery();
+  const num = (v) => (s ? fmtNumber(v || 0) : undefined);
+  const tabs = (
+    <Segments
+      label="Xem"
+      value={tab}
+      onChange={setTab}
+      options={[
+        { value: "users", label: "Số dư" },
+        { value: "history", label: "Lịch sử" },
+      ]}
+    />
+  );
+
   return (
     <>
-      <Box sx={{ p: { xs: 1, md: 3 } }}>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Đồng xu trong app PickleTour. Dùng để tạo video Highlight & VAR. Admin nạp hoặc trừ cho từng tài khoản; mọi thay đổi đều ghi lịch sử.
-        </Typography>
-        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap sx={{ mb: 3 }}>
-          <StatCard label="Tổng số dư đang có" value={fmt(summary?.totalBalance)} sub={`${fmt(summary?.usersWithBalance)} tài khoản có số dư`} color="#f59e0b" />
-          <StatCard label="Đã nạp" value={fmt(summary?.topup?.total)} sub={`${fmt(summary?.topup?.count)} lần nạp`} color="#16a34a" />
-          <StatCard label="Đã dùng" value={fmt((summary?.spend?.total || 0) - (summary?.refund?.total || 0))} sub={`${fmt(summary?.spend?.count)} video · hoàn ${fmt(summary?.refund?.total)}`} color="#0ea5e9" />
-          <StatCard label="Admin đã trừ" value={fmt(summary?.deduct?.total)} sub={`${fmt(summary?.deduct?.count)} lần`} />
-          <PriceCard summary={summary} />
-        </Stack>
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-          <Tab label="Số dư tài khoản" />
-          <Tab label="Lịch sử giao dịch" />
-        </Tabs>
-        {tab === 0 ? (
-          <UsersTab
-            onAdjust={(user, mode) => setAdjust({ user, mode })}
-            onHistory={(u) => {
-              setHistoryUser(u);
-              setTab(1);
-            }}
-          />
-        ) : (
-          <TransactionsTab user={historyUser} onClearUser={() => setHistoryUser(null)} />
-        )}
-      </Box>
-      {adjust ? <PcoinAdjustDialog user={adjust.user} initialMode={adjust.mode} onClose={() => setAdjust(null)} /> : null}
+      {error && !s ? (
+        <LoadError what="tổng quan PCoin" error={error} onRetry={refetch} />
+      ) : (
+        <Stats
+          items={[
+            {
+              label: "PCoin người dùng đang giữ",
+              value: num(s?.totalBalance),
+              note: s ? `${fmtNumber(s.usersWithBalance || 0)} tài khoản` : undefined,
+            },
+            {
+              label: "Đã nạp",
+              value: num(s?.topup?.total),
+              note: s ? `${fmtNumber(s.topup?.count || 0)} lần` : undefined,
+            },
+            {
+              label: "Đã dùng",
+              value: num((s?.spend?.total || 0) - (s?.refund?.total || 0)),
+              note: s
+                ? `${fmtNumber(s.spend?.count || 0)} video, đã hoàn ${fmtNumber(s.refund?.total || 0)}`
+                : undefined,
+            },
+            {
+              label: "Quản trị viên đã trừ",
+              value: num(s?.deduct?.total),
+              note: s ? `${fmtNumber(s.deduct?.count || 0)} lần` : undefined,
+            },
+          ]}
+        />
+      )}
+      <Price value={s?.prices?.highlightVar} />
+      {tab === "users" ? (
+        <Users
+          tabs={tabs}
+          onAdjust={(user, mode) => setAdjust({ user, mode })}
+          onHistory={(u) => {
+            setHistoryUser(u);
+            setTab("history");
+          }}
+        />
+      ) : (
+        <Transactions tabs={tabs} user={historyUser} onClearUser={() => setHistoryUser(null)} />
+      )}
+      {adjust ? (
+        <PcoinAdjustDialog
+          user={adjust.user}
+          initialMode={adjust.mode}
+          onClose={() => setAdjust(null)}
+        />
+      ) : null}
     </>
   );
 }

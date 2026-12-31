@@ -1,0 +1,37 @@
+/* Trang Blog và banner */
+.bl-cols { display: grid; gap: 16px; grid-template-columns: 340px minmax(0, 1fr); align-items: start; }
+.bl-cols > * { min-width: 0; }
+@media (max-width: 1100px) { .bl-cols { grid-template-columns: minmax(0, 1fr); } .bl-list { max-height: 340px; } }
+.bl-find { display: grid; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--dp-line); }
+.bl-find .kit-search { max-width: none; }
+.bl-find .kit-pick select { flex: 1; max-width: none; }
+.bl-list { display: grid; max-height: 70vh; overflow-y: auto; }
+.bl-list button { display: block; width: 100%; border: 0; border-top: 1px solid var(--dp-line); background: none; font: inherit; text-align: left; padding: 12px 16px; color: var(--dp-text); cursor: pointer; }
+.bl-list li:first-child button { border-top: 0; }
+.bl-list button:hover { background: var(--dp-hover); }
+.bl-list button[aria-current] { background: var(--dp-hover); box-shadow: inset 3px 0 0 var(--dp-primary); }
+.bl-list button:focus-visible { outline: 2px solid var(--dp-primary); outline-offset: -2px; }
+.bl-list strong { font-weight: 600; overflow-wrap: anywhere; }
+.bl-label { margin: 0 0 6px; font-weight: 500; color: var(--dp-text); }
+
+/* Khung soạn thảo theo nền sáng, tối */
+.bl-quill .ql-toolbar.ql-snow, .bl-quill .ql-container.ql-snow { border-color: var(--dp-field-line); font-family: inherit; }
+.bl-quill .ql-toolbar.ql-snow { border-radius: 6px 6px 0 0; }
+.bl-quill .ql-container.ql-snow { border-radius: 0 0 6px 6px; background: var(--dp-field-bg); color: var(--dp-text); font-size: 15px; }
+.bl-quill .ql-editor { min-height: 260px; }
+.bl-quill .ql-snow .ql-stroke { stroke: var(--dp-sub); }
+.bl-quill .ql-snow .ql-fill { fill: var(--dp-sub); }
+.bl-quill .ql-snow .ql-picker { color: var(--dp-text); }
+.bl-quill .ql-snow .ql-picker-options { background: var(--dp-card); border-color: var(--dp-line) !important; }
+.bl-quill .ql-snow .ql-picker.ql-header .ql-picker-label::before, .bl-quill .ql-snow .ql-picker.ql-header .ql-picker-item::before { content: "Chữ thường"; }
+.bl-quill .ql-snow .ql-picker.ql-header :is(.ql-picker-label, .ql-picker-item)[data-value="1"]::before { content: "Tiêu đề lớn"; }
+.bl-quill .ql-snow .ql-picker.ql-header :is(.ql-picker-label, .ql-picker-item)[data-value="2"]::before { content: "Tiêu đề vừa"; }
+.bl-quill .ql-snow .ql-picker.ql-header :is(.ql-picker-label, .ql-picker-item)[data-value="3"]::before { content: "Tiêu đề nhỏ"; }
+.bl-quill .ql-snow .ql-picker.ql-header { width: 116px; }
+.bl-quill .ql-snow .ql-tooltip { background: var(--dp-card); border-color: var(--dp-line); color: var(--dp-text); box-shadow: none; left: 12px !important; }
+.bl-quill .ql-snow .ql-tooltip::before { content: "Mở liên kết:"; }
+.bl-quill .ql-snow .ql-tooltip[data-mode="link"]::before { content: "Nhập liên kết:"; }
+.bl-quill .ql-snow .ql-tooltip a.ql-action::after { content: "Sửa"; }
+.bl-quill .ql-snow .ql-tooltip.ql-editing a.ql-action::after { content: "Lưu"; }
+.bl-quill .ql-snow .ql-tooltip a.ql-remove::before { content: "Bỏ"; }
+.bl-quill .ql-snow .ql-tooltip input { background: var(--dp-field-bg); color: var(--dp-text); border-color: var(--dp-field-line) !important; }

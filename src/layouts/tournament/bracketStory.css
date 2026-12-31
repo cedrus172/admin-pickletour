@@ -1,0 +1,11 @@
+/* Trang bài kể chuyện giải bằng AI. Tiền tố bs- */
+.bs-lead { display: grid; gap: 10px; }
+.bs-lead h4 { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 700; color: var(--dp-text); overflow-wrap: anywhere; }
+.bs-lead p, .bs-caption { margin: 0; max-width: 75ch; font-size: 15px; line-height: 1.65; color: var(--dp-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bs-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--dp-sub); font-size: 13px; }
+.bs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.bs-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.bs-points li { padding-left: 16px; position: relative; max-width: 75ch; line-height: 1.6; color: var(--dp-text); overflow-wrap: anywhere; }
+.bs-points li::before { content: ""; position: absolute; left: 0; top: 10px; width: 6px; height: 6px; border-radius: 50%; background: var(--dp-sub); }
+@media (max-width: 900px) { .bs-grid { grid-template-columns: minmax(0, 1fr); } }
+.bs-tech { margin-top: 18px; }

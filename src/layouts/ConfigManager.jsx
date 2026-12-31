@@ -1,47 +1,32 @@
-// ConfigManager.jsx (MUI X Data Grid version) — Resync + Delete + Export/Import
-import * as React from "react";
+// Biến cấu hình của máy chủ: xem, thêm, sửa, xoá, xuất và nhập tệp
+/* eslint-disable react/prop-types */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "react-toastify";
+
 import {
-  Box,
-  Paper,
-  Typography,
-  Stack,
-  Button,
-  IconButton,
-  Tooltip,
-  LinearProgress,
-  Snackbar,
   Alert,
+  Button,
   Dialog,
-  DialogTitle,
-  DialogContent,
   DialogActions,
+  DialogContent,
+  DialogTitle,
+  LinearProgress,
   TextField,
-  FormControlLabel,
-  Switch,
-  InputAdornment,
-  Chip,
-  CircularProgress,
-  Divider,
-  LinearProgress as MUILinearProgress,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import AutorenewIcon from "@mui/icons-material/Autorenew";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import EditIcon from "@mui/icons-material/Edit";
-import AddIcon from "@mui/icons-material/Add";
-import LockIcon from "@mui/icons-material/Lock";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import FileDownloadIcon from "@mui/icons-material/FileDownload";
-import FileUploadIcon from "@mui/icons-material/FileUpload";
-
+import { DataGrid } from "dreamspos/ui/DataGrid";
 import {
-  DataGrid,
-  GridToolbarContainer,
-  GridToolbarColumnsButton,
-  GridToolbarDensitySelector,
-  GridToolbarQuickFilter,
-} from "@mui/x-data-grid";
-
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+} from "dreamspos/kit";
 import {
   useGetConfigsQuery,
   useGetConfigQuery,
@@ -50,197 +35,132 @@ import {
   useTriggerFbResyncMutation,
   useDeleteConfigMutation,
 } from "slices/configApiSlice";
-
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import PropTypes from "prop-types";
+import Footer from "examples/Footer";
+import { KEY_ABOUT, RESERVED_ENV_ONLY } from "./settings/configKeys";
+import { Lb, LoadError, Loading, errText } from "./settings/parts";
 
-const RESERVED_ENV_ONLY = new Set(["LIVE_ENCRYPTION", "LIVE_SECRET_KEY_BASE64"]);
+const RESERVED_TEXT = "Chỉ đổi được trong biến môi trường của máy chủ, đổi xong phải khởi động lại.";
+
+function parseImport(json) {
+  let items = [];
+  if (Array.isArray(json)) items = json;
+  else if (json && Array.isArray(json.items)) items = json.items;
+  else {
+    // dạng { TÊN: giá trị } hoặc { TÊN: { value, isSecret } }
+    items = Object.entries(json || {}).map(([k, v]) => ({
+      key: k,
+      value: typeof v === "object" && v !== null && "value" in v ? v.value : v,
+      isSecret: typeof v === "object" && v !== null && "isSecret" in v ? !!v.isSecret : false,
+    }));
+  }
+  return items
+    .map((x) => ({
+      key: String(x.key || "").trim(),
+      value: String(x.value ?? ""),
+      isSecret: !!x.isSecret,
+      status: "pending",
+      note: "",
+      skipped: RESERVED_ENV_ONLY.has(String(x.key || "").trim()),
+    }))
+    .filter((x) => !!x.key);
+}
 
 export default function ConfigManager() {
-  const { data, isFetching, refetch, error } = useGetConfigsQuery(undefined, {
+  const { data, isLoading, isFetching, refetch, error } = useGetConfigsQuery(undefined, {
     refetchOnMountOrArgChange: true,
   });
-
-  const [preview, setPreview] = React.useState(null); // { key, value }
-  const [edit, setEdit] = React.useState(null); // { key, isNew? }
-  const [err, setErr] = React.useState("");
-  const [okSnack, setOkSnack] = React.useState(""); // success snackbar
-
-  const [deleteKey, setDeleteKey] = React.useState(null);
-  const [deleting, setDeleting] = React.useState(false);
+  const [preview, setPreview] = useState(null); // { key, value }
+  const [edit, setEdit] = useState(null); // { key, isNew?, isSecret? }
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState("all"); // all | secret | plain
+  const [exporting, setExporting] = useState(false);
 
   const [triggerResync, { isLoading: resyncing }] = useTriggerFbResyncMutation();
   const [doDelete] = useDeleteConfigMutation();
-  const [getOne] = useLazyGetConfigQuery(); // dùng cho export
-  const [saveCfg] = useUpsertConfigMutation(); // dùng cho import
+  const [getOne] = useLazyGetConfigQuery();
+  const [saveCfg] = useUpsertConfigMutation();
 
-  // Import states
-  const fileInputRef = React.useRef(null);
-  const [importOpen, setImportOpen] = React.useState(false);
-  const [importFileName, setImportFileName] = React.useState("");
-  const [importItems, setImportItems] = React.useState([]); // [{key, value, isSecret, status}]
-  const [importing, setImporting] = React.useState(false);
-  const [importDone, setImportDone] = React.useState(false);
-  const [importProgress, setImportProgress] = React.useState(0);
+  const fileInputRef = useRef(null);
+  const [importing, setImporting] = useState(null); // { name, items, progress, running, done }
 
-  const rows = React.useMemo(() => {
-    const items = data?.items || [];
-    return items.map((r) => ({ id: r.key, ...r }));
-  }, [data]);
+  const items = data?.items || [];
+  const rows = useMemo(() => {
+    const words = text.toLowerCase().split(" ").filter(Boolean);
+    return (data?.items || [])
+      .filter((r) => kind === "all" || Boolean(r.isSecret) === (kind === "secret"))
+      .filter((r) => {
+        const hay = `${r.key} ${r.isSecret ? "" : r.value} ${KEY_ABOUT[r.key] || ""}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      })
+      .map((r) => ({ id: r.key, ...r }));
+  }, [data, text, kind]);
 
-  const columns = React.useMemo(
-    () => [
-      {
-        field: "key",
-        headerName: "Key",
-        width: 320,
-        renderCell: (params) => {
-          const val = params.value;
-          const isReserved = RESERVED_ENV_ONLY.has(val);
-          return (
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-              {isReserved && <LockIcon fontSize="small" color="action" />}
-              <Typography fontWeight={600} noWrap title={val}>
-                {val}
-              </Typography>
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "value",
-        headerName: "Value",
-        flex: 1,
-        minWidth: 320,
-        sortable: false,
-        renderCell: (params) => {
-          const v = params.value;
-          return (
-            <Typography
-              variant="body2"
-              sx={{
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                width: "100%",
-              }}
-              title={v || "—"}
-            >
-              {v || <i style={{ opacity: 0.6 }}>—</i>}
-            </Typography>
-          );
-        },
-      },
-      {
-        field: "isSecret",
-        headerName: "Secret?",
-        width: 120,
-        type: "boolean",
-        renderCell: (params) => (
-          <Chip
-            size="small"
-            label={params.value ? "Yes" : "No"}
-            color={params.value ? "warning" : "default"}
-            variant={params.value ? "filled" : "outlined"}
-          />
-        ),
-      },
-      {
-        field: "updatedAt",
-        headerName: "Updated",
-        width: 220,
-        valueFormatter: (p) => (p.value ? new Date(p.value).toLocaleString() : "—"),
-      },
-      {
-        field: "actions",
-        headerName: "Actions",
-        width: 260,
-        sortable: false,
-        filterable: false,
-        renderCell: (params) => {
-          const r = params.row;
-          const isReserved = RESERVED_ENV_ONLY.has(r.key);
-          return (
-            <Stack direction="row" spacing={1}>
-              <Tooltip title="Xem đầy đủ (chỉ secret)">
-                <span>
-                  <PreviewSecretButton
-                    disabled={!r.isSecret}
-                    k={r.key}
-                    onError={setErr}
-                    onPreview={(val) => setPreview({ key: r.key, value: String(val ?? "") })}
-                  />
-                </span>
-              </Tooltip>
-              <Tooltip title={isReserved ? "Key chỉ đổi qua ENV" : "Sửa"}>
-                <span>
-                  <IconButton onClick={() => setEdit({ key: r.key })} disabled={isReserved}>
-                    <EditIcon />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              <Tooltip title={isReserved ? "Key ENV — không thể xoá" : "Xoá key"}>
-                <span>
-                  <IconButton
-                    color="error"
-                    disabled={isReserved}
-                    onClick={() => setDeleteKey(r.key)}
-                  >
-                    <DeleteOutlineIcon />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            </Stack>
-          );
-        },
-      },
-    ],
-    []
-  );
+  const showSecret = async (key) => {
+    try {
+      const full = await getOne(key, false).unwrap();
+      setPreview({ key, value: String(full?.value ?? "") });
+    } catch (e) {
+      toast.error(`Chưa đọc được ${key}. ${errText(e)}`);
+    }
+  };
 
-  async function handleResyncNow() {
+  const removeKey = async (key) => {
+    const yes = await confirmDialog({
+      title: "Xoá biến cấu hình?",
+      text: `${key} sẽ mất hẳn, không lấy lại được. Tính năng đang dùng biến này có thể ngừng chạy.`,
+      confirm: "Xoá biến",
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      await doDelete(key).unwrap();
+      toast.success(`Đã xoá ${key}.`);
+      refetch();
+    } catch (e) {
+      toast.error(`Chưa xoá được ${key}. ${errText(e)}`);
+    }
+  };
+
+  const handleResyncNow = async () => {
+    const yes = await confirmDialog({
+      title: "Đồng bộ lại trang Facebook ngay?",
+      text: "Hệ thống đọc lại danh sách trang từ các tài khoản Facebook đã nối. Trang không còn quyền sẽ bị gỡ khỏi danh sách phát.",
+      confirm: "Đồng bộ ngay",
+    });
+    if (!yes) return;
     try {
       const r = await triggerResync("now").unwrap();
-      setOkSnack(
+      toast.success(
         r?.resync?.mode === "now"
-          ? "Resync chạy ngay: prune + sync + sweep (xem logs server)."
-          : "Đã lên lịch resync."
+          ? "Đã đồng bộ lại các trang Facebook."
+          : "Đã xếp lịch đồng bộ các trang Facebook."
       );
       refetch();
     } catch (e) {
-      setErr(e?.data?.message || e?.message || "Resync failed");
+      toast.error(`Chưa đồng bộ được Facebook. ${errText(e)}`);
     }
-  }
+  };
 
-  async function confirmDelete() {
-    if (!deleteKey) return;
-    setDeleting(true);
-    try {
-      await doDelete(deleteKey).unwrap();
-      setOkSnack(`Đã xoá key: ${deleteKey}`);
-      setDeleteKey(null);
-      refetch();
-    } catch (e) {
-      setErr(e?.data?.message || e?.error || e?.message || "Delete failed");
-    } finally {
-      setDeleting(false);
+  const handleExport = async () => {
+    if (!items.length) {
+      toast.error("Chưa có biến nào để xuất.");
+      return;
     }
-  }
-
-  // ------- EXPORT -------
-  async function handleExport() {
+    const yes = await confirmDialog({
+      title: `Xuất ${items.length} biến ra tệp?`,
+      text: "Tệp chứa cả khoá bí mật ở dạng đọc được. Cất tệp ở nơi an toàn, không gửi qua chat.",
+      confirm: "Xuất tệp",
+    });
+    if (!yes) return;
+    setExporting(true);
     try {
-      const items = data?.items || [];
-      if (!items.length) {
-        setErr("Không có config để export.");
-        return;
-      }
-      // Lấy full value (không mask) qua /admin/config/:key
       const out = [];
+      let failed = 0;
       for (const it of items) {
         try {
-          const full = await getOne(it.key, { preferCacheValue: false }).unwrap();
+          const full = await getOne(it.key, false).unwrap();
           out.push({
             key: it.key,
             value: full?.value ?? "",
@@ -248,20 +168,13 @@ export default function ConfigManager() {
             updatedAt: it.updatedAt || null,
           });
         } catch (e) {
-          // fallback nếu lỗi
-          out.push({
-            key: it.key,
-            value: "",
-            isSecret: !!it.isSecret,
-            error: e?.data?.message || e?.error || e?.message || "fetch failed",
-          });
+          failed += 1;
+          out.push({ key: it.key, value: "", isSecret: !!it.isSecret, error: errText(e) });
         }
       }
       const blob = new Blob(
         [JSON.stringify({ exportedAt: new Date().toISOString(), items: out }, null, 2)],
-        {
-          type: "application/json;charset=utf-8",
-        }
+        { type: "application/json;charset=utf-8" }
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -271,512 +184,488 @@ export default function ConfigManager() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setOkSnack("Đã export file cấu hình.");
+      if (failed) toast.warning(`Đã xuất tệp, ${failed} biến không đọc được nên để trống.`);
+      else toast.success(`Đã xuất ${out.length} biến.`);
     } catch (e) {
-      setErr(e?.data?.message || e?.error || e?.message || "Export failed");
+      toast.error(`Chưa xuất được tệp. ${errText(e)}`);
+    } finally {
+      setExporting(false);
     }
-  }
+  };
 
-  // ------- IMPORT -------
-  function pickImportFile() {
-    fileInputRef.current?.click();
-  }
-  async function onPickFile(e) {
+  const onPickFile = async (e) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
     try {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      setImportFileName(file.name);
-      const txt = await file.text();
+      const raw = await file.text();
       let json = null;
       try {
-        json = JSON.parse(txt);
+        json = JSON.parse(raw);
       } catch {
-        throw new Error("File không phải JSON hợp lệ.");
+        throw new Error("Tệp này không đúng định dạng JSON.");
       }
-
-      let items = [];
-      if (Array.isArray(json)) {
-        items = json;
-      } else if (json && Array.isArray(json.items)) {
-        items = json.items;
-      } else {
-        // có thể là object map
-        items = Object.entries(json || {}).map(([k, v]) => ({
-          key: k,
-          value: typeof v === "object" && v !== null && "value" in v ? v.value : v,
-          isSecret: typeof v === "object" && v !== null && "isSecret" in v ? !!v.isSecret : false,
-        }));
-      }
-
-      // normalize + lọc
-      const norm = items
-        .map((x) => ({
-          key: String(x.key || "").trim(),
-          value: String(x.value ?? ""),
-          isSecret: !!x.isSecret,
-          status: "pending",
-          note: "",
-          skipped: RESERVED_ENV_ONLY.has(String(x.key || "").trim()),
-        }))
-        .filter((x) => !!x.key);
-
-      if (!norm.length) throw new Error("Không có item hợp lệ trong file.");
-
-      setImportItems(norm);
-      setImportOpen(true);
-      setImportDone(false);
-      setImportProgress(0);
-      e.target.value = "";
+      const list = parseImport(json);
+      if (!list.length) throw new Error("Trong tệp không có biến nào dùng được.");
+      setImporting({ name: file.name, items: list, progress: 0, running: false, done: false });
     } catch (er) {
-      setErr(er?.message || "Import: đọc file thất bại");
+      toast.error(er?.message || "Chưa đọc được tệp.");
+    } finally {
+      input.value = "";
     }
-  }
+  };
 
-  async function runImport() {
-    if (!importItems.length) return;
-    setImporting(true);
-    setImportDone(false);
-    try {
-      let done = 0;
-      const total = importItems.length;
-      const next = [...importItems];
-
-      for (let i = 0; i < next.length; i++) {
-        const item = next[i];
-        if (item.skipped) {
-          item.status = "skipped";
-          item.note = "ENV only – bỏ qua";
-          done++;
-          setImportProgress(Math.round((done / total) * 100));
-          setImportItems([...next]);
-          continue;
-        }
+  const runImport = async () => {
+    const next = importing.items.map((x) => ({ ...x }));
+    const show = (extra) => setImporting((prev) => ({ ...prev, items: [...next], ...extra }));
+    show({ running: true, done: false });
+    for (let i = 0; i < next.length; i += 1) {
+      const item = next[i];
+      if (item.skipped) item.status = "skipped";
+      else {
         try {
           await saveCfg({ key: item.key, value: item.value, isSecret: item.isSecret }).unwrap();
           item.status = "ok";
           item.note = "";
         } catch (e) {
           item.status = "error";
-          item.note = e?.data?.message || e?.error || e?.message || "Save failed";
+          item.note = errText(e, "Không lưu được");
         }
-        done++;
-        setImportProgress(Math.round((done / total) * 100));
-        setImportItems([...next]);
       }
-
-      setImportDone(true);
-      setOkSnack("Import xong. Đã upsert các key hợp lệ.");
-      // refetch bảng
-      refetch();
-    } catch (e) {
-      setErr(e?.data?.message || e?.error || e?.message || "Import failed");
-    } finally {
-      setImporting(false);
+      show({ progress: Math.round(((i + 1) / next.length) * 100) });
     }
-  }
+    show({ running: false, done: true });
+    refetch();
+  };
+
+  const columns = useMemo(
+    () => [
+      {
+        field: "key",
+        headerName: "Tên biến",
+        flex: 1.2,
+        minWidth: 260,
+        renderCell: ({ value }) => (
+          <span className="ht-two">
+            <strong className="ht-mono">{value}</strong>
+            {KEY_ABOUT[value] ? <small>{KEY_ABOUT[value]}</small> : null}
+          </span>
+        ),
+      },
+      {
+        field: "value",
+        headerName: "Giá trị",
+        flex: 1.3,
+        minWidth: 240,
+        sortable: false,
+        renderCell: ({ row }) => {
+          if (row.isSecret)
+            return (
+              <span className="kit-row">
+                <Tag tone="warn">Bí mật</Tag>
+                <button type="button" className="kit-link" onClick={() => showSecret(row.key)}>
+                  Xem giá trị
+                </button>
+              </span>
+            );
+          return row.value ? (
+            <span className="ht-mono ht-clamp" title={row.value}>
+              {row.value}
+            </span>
+          ) : (
+            <span className="kit-sub">Để trống</span>
+          );
+        },
+      },
+      {
+        field: "updatedAt",
+        headerName: "Sửa lần cuối",
+        width: 190,
+        renderCell: ({ row }) => (
+          <span className="ht-two">
+            <span className="kit-num">
+              <Lb>Sửa lần cuối</Lb>
+              {fmtDateTime(row.updatedAt)}
+            </span>
+            <small>{row.updatedBy}</small>
+          </span>
+        ),
+      },
+      {
+        field: "actions",
+        headerName: "",
+        width: 120,
+        align: "right",
+        sortable: false,
+        renderCell: ({ row }) =>
+          RESERVED_ENV_ONLY.has(row.key) ? (
+            <span className="kit-sub" title={RESERVED_TEXT}>
+              Khoá trên máy chủ
+            </span>
+          ) : (
+            <span className="kit-row ht-end0">
+              <button
+                type="button"
+                className="kit-link"
+                onClick={() => setEdit({ key: row.key, isSecret: row.isSecret })}
+              >
+                Sửa
+              </button>
+              <MoreMenu
+                items={[
+                  row.isSecret && {
+                    label: "Xem giá trị",
+                    icon: "visibility",
+                    onClick: () => showSecret(row.key),
+                  },
+                  {
+                    label: "Xoá biến",
+                    icon: "delete",
+                    danger: true,
+                    onClick: () => removeKey(row.key),
+                  },
+                ]}
+              />
+            </span>
+          ),
+      },
+    ],
+    []
+  );
+
+  const filtering = Boolean(text) || kind !== "all";
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-
-      <Box>
-        {/* Header actions */}
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
-          <Typography variant="h5">System Config</Typography>
-          <Stack direction="row" spacing={1}>
-            <Tooltip title="Export tất cả config (bao gồm secret, không mask)">
-              <span>
-                <Button
-                  variant="outlined"
-                  startIcon={<FileDownloadIcon />}
-                  onClick={handleExport}
-                  disabled={isFetching}
-                >
-                  Export
-                </Button>
-              </span>
-            </Tooltip>
-            <Tooltip title="Import từ file JSON (upsert)">
-              <span>
-                <Button variant="outlined" startIcon={<FileUploadIcon />} onClick={pickImportFile}>
-                  Import
-                </Button>
-              </span>
-            </Tooltip>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              hidden
-              onChange={onPickFile}
+      <PageTop
+        desc="Khoá kết nối và thông số máy chủ đọc khi chạy. Sửa sai có thể làm ngừng Facebook, YouTube hoặc phát trực tiếp."
+        actions={
+          <>
+            <Button variant="contained" onClick={() => setEdit({ key: "", isNew: true })}>
+              Thêm biến
+            </Button>
+            <MoreMenu
+              items={[
+                {
+                  label: exporting ? "Đang xuất…" : "Xuất ra tệp",
+                  icon: "download",
+                  hint: "Gồm cả khoá bí mật",
+                  disabled: isFetching || exporting,
+                  onClick: handleExport,
+                },
+                {
+                  label: "Nhập từ tệp",
+                  icon: "upload",
+                  hint: "Ghi đè biến trùng tên",
+                  onClick: () => fileInputRef.current?.click(),
+                },
+                {
+                  label: resyncing ? "Đang đồng bộ…" : "Đồng bộ lại trang Facebook",
+                  icon: "sync",
+                  disabled: resyncing,
+                  onClick: handleResyncNow,
+                },
+              ]}
             />
-
-            <Tooltip title="Resync FB Tokens (prune + sync + sweep)">
-              <span>
-                <Button
-                  variant="outlined"
-                  startIcon={<AutorenewIcon />}
-                  onClick={handleResyncNow}
-                  disabled={resyncing}
-                >
-                  {resyncing ? "Resync…" : "Resync FB"}
-                </Button>
-              </span>
-            </Tooltip>
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => setEdit({ key: "", isNew: true })}
-            >
-              Thêm key
+          </>
+        }
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json"
+        hidden
+        onChange={onPickFile}
+      />
+      <div className="kit-stack ht">
+        <FilterBar
+          onClear={
+            filtering
+              ? () => {
+                  setText("");
+                  setKind("all");
+                }
+              : null
+          }
+          end={
+            <Button variant="outlined" color="inherit" onClick={refetch} disabled={isFetching}>
+              {isFetching ? "Đang tải…" : "Tải lại"}
             </Button>
-            <Tooltip title="Reload">
-              <IconButton onClick={refetch}>
-                <RefreshIcon />
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        </Stack>
-
-        <Paper sx={{ overflow: "hidden" }}>
-          {isFetching && <LinearProgress />}
-          <DataGrid
-            rows={rows}
-            columns={columns}
-            loading={isFetching}
-            autoHeight
-            disableRowSelectionOnClick
-            pageSizeOptions={[10, 25, 50, 100]}
-            initialState={{
-              pagination: { paginationModel: { pageSize: 25, page: 0 } },
-              density: "standard",
-            }}
-            slots={{ toolbar: QuickToolbar }}
-            slotProps={{
-              toolbar: {
-                onAdd: () => setEdit({ key: "", isNew: true }),
-                onReload: refetch,
-              },
-            }}
-            sx={{
-              "& .MuiDataGrid-cell:focus, & .MuiDataGrid-columnHeader:focus": {
-                outline: "none",
-              },
-            }}
+          }
+        >
+          <SearchBox value={text} onChange={setText} placeholder="Tên biến, công dụng, giá trị" />
+          <Pick
+            label="Loại"
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: "all", label: "Tất cả" },
+              { value: "secret", label: "Bí mật" },
+              { value: "plain", label: "Thường" },
+            ]}
           />
-        </Paper>
+        </FilterBar>
+        <Section flush className="ht-flush">
+          {isLoading ? (
+            <div className="ht-bar">
+              <Loading rows={6} />
+            </div>
+          ) : error ? (
+            <LoadError
+              title="Chưa tải được biến cấu hình"
+              error={error}
+              onRetry={refetch}
+              busy={isFetching}
+            />
+          ) : !rows.length ? (
+            <Empty
+              icon="tune"
+              title={filtering ? "Không có biến nào khớp" : "Chưa có biến nào"}
+              text={
+                filtering
+                  ? "Đổi từ tìm hoặc loại biến."
+                  : "Máy chủ đang chạy bằng giá trị trong biến môi trường. Bấm Thêm biến để đặt giá trị riêng."
+              }
+            />
+          ) : (
+            <DataGrid
+              className="ht-grid"
+              rows={rows}
+              columns={columns}
+              loading={isFetching}
+              autoHeight
+              pageSizeOptions={[10, 25, 50, 100]}
+              initialState={{ pagination: { paginationModel: { pageSize: 25, page: 0 } } }}
+            />
+          )}
+        </Section>
+      </div>
 
-        {edit && (
-          <EditDialog
-            open
-            onClose={() => setEdit(null)}
-            isNew={!!edit.isNew}
-            keyName={edit.key}
-            onSaved={refetch}
-            onError={setErr}
-          />
-        )}
-
-        {/* Delete confirm dialog */}
-        <Dialog open={Boolean(deleteKey)} onClose={() => setDeleteKey(null)}>
-          <DialogTitle>Xoá key cấu hình</DialogTitle>
-          <DialogContent>
-            <Typography>
-              Bạn có chắc chắn muốn xoá key <b>{deleteKey}</b>? Hành động này không thể hoàn tác.
-            </Typography>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setDeleteKey(null)}>Huỷ</Button>
-            <Button color="error" variant="contained" onClick={confirmDelete} disabled={deleting}>
-              {deleting ? "Đang xoá…" : "Xoá"}
-            </Button>
-          </DialogActions>
-        </Dialog>
-
-        {/* Import dialog */}
+      {edit ? (
+        <EditDialog
+          onClose={() => setEdit(null)}
+          isNew={!!edit.isNew}
+          keyName={edit.key}
+          wasSecret={!!edit.isSecret}
+          taken={items.map((x) => x.key)}
+          onSaved={refetch}
+        />
+      ) : null}
+      {importing ? (
         <ImportDialog
-          open={importOpen}
-          onClose={() => setImportOpen(false)}
-          fileName={importFileName}
-          items={importItems}
-          progress={importProgress}
-          importing={importing}
-          done={importDone}
+          {...importing}
+          existing={items.map((x) => x.key)}
+          onClose={() => setImporting(null)}
           onImport={runImport}
         />
-
-        {/* Preview secret value */}
-        {preview && (
-          <Snackbar
-            open
-            onClose={() => setPreview(null)}
-            autoHideDuration={8000}
-            anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      ) : null}
+      <Dialog open={Boolean(preview)} onClose={() => setPreview(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>{preview?.key}</DialogTitle>
+        <DialogContent className="ht">
+          <p className="ht-code">{preview?.value || "Để trống"}</p>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(preview.value);
+                toast.success("Đã chép giá trị.");
+              } catch {
+                toast.error("Trình duyệt không cho chép. Bôi đen rồi chép tay.");
+              }
+            }}
           >
-            <Alert
-              onClose={() => setPreview(null)}
-              severity="info"
-              variant="filled"
-              sx={{ whiteSpace: "pre-wrap", maxWidth: 800 }}
-            >
-              <b>{preview.key}</b>: {preview.value}
-            </Alert>
-          </Snackbar>
-        )}
-
-        {/* Success snackbar */}
-        <Snackbar open={!!okSnack} autoHideDuration={4000} onClose={() => setOkSnack("")}>
-          <Alert severity="success" variant="filled" onClose={() => setOkSnack("")}>
-            {okSnack}
-          </Alert>
-        </Snackbar>
-
-        {/* Error snackbar */}
-        <Snackbar open={!!error || !!err} autoHideDuration={4000} onClose={() => setErr("")}>
-          <Alert severity="error" variant="filled" onClose={() => setErr("")}>
-            {error?.data?.message || error?.error || err}
-          </Alert>
-        </Snackbar>
-      </Box>
+            Chép
+          </Button>
+          <Button variant="outlined" color="inherit" onClick={() => setPreview(null)}>
+            Đóng
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Footer />
     </DashboardLayout>
   );
 }
 
-/** Toolbar tuỳ biến */
-function QuickToolbar(props) {
-  return (
-    <GridToolbarContainer
-      sx={{
-        px: 1,
-        py: 0.5,
-        gap: 1,
-        display: "flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-      }}
-    >
-      <GridToolbarColumnsButton />
-      <GridToolbarDensitySelector />
-      <Box sx={{ flex: 1 }} />
-      <GridToolbarQuickFilter
-        quickFilterParser={(input) =>
-          input
-            .split(" ")
-            .map((v) => v.trim())
-            .filter((v) => v !== "")
-        }
-        quickFilterProps={{ debounceMs: 300, placeholder: "Tìm kiếm key/value…" }}
-      />
-      <Tooltip title="Reload">
-        <IconButton onClick={props.onReload}>
-          <RefreshIcon />
-        </IconButton>
-      </Tooltip>
-      <Button variant="contained" size="small" startIcon={<AddIcon />} onClick={props.onAdd}>
-        Thêm key
-      </Button>
-    </GridToolbarContainer>
-  );
-}
-QuickToolbar.propTypes = {
-  onReload: PropTypes.func,
-  onAdd: PropTypes.func,
-};
-
-/** Nút preview secret */
-function PreviewSecretButton({ k, disabled, onPreview, onError }) {
-  const [trigger, { isFetching }] = useLazyGetConfigQuery();
-
-  const handle = async () => {
-    try {
-      const data = await trigger(k, { preferCacheValue: false }).unwrap();
-      onPreview?.(data?.value);
-    } catch (e) {
-      onError?.(e?.data?.message || e?.message || "Preview failed");
-    }
-  };
-  return (
-    <IconButton onClick={handle} disabled={disabled || isFetching}>
-      {isFetching ? <CircularProgress size={18} /> : <VisibilityIcon />}
-    </IconButton>
-  );
-}
-PreviewSecretButton.propTypes = {
-  k: PropTypes.string.isRequired,
-  disabled: PropTypes.bool,
-  onPreview: PropTypes.func,
-  onError: PropTypes.func,
-};
-
-/** Dialog thêm/sửa */
-function EditDialog({ open, onClose, isNew, keyName, onSaved, onError }) {
-  const [form, setForm] = React.useState({ key: keyName || "", value: "", isSecret: false });
-  const { data, isFetching } = useGetConfigQuery(keyName, { skip: isNew || !keyName });
+/* ── Thêm, sửa một biến ── */
+function EditDialog({ onClose, isNew, keyName, wasSecret, taken, onSaved }) {
+  const [form, setForm] = useState({ key: keyName || "", value: "", isSecret: wasSecret });
+  const [show, setShow] = useState(false);
+  const { data, isFetching, error, refetch } = useGetConfigQuery(keyName, {
+    skip: isNew || !keyName,
+  });
   const [save, { isLoading: saving }] = useUpsertConfigMutation();
-  const isReserved = RESERVED_ENV_ONLY.has((form.key || keyName || "").trim());
+  const name = (form.key || "").trim();
+  const isReserved = RESERVED_ENV_ONLY.has(name);
+  const overwrite = isNew && taken.includes(name);
 
-  React.useEffect(() => {
-    if (isNew || !keyName) return;
-    setForm((f) => ({ ...f, key: keyName, value: String(data?.value ?? ""), isSecret: false }));
+  useEffect(() => {
+    if (isNew || !keyName || !data) return;
+    setForm((f) => ({ ...f, key: keyName, value: String(data.value ?? "") }));
   }, [isNew, keyName, data]);
 
-  async function handleSave() {
-    try {
-      const k = (form.key || "").trim();
-      if (!k) throw new Error("Key không được trống");
-      if (RESERVED_ENV_ONLY.has(k)) throw new Error(`${k} chỉ đổi qua ENV và cần restart server.`);
-      await save({ key: k, value: form.value ?? "", isSecret: !!form.isSecret }).unwrap();
-      onSaved?.();
-      onClose?.();
-    } catch (e) {
-      onError?.(e?.data?.message || e?.message || "Save failed");
+  const handleSave = async () => {
+    if (!name) {
+      toast.error("Chưa nhập tên biến.");
+      return;
     }
-  }
+    try {
+      await save({ key: name, value: form.value ?? "", isSecret: !!form.isSecret }).unwrap();
+      toast.success(`Đã lưu ${name}.`);
+      onSaved();
+      onClose();
+    } catch (e) {
+      toast.error(`Chưa lưu được ${name}. ${errText(e)}`);
+    }
+  };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>{isNew ? "Thêm cấu hình" : `Sửa: ${keyName}`}</DialogTitle>
-      {isFetching && <LinearProgress />}
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <TextField
-            label="Key"
-            fullWidth
-            value={form.key}
-            onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))}
-            disabled={!isNew}
-            InputProps={
-              RESERVED_ENV_ONLY.has((form.key || "").trim())
-                ? {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <LockIcon fontSize="small" />
-                      </InputAdornment>
-                    ),
-                  }
-                : undefined
-            }
-          />
-          <TextField
-            label="Value"
-            fullWidth
-            multiline
-            minRows={3}
-            value={form.value}
-            onChange={(e) => setForm((f) => ({ ...f, value: e.target.value }))}
-            placeholder="Giá trị. Nếu chọn Secret, server sẽ mã hoá khi lưu."
-          />
-          <FormControlLabel
-            control={
-              <Switch
-                checked={!!form.isSecret}
-                onChange={(e) => setForm((f) => ({ ...f, isSecret: e.target.checked }))}
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>{isNew ? "Thêm biến cấu hình" : `Sửa ${keyName}`}</DialogTitle>
+      {isFetching ? <LinearProgress /> : null}
+      <DialogContent className="ht">
+        {error ? (
+          <Alert severity="error">
+            Chưa đọc được giá trị đang dùng. {errText(error)}{" "}
+            <button type="button" className="kit-link" onClick={refetch}>
+              Tải lại
+            </button>
+          </Alert>
+        ) : null}
+        <div className="ht-form">
+          {isNew ? (
+            <div className="ht-wide">
+              <TextField
+                label="Tên biến"
+                fullWidth
+                value={form.key}
+                placeholder="VI_DU_TEN_BIEN"
+                onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))}
+                error={isReserved}
+                helperText={
+                  isReserved
+                    ? RESERVED_TEXT
+                    : overwrite
+                      ? "Biến này đã có, lưu sẽ thay giá trị cũ."
+                      : KEY_ABOUT[name] || "Phải viết đúng tên máy chủ đọc, phân biệt hoa thường."
+                }
               />
-            }
-            label="Lưu dưới dạng Secret (mã hoá & mask ở danh sách)"
-          />
-          {isReserved && (
-            <Alert severity="warning">
-              Key này chỉ được cấu hình qua biến môi trường (ENV) và cần restart server.
-            </Alert>
-          )}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Huỷ</Button>
-        <Button onClick={handleSave} disabled={saving || isReserved} variant="contained">
-          {saving ? "Đang lưu..." : "Lưu"}
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-EditDialog.propTypes = {
-  open: PropTypes.bool.isRequired,
-  onClose: PropTypes.func,
-  isNew: PropTypes.bool,
-  keyName: PropTypes.string,
-  onSaved: PropTypes.func,
-  onError: PropTypes.func,
-};
-
-/** Dialog import */
-function ImportDialog({ open, onClose, fileName, items, progress, importing, done, onImport }) {
-  const total = items.length;
-  const ok = items.filter((x) => x.status === "ok").length;
-  const skipped = items.filter((x) => x.status === "skipped").length;
-  const failed = items.filter((x) => x.status === "error").length;
-
-  return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle>Import config từ file</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          <Typography variant="body2">
-            File: <b>{fileName || "—"}</b>
-          </Typography>
-          {!!total && (
-            <Typography variant="body2" sx={{ opacity: 0.8 }}>
-              Tổng {total} key. Những key thuộc nhóm ENV-only sẽ bị bỏ qua tự động.
-            </Typography>
-          )}
-          {importing && (
-            <>
-              <MUILinearProgress variant="determinate" value={progress} />
-              <Typography variant="caption">{progress}%</Typography>
-            </>
-          )}
-          {!importing && !!total && (
-            <Box
-              sx={{
-                border: "1px solid rgba(0,0,0,0.12)",
-                borderRadius: 1,
-                p: 1,
-                maxHeight: 240,
-                overflow: "auto",
-                fontFamily: "monospace",
-                fontSize: 12,
-                background: "var(--dp-soft)",
-                color: "text.primary",
+            </div>
+          ) : null}
+          <div className="ht-wide">
+            <TextField
+              label="Giá trị"
+              fullWidth
+              multiline
+              minRows={3}
+              value={form.value}
+              disabled={isFetching || Boolean(error)}
+              inputProps={{
+                spellCheck: false,
+                className: form.isSecret && !show ? "ht-mono ht-hide" : "ht-mono",
               }}
-            >
-              {items.slice(0, 200).map((x, idx) => (
-                <div key={idx}>
-                  {x.key} — {x.isSecret ? "secret" : "plain"} {x.skipped ? "(skip ENV-only)" : ""}
-                  {x.status === "ok" && "  ✅"}
-                  {x.status === "error" && `  ❌ ${x.note || ""}`}
-                </div>
-              ))}
-              {items.length > 200 && <div>… ({items.length - 200} more)</div>}
-            </Box>
-          )}
-          {done && (
-            <Typography variant="body2">
-              Kết quả: <b>{ok} OK</b>
-              {skipped ? `, ${skipped} skipped` : ""}
-              {failed ? `, ${failed} lỗi` : ""}.
-            </Typography>
-          )}
-        </Stack>
+              onChange={(e) => setForm((f) => ({ ...f, value: e.target.value }))}
+              helperText={KEY_ABOUT[keyName] || undefined}
+            />
+            {form.isSecret ? (
+              <button type="button" className="kit-link" onClick={() => setShow((v) => !v)}>
+                {show ? "Che giá trị" : "Hiện giá trị"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <SwitchRow
+          label="Giữ bí mật"
+          hint="Bật thì máy chủ mã hoá khi lưu và che trong danh sách. Tắt thì ai vào trang này cũng đọc được."
+          checked={form.isSecret}
+          onChange={(on) => setForm((f) => ({ ...f, isSecret: on }))}
+        />
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={importing}>
-          Đóng
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Huỷ
         </Button>
-        <Button onClick={onImport} variant="contained" disabled={importing || !items.length}>
-          {importing ? "Đang import…" : "Bắt đầu import"}
+        <Button
+          onClick={handleSave}
+          disabled={saving || isReserved || isFetching || Boolean(error)}
+          variant="contained"
+        >
+          {saving ? "Đang lưu…" : "Lưu biến"}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
-ImportDialog.propTypes = {
-  open: PropTypes.bool.isRequired,
-  onClose: PropTypes.func,
-  fileName: PropTypes.string,
-  items: PropTypes.array.isRequired,
-  progress: PropTypes.number.isRequired,
-  importing: PropTypes.bool.isRequired,
-  done: PropTypes.bool.isRequired,
-  onImport: PropTypes.func.isRequired,
+
+/* ── Nhập từ tệp: xem trước rồi mới ghi ── */
+const IMPORT_STATUS = {
+  ok: { label: "Đã lưu", tone: "good" },
+  error: { label: "Lỗi", tone: "bad" },
+  skipped: { label: "Bỏ qua" },
 };
+function ImportDialog({ name, items, existing, progress, running, done, onClose, onImport }) {
+  const count = (s) => items.filter((x) => x.status === s).length;
+  const skip = items.filter((x) => x.skipped).length;
+  const replace = items.filter((x) => !x.skipped && existing.includes(x.key)).length;
+  return (
+    <Dialog open onClose={running ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Nhập biến từ tệp</DialogTitle>
+      <DialogContent className="ht">
+        <p className="ht-lead">
+          {done
+            ? `Đã lưu ${count("ok")} biến${count("skipped") ? `, bỏ qua ${count("skipped")}` : ""}${
+                count("error") ? `, ${count("error")} biến lỗi` : ""
+              }.`
+            : `${name}: ${items.length} biến${replace ? `, ${replace} biến ghi đè giá trị đang dùng` : ""}${
+                skip ? `, ${skip} biến bỏ qua vì chỉ đổi được trên máy chủ` : ""
+              }.`}
+        </p>
+        {running ? <LinearProgress variant="determinate" value={progress} /> : null}
+        <div className="ht-scroll">
+          <table className="kit-table">
+            <tbody>
+              {items.slice(0, 200).map((x, i) => {
+                const s = IMPORT_STATUS[x.skipped ? "skipped" : x.status];
+                return (
+                  // eslint-disable-next-line react/no-array-index-key
+                  <tr key={`${x.key}-${i}`}>
+                    <td>
+                      <span className="ht-two">
+                        <strong className="ht-mono">{x.key}</strong>
+                        {x.note ? <small>{x.note}</small> : null}
+                      </span>
+                    </td>
+                    <td className="kit-end">
+                      <span className="kit-row ht-end0">
+                        {x.isSecret ? <Tag tone="warn">Bí mật</Tag> : null}
+                        {s ? <Tag tone={s.tone}>{s.label}</Tag> : null}
+                        {!s && existing.includes(x.key) ? <Tag>Ghi đè</Tag> : null}
+                        {!s && !existing.includes(x.key) ? <Tag tone="info">Mới</Tag> : null}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {items.length > 200 ? (
+          <p className="kit-sub">Còn {items.length - 200} biến nữa không hiện ở đây.</p>
+        ) : null}
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose} disabled={running}>
+          {done ? "Đóng" : "Huỷ"}
+        </Button>
+        {done ? null : (
+          <Button onClick={onImport} variant="contained" disabled={running}>
+            {running ? `Đang lưu ${progress}%` : `Lưu ${items.length - skip} biến`}
+          </Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  );
+}

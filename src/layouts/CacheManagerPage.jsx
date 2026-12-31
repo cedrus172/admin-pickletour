@@ -1,37 +1,30 @@
+// Bộ nhớ đệm của máy chủ: xem đang giữ gì, xoá để web và app lấy dữ liệu mới
 import { useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { Navigate } from "react-router-dom";
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
-  FormControlLabel,
-  Grid,
-  MenuItem,
-  Snackbar,
-  Stack,
-  Switch,
-  TextField,
-  Tooltip,
-  Typography,
-} from "dreamspos/ui";
-import PropTypes from "prop-types";
-import { DataGrid } from "dreamspos/ui/DataGrid";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import CleaningServicesIcon from "@mui/icons-material/CleaningServices";
-import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
+import { toast } from "react-toastify";
 
+import { Alert, Button } from "dreamspos/ui";
+import { DataGrid } from "dreamspos/ui/DataGrid";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Stats,
+  confirmDialog,
+  fmtDateTime,
+  fmtDuration,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useVerifyQuery } from "slices/authApiSlice";
 import {
   useClearAllCachesMutation,
@@ -39,6 +32,28 @@ import {
   useGetCacheSummaryQuery,
 } from "slices/adminCacheApiSlice";
 import { isStrictSuperAdminUser } from "utils/authz";
+import { Lb, LoadError, Loading, errText } from "./settings/parts";
+
+const GROUP = {
+  liveMultiSourceConfig: ["Cấu hình phát nhiều nguồn", "Cách ghép nhiều nguồn khi phát trực tiếp"],
+  liveRecordingStorageTargetsConfig: ["Nơi lưu bản ghi", "Danh sách nơi lưu video trận"],
+  configValues: ["Biến cấu hình", "Giá trị ở trang Biến cấu hình"],
+  cmsContact: ["Khối liên hệ", "Thông tin liên hệ trên website"],
+  cmsHero: ["Khối đầu trang chủ", "Ảnh và chữ đầu trang chủ"],
+  leaderboard: ["Bảng thành tích", "Bảng thành tích công khai"],
+  liveFeed: ["Danh sách đang phát", "Các buổi phát trực tiếp trên web và app"],
+  newsDetail: ["Nội dung bài viết", "Từng bài tin tức"],
+  newsList: ["Danh sách tin tức", "Trang tin tức"],
+  publicHome: ["Số liệu trang chủ", "Các con số trên trang chủ"],
+  publicOverlayConfig: ["Cấu hình lớp phủ", "Bảng điểm chèn lên video"],
+  rankingPodiums: ["Bục vinh danh", "Người đứng đầu trên bảng xếp hạng"],
+  rankings: ["Bảng xếp hạng", "Danh sách xếp hạng và kết quả tìm"],
+  weatherKit: ["Thời tiết", "Dự báo thời tiết theo sân"],
+};
+const CATEGORY = { public: "Nội dung công khai", config: "Cấu hình" };
+const SCOPE = { public: "Mọi người", internal: "Chỉ máy chủ", "user-vary": "Khác theo người dùng" };
+
+const nameOf = (g) => GROUP[g.id]?.[0] || g.label || g.id;
 
 function extractUser(data) {
   if (!data) return null;
@@ -46,60 +61,22 @@ function extractUser(data) {
   return data;
 }
 
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("vi-VN", {
-    dateStyle: "short",
-    timeStyle: "medium",
-    timeZone: "Asia/Ho_Chi_Minh",
-  }).format(date);
+function ttlText(ttlMs) {
+  const v = Number(ttlMs);
+  if (!Number.isFinite(v) || v <= 0) return "Tới khi xoá";
+  return v < 1000 ? "Dưới 1 giây" : fmtDuration(v / 1000);
 }
 
-function formatNumber(value) {
-  return new Intl.NumberFormat("en-US").format(Number(value) || 0);
-}
+const mb = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return "0 MB";
+  return `${n.toLocaleString("vi-VN", { maximumFractionDigits: n >= 100 ? 0 : 1 })} MB`;
+};
 
-function formatTtl(ttlMs) {
-  const value = Number(ttlMs);
-  if (!Number.isFinite(value) || value <= 0) return "No TTL";
-  if (value < 1000) return `${value} ms`;
-  if (value < 60000) return `${Math.round(value / 1000)} s`;
-  return `${Math.round(value / 60000)} min`;
-}
-
-function formatProcessMb(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric <= 0) return "0 MB";
-  return `${numeric.toFixed(numeric >= 100 ? 0 : 1)} MB`;
-}
-
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
-  return (
-    <Card sx={{ borderRadius: 3, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={0.6}>
-          <Typography variant="body2" color="text.secondary">
-            {title}
-          </Typography>
-          <Typography variant="h4" fontWeight={800} color={color}>
-            {value}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-SummaryCard.propTypes = {
-  title: PropTypes.string.isRequired,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
-  hint: PropTypes.string,
-  color: PropTypes.string,
+const hitRate = (hits, misses) => {
+  const h = Number(hits) || 0;
+  const all = h + (Number(misses) || 0);
+  return all ? `${Math.round((h / all) * 100)}%` : "Chưa dùng";
 };
 
 export default function CacheManagerPage() {
@@ -119,13 +96,7 @@ export default function CacheManagerPage() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [scopeFilter, setScopeFilter] = useState("ALL");
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [clearingId, setClearingId] = useState(null);
-  const [snackbar, setSnackbar] = useState({
-    open: false,
-    severity: "success",
-    message: "",
-  });
 
   const { data, error, isLoading, isFetching, refetch } = useGetCacheSummaryQuery(undefined, {
     skip: !isAllowed,
@@ -133,64 +104,62 @@ export default function CacheManagerPage() {
     refetchOnFocus: false,
     refetchOnReconnect: true,
   });
-
   const [clearCacheGroup, { isLoading: isClearingGroup }] = useClearCacheGroupMutation();
   const [clearAllCaches, { isLoading: isClearingAll }] = useClearAllCachesMutation();
 
-  const groups = data?.groups || [];
+  const groups = useMemo(() => data?.groups || [], [data]);
   const totals = data?.totals || {};
   const processInfo = data?.process || {};
 
-  const categories = useMemo(
-    () => ["ALL", ...Array.from(new Set(groups.map((group) => group.category).filter(Boolean)))],
-    [groups]
-  );
-  const scopes = useMemo(
-    () => ["ALL", ...Array.from(new Set(groups.map((group) => group.scope).filter(Boolean)))],
-    [groups]
-  );
+  const optionsOf = (field, map) => [
+    { value: "ALL", label: "Tất cả" },
+    ...Array.from(new Set(groups.map((g) => g[field]).filter(Boolean))).map((v) => ({
+      value: v,
+      label: map[v] || v,
+    })),
+  ];
 
   const filteredRows = useMemo(() => {
     const keyword = search.trim().toLowerCase();
-    return groups.filter((group) => {
-      if (categoryFilter !== "ALL" && group.category !== categoryFilter) return false;
-      if (scopeFilter !== "ALL" && group.scope !== scopeFilter) return false;
+    return groups.filter((g) => {
+      if (categoryFilter !== "ALL" && g.category !== categoryFilter) return false;
+      if (scopeFilter !== "ALL" && g.scope !== scopeFilter) return false;
       if (!keyword) return true;
-
-      const haystack = [group.id, group.label, group.category, group.scope, group.kind]
+      return [g.id, g.label, ...(GROUP[g.id] || []), CATEGORY[g.category], g.category, g.scope, g.kind]
         .filter(Boolean)
         .join(" ")
-        .toLowerCase();
-
-      return haystack.includes(keyword);
+        .toLowerCase()
+        .includes(keyword);
     });
   }, [groups, search, categoryFilter, scopeFilter]);
 
-  const showSnack = (severity, message) => {
-    setSnackbar({ open: true, severity, message });
-  };
-
-  const handleClearGroup = async (cacheId) => {
+  const handleClearGroup = async (group) => {
     try {
-      setClearingId(cacheId);
-      await clearCacheGroup(cacheId).unwrap();
-      showSnack("success", `Cleared cache group: ${cacheId}`);
+      setClearingId(group.id);
+      await clearCacheGroup(group.id).unwrap();
+      toast.success(`Đã xoá bộ nhớ đệm “${nameOf(group)}”.`);
       await refetch();
-    } catch (requestError) {
-      showSnack("error", requestError?.data?.message || "Failed to clear cache group.");
+    } catch (e) {
+      toast.error(`Chưa xoá được “${nameOf(group)}”. ${errText(e)}`);
     } finally {
       setClearingId(null);
     }
   };
 
   const handleClearAll = async () => {
+    const yes = await confirmDialog({
+      title: `Xoá cả ${groups.length} nhóm bộ nhớ đệm?`,
+      text: "Không mất dữ liệu nào. Vài phút đầu web và app có thể chậm hơn vì máy chủ phải đọc lại từ đầu. Bộ nhớ đệm của Cloudflare, nginx và Redis không bị ảnh hưởng.",
+      confirm: "Xoá tất cả",
+      danger: true,
+    });
+    if (!yes) return;
     try {
       await clearAllCaches().unwrap();
-      showSnack("success", "Cleared all registered cache groups.");
-      setConfirmOpen(false);
+      toast.success("Đã xoá toàn bộ bộ nhớ đệm.");
       await refetch();
-    } catch (requestError) {
-      showSnack("error", requestError?.data?.message || "Failed to clear all cache groups.");
+    } catch (e) {
+      toast.error(`Chưa xoá được bộ nhớ đệm. ${errText(e)}`);
     }
   };
 
@@ -198,371 +167,274 @@ export default function CacheManagerPage() {
     () => [
       {
         field: "label",
-        headerName: "Cache Group",
-        flex: 1.1,
-        minWidth: 260,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.35} sx={{ py: 0.8 }}>
-            <Typography variant="body2" fontWeight={700}>
-              {row.label}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              {row.id}
-            </Typography>
-          </Stack>
-        ),
-      },
-      {
-        field: "meta",
-        headerName: "Category / Scope",
+        headerName: "Nhóm dữ liệu",
+        flex: 1.4,
         minWidth: 220,
-        sortable: false,
+        valueGetter: ({ row }) => nameOf(row),
         renderCell: ({ row }) => (
-          <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" sx={{ py: 0.8 }}>
-            <Chip size="small" variant="outlined" label={row.category || "-"} />
-            <Chip size="small" variant="outlined" label={row.scope || "-"} />
-            <Chip size="small" variant="outlined" color="info" label={row.kind || "-"} />
-          </Stack>
-        ),
-      },
-      {
-        field: "ttlMs",
-        headerName: "TTL",
-        minWidth: 110,
-        renderCell: ({ row }) => (
-          <Typography variant="body2" sx={{ py: 0.8 }}>
-            {formatTtl(row.ttlMs)}
-          </Typography>
+          <span className="ht-two">
+            <strong>{nameOf(row)}</strong>
+            <small>{GROUP[row.id]?.[1] || CATEGORY[row.category] || row.category}</small>
+          </span>
         ),
       },
       {
         field: "entries",
-        headerName: "Entries",
-        minWidth: 100,
+        headerName: "Đang giữ",
+        width: 105,
+        type: "number",
+        renderCell: ({ row }) =>
+          row.entries ? (
+            <strong className="kit-num">{fmtNumber(row.entries)} mục</strong>
+          ) : (
+            <span className="kit-sub">Trống</span>
+          ),
+      },
+      {
+        field: "ttlMs",
+        headerName: "Tự làm mới sau",
+        width: 135,
         renderCell: ({ row }) => (
-          <Typography variant="body2" fontWeight={700} sx={{ py: 0.8 }}>
-            {formatNumber(row.entries)}
-          </Typography>
+          <span>
+            <Lb>Tự làm mới sau</Lb>
+            {ttlText(row.ttlMs)}
+          </span>
         ),
       },
       {
         field: "traffic",
-        headerName: "Hits / Misses",
-        minWidth: 160,
+        headerName: "Tỉ lệ dùng lại",
+        width: 150,
         sortable: false,
         renderCell: ({ row }) => (
-          <Stack spacing={0.25} sx={{ py: 0.8 }}>
-            <Typography variant="body2" fontWeight={700}>
-              {formatNumber(row.hits)} / {formatNumber(row.misses)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Last hit: {formatDateTime(row.lastHitAt)}
-            </Typography>
-          </Stack>
+          <span className="ht-two">
+            <span className="kit-num">
+              <Lb>Tỉ lệ dùng lại</Lb>
+              {hitRate(row.hits, row.misses)}
+            </span>
+            <small>
+              {fmtNumber(row.hits)} trong {fmtNumber((row.hits || 0) + (row.misses || 0))} lượt
+            </small>
+          </span>
         ),
       },
       {
-        field: "timeline",
-        headerName: "Last Set / Clear",
-        minWidth: 200,
-        sortable: false,
+        field: "lastSetAt",
+        headerName: "Cập nhật lần cuối",
+        width: 160,
         renderCell: ({ row }) => (
-          <Stack spacing={0.25} sx={{ py: 0.8 }}>
-            <Typography variant="caption" color="text.secondary">
-              Set: {formatDateTime(row.lastSetAt)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Clear: {formatDateTime(row.lastClearAt)}
-            </Typography>
-          </Stack>
+          <span className="ht-two" title={fmtDateTime(row.lastSetAt)}>
+            <span>
+              <Lb>Cập nhật</Lb>
+              {fmtRelative(row.lastSetAt, "Chưa có")}
+            </span>
+            {row.lastClearAt ? <small>Xoá {fmtRelative(row.lastClearAt)}</small> : null}
+          </span>
         ),
       },
       {
         field: "actions",
-        headerName: "Action",
-        minWidth: 150,
+        headerName: "",
+        width: 90,
+        align: "right",
         sortable: false,
-        filterable: false,
         renderCell: ({ row }) => (
-          <Tooltip title={`Clear ${row.id}`}>
-            <span>
-              <Button
-                size="small"
-                color="warning"
-                variant="outlined"
-                startIcon={
-                  isClearingGroup && clearingId === row.id ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : (
-                    <CleaningServicesIcon />
-                  )
-                }
-                disabled={isClearingAll || (isClearingGroup && clearingId !== row.id)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handleClearGroup(row.id);
-                }}
-              >
-                {isClearingGroup && clearingId === row.id ? "Clearing..." : "Clear"}
-              </Button>
-            </span>
-          </Tooltip>
+          <button
+            type="button"
+            className="kit-link"
+            disabled={isClearingAll || isClearingGroup}
+            onClick={() => handleClearGroup(row)}
+          >
+            {isClearingGroup && clearingId === row.id ? "Đang xoá…" : "Xoá"}
+          </button>
         ),
       },
     ],
     [clearingId, isClearingAll, isClearingGroup]
   );
 
-  if (!hasLocalSession) {
-    return <Navigate to="/authentication/sign-in" replace />;
-  }
+  if (!hasLocalSession) return <Navigate to="/authentication/sign-in" replace />;
 
   if (isVerifying && !extractUser(verifyData) && !isStrictSuperAdminUser(userInfo)) {
     return (
       <DashboardLayout>
         <DashboardNavbar />
-        <Box py={8} display="flex" justifyContent="center">
-          <CircularProgress />
-        </Box>
+        <Section>
+          <Loading rows={5} />
+        </Section>
       </DashboardLayout>
     );
   }
 
-  if (!isAllowed) {
-    return <Navigate to="/dashboard" replace />;
-  }
+  if (!isAllowed) return <Navigate to="/dashboard" replace />;
+
+  const filtering = Boolean(search) || categoryFilter !== "ALL" || scopeFilter !== "ALL";
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            justifyContent="space-between"
-            alignItems={{ xs: "stretch", md: "center" }}
-          >
-            <Box>
-              <Typography variant="h4" fontWeight={800}>
-                Cache Manager
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                Inspect and clear in-memory application caches only. This page does not manage
-                Cloudflare, nginx, or Redis caches.
-              </Typography>
-            </Box>
-
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems="center">
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={autoRefresh}
-                    onChange={(event) => setAutoRefresh(event.target.checked)}
-                  />
+      <PageTop
+        desc="Dữ liệu máy chủ giữ sẵn để web và app mở nhanh. Sửa nội dung mà ngoài web chưa đổi thì xoá nhóm tương ứng."
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => refetch()}
+              disabled={isFetching}
+            >
+              {isFetching ? "Đang tải…" : "Tải lại"}
+            </Button>
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={handleClearAll}
+              disabled={isClearingAll || isClearingGroup || groups.length === 0}
+            >
+              {isClearingAll ? "Đang xoá…" : "Xoá tất cả"}
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack ht">
+        {error && data ? (
+          <Alert severity="warning">
+            Không cập nhật được, đang hiện lần đọc trước. {errText(error)}
+          </Alert>
+        ) : null}
+        {isLoading || (error && !data) ? null : (
+          <Stats
+            items={[
+              {
+                label: "Nhóm đang có dữ liệu",
+                value: `${fmtNumber(totals.activeGroups)}/${fmtNumber(totals.groups)}`,
+              },
+              { label: "Mục đang giữ", value: fmtNumber(totals.entries) },
+              {
+                label: "Tỉ lệ dùng lại",
+                value: hitRate(totals.hits, totals.misses),
+                note: `${fmtNumber(totals.hits)} lần dùng lại, ${fmtNumber(totals.misses)} lần đọc mới`,
+              },
+              {
+                label: "Máy chủ đã chạy",
+                value: fmtDuration(processInfo.uptimeSeconds),
+                note: "Khởi động lại thì bộ nhớ đệm trống",
+              },
+            ]}
+          />
+        )}
+        <FilterBar
+          onClear={
+            filtering
+              ? () => {
+                  setSearch("");
+                  setCategoryFilter("ALL");
+                  setScopeFilter("ALL");
                 }
-                label="Auto refresh 15s"
+              : null
+          }
+          end={
+            <label className="ht-tick" htmlFor="cm-auto">
+              <input
+                id="cm-auto"
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
               />
-              <Button
-                variant="outlined"
-                startIcon={<RefreshIcon />}
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                Refresh
-              </Button>
-              <Button
-                color="warning"
-                variant="contained"
-                startIcon={<DeleteSweepIcon />}
-                onClick={() => setConfirmOpen(true)}
-                disabled={isClearingAll || isClearingGroup || groups.length === 0}
-              >
-                Clear all
-              </Button>
-            </Stack>
-          </Stack>
-
-          {error ? (
-            <Alert severity="error">
-              {error?.data?.message || "Failed to load cache registry summary."}
-            </Alert>
-          ) : null}
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Groups"
-                value={formatNumber(totals.groups)}
-                hint={`${formatNumber(totals.activeGroups)} active groups`}
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Entries"
-                value={formatNumber(totals.entries)}
-                hint="Total in-memory cache entries"
-                color="text.primary"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Hits / Misses"
-                value={`${formatNumber(totals.hits)} / ${formatNumber(totals.misses)}`}
-                hint={`Updated ${formatDateTime(data?.updatedAt)}`}
-                color="success.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Process"
-                value={`PID ${processInfo.pid || "-"}`}
-                hint={`RSS ${formatProcessMb(processInfo.rssMb)} · Heap ${formatProcessMb(
-                  processInfo.heapUsedMb
-                )}`}
-                color="warning.main"
-              />
-            </Grid>
-          </Grid>
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Grid container spacing={1.5}>
-                  <Grid item xs={12} md={5}>
-                    <TextField
-                      fullWidth
-                      label="Search cache group"
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder="id, label, category, scope..."
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={3}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Category"
-                      value={categoryFilter}
-                      onChange={(event) => setCategoryFilter(event.target.value)}
-                    >
-                      {categories.map((value) => (
-                        <MenuItem key={value} value={value}>
-                          {value}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  </Grid>
-                  <Grid item xs={12} md={2}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Scope"
-                      value={scopeFilter}
-                      onChange={(event) => setScopeFilter(event.target.value)}
-                    >
-                      {scopes.map((value) => (
-                        <MenuItem key={value} value={value}>
-                          {value}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  </Grid>
-                  <Grid item xs={12} md={2}>
-                    <Stack
-                      sx={{
-                        height: "100%",
-                        borderRadius: 2,
-                        bgcolor: "var(--dp-soft)",
-                        px: 1.5,
-                        justifyContent: "center",
-                      }}
-                    >
-                      <Typography variant="caption" color="text.secondary">
-                        Uptime
-                      </Typography>
-                      <Typography variant="body2" fontWeight={700}>
-                        {formatNumber(processInfo.uptimeSeconds)} s
-                      </Typography>
-                    </Stack>
-                  </Grid>
-                </Grid>
-
-                {isLoading ? (
-                  <Stack alignItems="center" py={6} spacing={1.5}>
-                    <CircularProgress />
-                    <Typography variant="body2" color="text.secondary">
-                      Loading cache registry...
-                    </Typography>
-                  </Stack>
-                ) : (
-                  <DataGrid
-                    autoHeight
-                    rows={filteredRows}
-                    columns={columns}
-                    getRowId={(row) => row.id}
-                    getRowHeight={() => "auto"}
-                    disableRowSelectionOnClick
-                    pageSizeOptions={[10, 25, 50]}
-                    initialState={{
-                      pagination: { paginationModel: { pageSize: 10, page: 0 } },
-                      sorting: { sortModel: [{ field: "entries", sort: "desc" }] },
-                    }}
-                    sx={{
-                      border: "none",
-                      "& .MuiDataGrid-cell": {
-                        alignItems: "stretch",
-                        py: 1,
-                      },
-                    }}
-                  />
-                )}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Stack>
-      </Box>
-
-      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Clear all cache groups</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            This clears every registered in-memory cache group in the current Node process. It will
-            not clear Cloudflare, nginx, or Redis.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmOpen(false)} disabled={isClearingAll}>
-            Cancel
-          </Button>
-          <Button
-            color="warning"
-            variant="contained"
-            onClick={handleClearAll}
-            disabled={isClearingAll}
-            startIcon={isClearingAll ? <CircularProgress size={14} color="inherit" /> : null}
-          >
-            {isClearingAll ? "Clearing..." : "Clear all"}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={2800}
-        onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      >
-        <Alert
-          severity={snackbar.severity}
-          onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-          variant="filled"
+              Tự cập nhật 15 giây một lần
+            </label>
+          }
         >
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+          <SearchBox value={search} onChange={setSearch} placeholder="Tên nhóm dữ liệu" />
+          <Pick
+            label="Loại"
+            value={categoryFilter}
+            onChange={setCategoryFilter}
+            options={optionsOf("category", CATEGORY)}
+          />
+          <Pick
+            label="Dùng cho"
+            value={scopeFilter}
+            onChange={setScopeFilter}
+            options={optionsOf("scope", SCOPE)}
+          />
+        </FilterBar>
+        <Section flush className="ht-flush">
+          {isLoading ? (
+            <div className="ht-bar">
+              <Loading rows={6} />
+            </div>
+          ) : error && !data ? (
+            <LoadError
+              title="Chưa đọc được bộ nhớ đệm"
+              error={error}
+              onRetry={refetch}
+              busy={isFetching}
+            />
+          ) : !filteredRows.length ? (
+            <Empty
+              title={filtering ? "Không có nhóm nào khớp" : "Máy chủ chưa đăng ký nhóm nào"}
+              text={filtering ? "Đổi từ tìm hoặc bộ lọc." : undefined}
+            />
+          ) : (
+            <DataGrid
+              className="ht-grid"
+              autoHeight
+              rows={filteredRows}
+              columns={columns}
+              getRowId={(row) => row.id}
+              pageSizeOptions={[10, 25, 50]}
+              initialState={{
+                pagination: { paginationModel: { pageSize: 25, page: 0 } },
+                sorting: { sortModel: [{ field: "entries", sort: "desc" }] },
+              }}
+            />
+          )}
+        </Section>
+        {data ? (
+          <Section>
+            <Facts
+              rows={[
+                ["Bộ nhớ máy chủ đang dùng", mb(processInfo.rssMb)],
+                ["Phần dành cho dữ liệu", mb(processInfo.heapUsedMb)],
+                ["Đọc số liệu lúc", fmtDateTime(data.updatedAt)],
+              ]}
+            />
+            <div className="ht-sect">
+              <Fold title="Mã nhóm và cách lưu">
+                <p className="kit-sub">Mã tiến trình: {processInfo.pid || "không rõ"}</p>
+                <div className="ht-scroll">
+                  <table className="kit-table">
+                    <thead>
+                      <tr>
+                        <th>Nhóm</th>
+                        <th>Mã</th>
+                        <th>Cách lưu</th>
+                        <th>Dùng lại lần cuối</th>
+                        <th>Xoá lần cuối</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRows.map((g) => (
+                        <tr key={g.id}>
+                          <td>{nameOf(g)}</td>
+                          <td className="ht-mono">{g.id}</td>
+                          <td className="ht-mono">
+                            {[g.category, g.scope, g.kind].filter(Boolean).join(", ")}
+                          </td>
+                          <td>{fmtDateTime(g.lastHitAt)}</td>
+                          <td>{fmtDateTime(g.lastClearAt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Fold>
+            </div>
+          </Section>
+        ) : null}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

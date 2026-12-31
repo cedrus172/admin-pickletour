@@ -1,184 +1,115 @@
+// Lịch sử thay đổi tài khoản: ai sửa gì, lúc nào, trước và sau.
+/* global process */
 /* eslint-disable react/prop-types */
-import { useMemo, useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Icon from "@mui/material/Icon";
 import {
-  Box,
-  Paper,
-  Stack,
-  Typography,
-  TextField,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Chip,
   Button,
-  IconButton,
-  Tooltip,
   Dialog,
-  DialogTitle,
-  DialogContent,
   DialogActions,
-  Divider,
-  CircularProgress,
-  Pagination,
-  Collapse,
-  Avatar,
-  Grid,
-  Alert,
-  Card,
-  CardContent,
-  Badge,
-  Fade,
-  Zoom,
+  DialogContent,
+  DialogTitle,
+  TextField,
 } from "dreamspos/ui";
-import { useTheme, alpha, styled } from "@mui/material/styles";
-
-import SearchIcon from "@mui/icons-material/Search";
-import HistoryIcon from "@mui/icons-material/History";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import TrendingUpIcon from "@mui/icons-material/TrendingUp";
-import EditIcon from "@mui/icons-material/Edit";
-import AddCircleIcon from "@mui/icons-material/AddCircle";
-import DeleteIcon from "@mui/icons-material/Delete";
-import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
-import FilterListIcon from "@mui/icons-material/FilterList";
-import TimelineIcon from "@mui/icons-material/Timeline";
-import PersonIcon from "@mui/icons-material/Person";
-
-import { useGetAuditUsersSummaryQuery, useGetUserAuditQuery } from "slices/adminApiSlice";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Tag,
+  fmtDate,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import { useGetAuditUsersSummaryQuery, useGetUserAuditQuery } from "slices/adminApiSlice";
+import { LoadError, Pager, Person, RowsLoading, deviceOf } from "layouts/user/ndShared";
+import { GENDER_LABEL, KYC_STATUS, roleText } from "layouts/user/userConstants";
 
-/* ================= Styled Components ================= */
-const GradientCard = styled(Card)(({ theme }) => ({
-  background: `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.05)} 0%, ${alpha(
-    theme.palette.primary.light,
-    0.02
-  )} 100%)`,
-  border: `1px solid ${alpha(theme.palette.primary.main, 0.1)}`,
-  borderRadius: theme.spacing(2),
-  transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-  "&:hover": {
-    transform: "translateY(-4px)",
-    boxShadow: `0 12px 24px ${alpha(theme.palette.primary.main, 0.15)}`,
-    borderColor: theme.palette.primary.main,
-  },
-}));
+const LIMIT = 20;
 
-const StatsCard = styled(Paper)(({ theme, color = "primary" }) => ({
-  padding: theme.spacing(2.5),
-  borderRadius: theme.spacing(2),
-  background: `linear-gradient(135deg, ${theme.palette[color].main} 0%, ${theme.palette[color].dark} 100%)`,
-  color: "white",
-  boxShadow: `0 4px 20px ${alpha(theme.palette[color].main, 0.3)}`,
-  transition: "all 0.3s ease",
-  "&:hover": {
-    transform: "scale(1.03)",
-    boxShadow: `0 8px 30px ${alpha(theme.palette[color].main, 0.4)}`,
-  },
-}));
+const ACTIONS = {
+  UPDATE: { label: "Sửa", verb: "đã sửa", tone: "info", count: "updateCount" },
+  CREATE: { label: "Tạo mới", verb: "đã tạo", tone: "good", count: "createCount" },
+  DELETE: { label: "Xoá", verb: "đã xoá", tone: "bad", count: "deleteCount" },
+  OTHER: { label: "Việc khác", verb: "đã đổi", tone: "default", count: "otherCount" },
+};
+const ACTION_OPTIONS = [
+  { value: "", label: "Tất cả" },
+  ...Object.entries(ACTIONS).map(([value, a]) => ({ value, label: a.label })),
+];
+const CATEGORY_OPTIONS = [
+  { value: "all", label: "Tất cả" },
+  { value: "profile", label: "Hồ sơ" },
+  { value: "kyc", label: "Căn cước" },
+  { value: "security", label: "Bảo mật" },
+  { value: "ranking", label: "Điểm trình" },
+  { value: "permission", label: "Vai trò và quyền" },
+];
 
-const ActionChip = styled(Chip)(({ theme, actiontype }) => {
-  const colors = {
-    UPDATE: { bg: theme.palette.info.main, color: theme.palette.info.contrastText },
-    CREATE: { bg: theme.palette.success.main, color: theme.palette.success.contrastText },
-    DELETE: { bg: theme.palette.error.main, color: theme.palette.error.contrastText },
-    OTHER: { bg: theme.palette.grey[600], color: theme.palette.common.white },
-  };
-  const color = colors[actiontype] || colors.OTHER;
-  return {
-    backgroundColor: color.bg,
-    color: color.color,
-    fontWeight: 800,
-    fontSize: "0.75rem",
-    padding: "4px 8px",
-    height: "auto",
-    "& .MuiChip-icon": { color: color.color },
-  };
-});
+const FIELD_LABEL = {
+  name: "Họ tên",
+  nickname: "Biệt danh",
+  avatar: "Ảnh đại diện",
+  cover: "Ảnh bìa",
+  dob: "Ngày sinh",
+  gender: "Giới tính",
+  province: "Tỉnh, thành phố",
+  phone: "Số điện thoại",
+  email: "Email",
+  bio: "Giới thiệu",
+  cccd: "Số căn cước",
+  cccdStatus: "Trạng thái căn cước",
+  cccdImages: "Ảnh căn cước",
+  "cccdImages.front": "Ảnh căn cước mặt trước",
+  "cccdImages.back": "Ảnh căn cước mặt sau",
+  verified: "Xác minh tài khoản",
+  phoneVerified: "Xác minh số điện thoại",
+  password: "Mật khẩu",
+  role: "Vai trò",
+  roles: "Vai trò",
+  isSuperUser: "Quyền quản trị cấp cao",
+  isAdmin: "Quyền quản trị",
+  isCoach: "Huấn luyện viên",
+  isCommentator: "Bình luận viên",
+  isDeleted: "Đã xoá tài khoản",
+  single: "Điểm đơn",
+  double: "Điểm đôi",
+  "localRatings.singles": "Điểm đơn",
+  "localRatings.doubles": "Điểm đôi",
+  "evaluator.enabled": "Quyền chấm trình",
+  "evaluator.gradingScopes.provinces": "Tỉnh được chấm trình",
+  "evaluator.gradingScopes.sports": "Môn được chấm trình",
+};
+const fieldLabel = (f) => FIELD_LABEL[f] || f || "Mục khác";
 
-const TimelineCard = styled(Paper)(({ theme }) => ({
-  position: "relative",
-  padding: theme.spacing(2.5),
-  borderRadius: theme.spacing(2),
-  background: "white",
-  border: `1px solid ${theme.palette.divider}`,
-  transition: "all 0.3s ease",
-  "&::before": {
-    content: '""',
-    position: "absolute",
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 4,
-    background: `linear-gradient(180deg, ${theme.palette.primary.main} 0%, ${theme.palette.primary.light} 100%)`,
-    borderRadius: "4px 0 0 4px",
-  },
-  "&:hover": {
-    boxShadow: `0 8px 24px ${alpha(theme.palette.primary.main, 0.12)}`,
-    transform: "translateX(4px)",
-  },
-}));
+const VALUE_LABEL = {
+  gender: GENDER_LABEL,
+  cccdStatus: Object.fromEntries(Object.entries(KYC_STATUS).map(([k, v]) => [k, v.label])),
+  verified: { pending: "Chờ xác minh", verified: "Đã xác minh" },
+};
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
-/* ================= Helpers ================= */
-function stringToColor(string) {
-  let hash = 0;
-  for (let i = 0; i < String(string || "").length; i += 1) {
-    // eslint-disable-next-line no-bitwise
-    hash = String(string || "").charCodeAt(i) + ((hash << 5) - hash);
-  }
-  let color = "#";
-  for (let i = 0; i < 3; i += 1) {
-    // eslint-disable-next-line no-bitwise
-    const value = (hash >> (i * 8)) & 0xff;
-    color += `00${value.toString(16)}`.slice(-2);
-  }
-  return color;
-}
-
-function stringAvatar(name) {
-  const n = name || "?";
-  const parts = String(n).trim().split(" ").filter(Boolean);
-  const letters = parts.length >= 2 ? `${parts[0][0]}${parts[1][0]}` : String(n).slice(0, 2);
-  return {
-    sx: { bgcolor: stringToColor(n), fontSize: 16, fontWeight: 900 },
-    children: String(letters || "?").toUpperCase(),
-  };
-}
-
-const fmtTime = (d) =>
-  d
-    ? new Intl.DateTimeFormat("vi-VN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }).format(new Date(d))
-    : "—";
-
-const fmtDate = (d) =>
-  d
-    ? new Intl.DateTimeFormat("vi-VN", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      }).format(new Date(d))
-    : "—";
-
-const fmtVal = (v) => {
-  if (v === null || v === undefined) return "—";
-  if (typeof v === "string") {
-    const s = v.trim();
-    if (!s) return "—";
-    return s.length > 220 ? `${s.slice(0, 220)}…` : s;
-  }
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  try {
-    const s = JSON.stringify(v);
-    return s.length > 220 ? `${s.slice(0, 220)}…` : s;
-  } catch {
-    return String(v);
-  }
+const fmtVal = (field, v) => {
+  if (v === null || v === undefined || v === "") return "Trống";
+  if (/password|token|secret/i.test(field)) return "Đã ẩn";
+  if (typeof v === "boolean") return v ? "Có" : "Không";
+  if (field === "role") return roleText(v);
+  if (VALUE_LABEL[field]?.[v]) return VALUE_LABEL[field][v];
+  if (typeof v === "string" && ISO_RE.test(v)) return field === "dob" ? fmtDate(v) : fmtDateTime(v);
+  let s = v;
+  if (Array.isArray(v) && v.every((x) => typeof x !== "object")) s = v.join(", ") || "Trống";
+  else if (typeof v === "object") s = JSON.stringify(v);
+  s = String(s).trim() || "Trống";
+  return s.length > 220 ? `${s.slice(0, 220)}…` : s;
 };
 
 /* ---- image diff helpers ---- */
@@ -220,1211 +151,439 @@ function extractImageUrls(field, val) {
   return [...new Set(out)];
 }
 
-const getActionIcon = (action) => {
-  switch (action) {
-    case "UPDATE":
-      return <EditIcon fontSize="small" />;
-    case "CREATE":
-      return <AddCircleIcon fontSize="small" />;
-    case "DELETE":
-      return <DeleteIcon fontSize="small" />;
-    default:
-      return <MoreHorizIcon fontSize="small" />;
-  }
+// Tên việc do máy chủ ghi kèm
+const NOTE = {
+  updateUserProfile: "Tự sửa trong trang hồ sơ",
+  managerUpdateRegPlayerAvatar: "Đổi ảnh trong đơn đăng ký giải",
 };
 
-const CATEGORY_OPTIONS = [
-  { value: "all", label: "Tất cả", icon: "📋" },
-  { value: "profile", label: "Profile", icon: "👤" },
-  { value: "kyc", label: "KYC", icon: "🆔" },
-  { value: "security", label: "Bảo mật", icon: "🔐" },
-  { value: "ranking", label: "Xếp hạng", icon: "🏆" },
-  { value: "permission", label: "Phân quyền", icon: "🔑" },
-];
+const userName = (row) =>
+  row?.user?.name || row?.user?.email || row?.user?.phone || "Tài khoản không còn";
 
-const ACTION_OPTIONS = [
-  { value: "", label: "Tất cả action", icon: "🎯" },
-  { value: "UPDATE", label: "UPDATE", icon: "✏️" },
-  { value: "CREATE", label: "CREATE", icon: "➕" },
-  { value: "DELETE", label: "DELETE", icon: "🗑️" },
-  { value: "OTHER", label: "OTHER", icon: "⚡" },
-];
+const actorText = (log) => {
+  const { id, kind } = log?.actor || {};
+  if (id && String(id) === String(log.entityId)) return "Chính người dùng";
+  if (kind === "admin") return "Quản trị viên";
+  if (kind === "system") return "Hệ thống";
+  return id ? "Người dùng khác" : "Không rõ ai";
+};
 
-export default function AuditLogsPage() {
-  const theme = useTheme();
-
-  /* ================= Summary filters ================= */
-  const [q, setQ] = useState("");
-  const [action, setAction] = useState("");
-  const [category, setCategory] = useState("all");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [page, setPage] = useState(1);
-  const LIMIT = 20;
-
-  const summaryArgs = useMemo(
-    () => ({
-      page,
-      limit: LIMIT,
-      q: q.trim() || undefined,
-      action: action || undefined,
-      category: category || undefined,
-      from: from || undefined,
-      to: to || undefined,
-    }),
-    [page, q, action, category, from, to]
-  );
-
-  const {
-    data: summary,
-    isFetching,
-    refetch,
-    error,
-  } = useGetAuditUsersSummaryQuery(summaryArgs, { refetchOnMountOrArgChange: true });
-
-  /* ================= Detail dialog ================= */
-  const [openUser, setOpenUser] = useState(null);
-  const [dPage, setDPage] = useState(1);
-  const [dAction, setDAction] = useState("");
-  const [dCategory, setDCategory] = useState("all");
-  const [dFrom, setDFrom] = useState("");
-  const [dTo, setDTo] = useState("");
-  const [dField, setDField] = useState("");
-  const [dActorId, setDActorId] = useState("");
-
-  useEffect(() => {
-    if (!openUser) {
-      setDPage(1);
-      setDAction("");
-      setDCategory("all");
-      setDFrom("");
-      setDTo("");
-      setDField("");
-      setDActorId("");
-    }
-  }, [openUser]);
-
-  const {
-    data: detail,
-    isFetching: dFetching,
-    refetch: refetchDetail,
-    error: dError,
-  } = useGetUserAuditQuery(
-    openUser
-      ? {
-          userId: openUser.userId || openUser._id,
-          page: dPage,
-          limit: 20,
-          action: dAction || undefined,
-          category: dCategory || undefined,
-          from: dFrom || undefined,
-          to: dTo || undefined,
-          field: dField.trim() || undefined,
-          actorId: dActorId.trim() || undefined,
-        }
-      : { userId: "" },
-    { skip: !openUser }
-  );
-
-  const items = summary?.items ?? [];
-  const pages = summary?.pages ?? 0;
-
-  /* ================= Stats ================= */
-  const totalStats = useMemo(() => {
-    if (!items.length) return null;
-    return {
-      totalLogs: items.reduce((acc, item) => acc + (item.total || 0), 0),
-      totalUpdates: items.reduce((acc, item) => acc + (item.updateCount || 0), 0),
-      totalCreates: items.reduce((acc, item) => acc + (item.createCount || 0), 0),
-      totalDeletes: items.reduce((acc, item) => acc + (item.deleteCount || 0), 0),
-      totalUsers: items.length,
-    };
-  }, [items]);
-
-  return (
-    <DashboardLayout>
-      <DashboardNavbar />
-
-      <Box sx={{ mx: "auto", p: { xs: 2, md: 4 }, maxWidth: 1400 }}>
-        {/* ================= Header ================= */}
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          alignItems={{ xs: "flex-start", sm: "center" }}
-          justifyContent="space-between"
-          gap={2.5}
-          sx={{ mb: 4, mt: 0.5 }}
-        >
-          <Box>
-            <Typography
-              variant="h4"
-              fontWeight={950}
-              sx={{
-                background: `linear-gradient(135deg, ${theme.palette.primary.main} 0%, ${theme.palette.secondary.main} 100%)`,
-                WebkitBackgroundClip: "text",
-                WebkitTextFillColor: "transparent",
-                mb: 0.75,
-              }}
-            >
-              📊 Audit Logs
-            </Typography>
-
-            <Typography variant="body2" color="text.secondary">
-              Theo dõi lịch sử thay đổi của người dùng
-            </Typography>
-          </Box>
-
-          {/* ✅ nút cách ra */}
-          <Stack
-            direction="row"
-            spacing={2}
-            sx={{
-              ml: 1,
-              py: 0.5,
-              px: 0.5,
-              gap: 1.5,
-              borderRadius: 2,
-            }}
-          >
-            <Tooltip title="Tải lại" arrow>
-              <Box sx={{ display: "flex", alignItems: "center" }}>
-                <IconButton
-                  onClick={() => refetch?.()}
-                  disabled={isFetching}
-                  sx={{
-                    bgcolor: alpha(theme.palette.primary.main, 0.1),
-                    "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.2) },
-                  }}
-                >
-                  <RefreshIcon />
-                </IconButton>
-              </Box>
-            </Tooltip>
-          </Stack>
-        </Stack>
-
-        {/* ================= Stats Overview ================= */}
-        {totalStats && (
-          <Box
-            sx={{
-              mb: 4,
-              mt: 1,
-              px: { xs: 0, md: 0.5 },
-              py: { xs: 0.5, md: 1 },
-            }}
-          >
-            {/* ✅ 5 card / hàng ở md bằng columns=15 (MUI v5) */}
-            <Grid container spacing={2.5} columns={{ xs: 12, sm: 12, md: 15 }}>
-              <Grid item xs={12} sm={6} md={3}>
-                <Zoom in timeout={300}>
-                  <Box sx={{ pt: 0.25, pb: 0.25 }}>
-                    <StatsCard elevation={0} color="primary" sx={{ borderRadius: 3 }}>
-                      <Stack spacing={1.25} sx={{ py: 0.25 }}>
-                        <Typography variant="caption" sx={{ opacity: 0.9, fontWeight: 700 }}>
-                          Tổng logs
-                        </Typography>
-                        <Typography variant="h4" fontWeight={950}>
-                          {totalStats.totalLogs.toLocaleString()}
-                        </Typography>
-                      </Stack>
-                    </StatsCard>
-                  </Box>
-                </Zoom>
-              </Grid>
-
-              <Grid item xs={12} sm={6} md={3}>
-                <Zoom in timeout={400}>
-                  <Box sx={{ pt: 0.25, pb: 0.25 }}>
-                    <StatsCard elevation={0} color="info" sx={{ borderRadius: 3 }}>
-                      <Stack spacing={1.25} sx={{ py: 0.25 }}>
-                        <Typography variant="caption" sx={{ opacity: 0.9, fontWeight: 700 }}>
-                          Updates
-                        </Typography>
-                        <Typography variant="h4" fontWeight={950}>
-                          {totalStats.totalUpdates.toLocaleString()}
-                        </Typography>
-                      </Stack>
-                    </StatsCard>
-                  </Box>
-                </Zoom>
-              </Grid>
-
-              <Grid item xs={12} sm={6} md={3}>
-                <Zoom in timeout={500}>
-                  <Box sx={{ pt: 0.25, pb: 0.25 }}>
-                    <StatsCard elevation={0} color="success" sx={{ borderRadius: 3 }}>
-                      <Stack spacing={1.25} sx={{ py: 0.25 }}>
-                        <Typography variant="caption" sx={{ opacity: 0.9, fontWeight: 700 }}>
-                          Creates
-                        </Typography>
-                        <Typography variant="h4" fontWeight={950}>
-                          {totalStats.totalCreates.toLocaleString()}
-                        </Typography>
-                      </Stack>
-                    </StatsCard>
-                  </Box>
-                </Zoom>
-              </Grid>
-
-              <Grid item xs={12} sm={6} md={3}>
-                <Zoom in timeout={600}>
-                  <Box sx={{ pt: 0.25, pb: 0.25 }}>
-                    <StatsCard elevation={0} color="error" sx={{ borderRadius: 3 }}>
-                      <Stack spacing={1.25} sx={{ py: 0.25 }}>
-                        <Typography variant="caption" sx={{ opacity: 0.9, fontWeight: 700 }}>
-                          Deletes
-                        </Typography>
-                        <Typography variant="h4" fontWeight={950}>
-                          {totalStats.totalDeletes.toLocaleString()}
-                        </Typography>
-                      </Stack>
-                    </StatsCard>
-                  </Box>
-                </Zoom>
-              </Grid>
-
-              <Grid item xs={12} sm={6} md={3}>
-                <Zoom in timeout={700}>
-                  <Box sx={{ pt: 0.25, pb: 0.25 }}>
-                    <StatsCard elevation={0} color="secondary" sx={{ borderRadius: 3 }}>
-                      <Stack spacing={1.25} sx={{ py: 0.25 }}>
-                        <Typography variant="caption" sx={{ opacity: 0.9, fontWeight: 700 }}>
-                          Users
-                        </Typography>
-                        <Typography variant="h4" fontWeight={950}>
-                          {totalStats.totalUsers.toLocaleString()}
-                        </Typography>
-                      </Stack>
-                    </StatsCard>
-                  </Box>
-                </Zoom>
-              </Grid>
-            </Grid>
-          </Box>
-        )}
-
-        {/* ================= Filter bar ================= */}
-        <Paper
-          elevation={0}
-          sx={{
-            p: { xs: 2.5, md: 3.5 },
-            mt: 1,
-            mb: 4,
-            border: `1px solid ${alpha(theme.palette.primary.main, 0.1)}`,
-            borderRadius: 3,
-            bgcolor: "background.paper",
-            boxShadow: `0 4px 20px ${alpha(theme.palette.primary.main, 0.08)}`,
-          }}
-        >
-          <Stack direction="row" alignItems="center" spacing={1.5}>
-            <FilterListIcon color="primary" />
-            <Typography variant="h6" fontWeight={900}>
-              Bộ lọc
-            </Typography>
-          </Stack>
-
-          <Divider sx={{ my: 2.5 }} />
-
-          {/* ✅ dùng columns=14 để layout đẹp (vì trước bạn dùng md=1.5) */}
-          <Grid container spacing={2.5} columns={{ xs: 12, md: 14 }}>
-            <Grid item xs={12} md={6}>
-              <TextField
-                size="small"
-                fullWidth
-                placeholder="🔍 Tìm theo tên, email, phone, userId..."
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
-                }}
-                InputProps={{
-                  startAdornment: <SearchIcon color="action" sx={{ mr: 1 }} />,
-                }}
-                sx={{
-                  "& .MuiOutlinedInput-root": {
-                    borderRadius: 2,
-                    bgcolor: alpha(theme.palette.primary.main, 0.02),
-                  },
-                }}
-              />
-            </Grid>
-
-            <Grid item xs={12} md={2}>
-              <FormControl size="small" fullWidth>
-                <InputLabel>Action</InputLabel>
-                <Select
-                  label="Action"
-                  value={action}
-                  onChange={(e) => {
-                    setAction(e.target.value);
-                    setPage(1);
-                  }}
-                  sx={{ borderRadius: 2 }}
-                >
-                  {ACTION_OPTIONS.map((o) => (
-                    <MenuItem key={o.value} value={o.value}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <span>{o.icon}</span>
-                        <span>{o.label}</span>
-                      </Stack>
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Grid>
-
-            <Grid item xs={12} md={2}>
-              <FormControl size="small" fullWidth>
-                <InputLabel>Loại</InputLabel>
-                <Select
-                  label="Loại"
-                  value={category}
-                  onChange={(e) => {
-                    setCategory(e.target.value);
-                    setPage(1);
-                  }}
-                  sx={{ borderRadius: 2 }}
-                >
-                  {CATEGORY_OPTIONS.map((o) => (
-                    <MenuItem key={o.value} value={o.value}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <span>{o.icon}</span>
-                        <span>{o.label}</span>
-                      </Stack>
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Grid>
-
-            <Grid item xs={12} sm={6} md={2}>
-              <TextField
-                size="small"
-                type="date"
-                label="Từ ngày"
-                InputLabelProps={{ shrink: true }}
-                value={from}
-                onChange={(e) => {
-                  setFrom(e.target.value);
-                  setPage(1);
-                }}
-                fullWidth
-                sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
-              />
-            </Grid>
-
-            <Grid item xs={12} sm={6} md={2}>
-              <TextField
-                size="small"
-                type="date"
-                label="Đến ngày"
-                InputLabelProps={{ shrink: true }}
-                value={to}
-                onChange={(e) => {
-                  setTo(e.target.value);
-                  setPage(1);
-                }}
-                fullWidth
-                sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
-              />
-            </Grid>
-          </Grid>
-
-          <Box sx={{ mt: 2 }} />
-        </Paper>
-
-        {/* ================= Summary list ================= */}
-        {isFetching ? (
-          <Stack alignItems="center" py={10}>
-            <CircularProgress size={48} thickness={4} />
-            <Typography variant="body1" color="text.secondary" mt={3} fontWeight={700}>
-              Đang tải dữ liệu...
-            </Typography>
-          </Stack>
-        ) : error ? (
-          <Alert severity="error" sx={{ borderRadius: 2 }}>
-            {error?.data?.message || "Không tải được audit summary"}
-          </Alert>
-        ) : items.length === 0 ? (
-          <Paper
-            variant="outlined"
-            sx={{
-              p: 6,
-              textAlign: "center",
-              borderRadius: 3,
-              bgcolor: alpha(theme.palette.grey[100], 0.5),
-            }}
-          >
-            <Typography variant="h5" fontWeight={900} gutterBottom>
-              📭 Không có dữ liệu
-            </Typography>
-            <Typography variant="body1" color="text.secondary">
-              Thử đổi bộ lọc hoặc khoảng thời gian khác nhé!
-            </Typography>
-          </Paper>
-        ) : (
-          <Stack spacing={3} sx={{ mb: 2 }}>
-            {items.map((row, index) => (
-              <Fade in timeout={300 + index * 50} key={row.userId}>
-                <GradientCard elevation={0}>
-                  <CardContent
-                    sx={{
-                      p: { xs: 2.5, md: 3 },
-                      "&:last-child": { pb: { xs: 2.5, md: 3 } },
-                    }}
-                  >
-                    <Stack
-                      direction={{ xs: "column", md: "row" }}
-                      spacing={{ xs: 2.5, md: 3 }}
-                      alignItems={{ xs: "flex-start", md: "center" }}
-                    >
-                      <Badge
-                        overlap="circular"
-                        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                        badgeContent={
-                          <Box
-                            sx={{
-                              width: 16,
-                              height: 16,
-                              borderRadius: "50%",
-                              bgcolor: "success.main",
-                              border: "2px solid white",
-                            }}
-                          />
-                        }
-                      >
-                        <Avatar
-                          {...stringAvatar(row?.user?.name)}
-                          sx={{ width: 56, height: 56, ...stringAvatar(row?.user?.name).sx }}
-                        />
-                      </Badge>
-
-                      <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Stack
-                          direction="row"
-                          spacing={1}
-                          alignItems="center"
-                          mb={0.75}
-                          flexWrap="wrap"
-                          useFlexGap
-                        >
-                          <Typography variant="h6" fontWeight={950} noWrap>
-                            {row?.user?.name || "(User đã bị xoá)"}
-                          </Typography>
-
-                          <Chip
-                            size="small"
-                            label={row?.user?.role || "—"}
-                            sx={{
-                              bgcolor: alpha(theme.palette.primary.main, 0.1),
-                              color: theme.palette.primary.main,
-                              fontWeight: 800,
-                              fontSize: "0.7rem",
-                            }}
-                          />
-                        </Stack>
-
-                        <Stack
-                          direction={{ xs: "column", sm: "row" }}
-                          spacing={{ xs: 0.75, sm: 2 }}
-                          alignItems={{ xs: "flex-start", sm: "center" }}
-                          mb={2}
-                        >
-                          <Typography variant="body2" color="text.secondary">
-                            📧 {row?.user?.email || "—"}
-                          </Typography>
-                          <Typography variant="body2" color="text.secondary">
-                            📱 {row?.user?.phone || "—"}
-                          </Typography>
-                        </Stack>
-
-                        <Stack
-                          direction="row"
-                          flexWrap="wrap"
-                          useFlexGap
-                          rowGap={1}
-                          columnGap={1}
-                          mb={2}
-                        >
-                          <Chip
-                            icon={<TrendingUpIcon />}
-                            size="small"
-                            label={`${row.total} logs`}
-                            sx={{
-                              fontWeight: 900,
-                              bgcolor: alpha(theme.palette.grey[900], 0.08),
-                            }}
-                          />
-                          <ActionChip
-                            actiontype="UPDATE"
-                            size="small"
-                            icon={getActionIcon("UPDATE")}
-                            label={row.updateCount}
-                          />
-                          <ActionChip
-                            actiontype="CREATE"
-                            size="small"
-                            icon={getActionIcon("CREATE")}
-                            label={row.createCount}
-                          />
-                          <ActionChip
-                            actiontype="DELETE"
-                            size="small"
-                            icon={getActionIcon("DELETE")}
-                            label={row.deleteCount}
-                          />
-                          <ActionChip
-                            actiontype="OTHER"
-                            size="small"
-                            icon={getActionIcon("OTHER")}
-                            label={row.otherCount}
-                          />
-                        </Stack>
-
-                        {(row.lastFields || []).filter(Boolean).length > 0 && (
-                          <Stack
-                            direction="row"
-                            flexWrap="wrap"
-                            useFlexGap
-                            rowGap={1}
-                            columnGap={1}
-                            mb={2}
-                          >
-                            {(row.lastFields || []).filter(Boolean).map((f) => (
-                              <Chip
-                                key={f}
-                                size="small"
-                                label={f}
-                                sx={{
-                                  bgcolor: alpha(theme.palette.secondary.main, 0.1),
-                                  color: theme.palette.secondary.dark,
-                                  fontWeight: 800,
-                                  fontSize: "0.7rem",
-                                }}
-                              />
-                            ))}
-                          </Stack>
-                        )}
-
-                        <Stack
-                          direction="row"
-                          spacing={1}
-                          alignItems="center"
-                          sx={{
-                            px: 1.75,
-                            py: 0.9,
-                            bgcolor: alpha(theme.palette.info.main, 0.08),
-                            borderRadius: 1.75,
-                            display: "inline-flex",
-                            width: "fit-content",
-                            gap: 1,
-                          }}
-                        >
-                          <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                            Gần nhất:
-                          </Typography>
-                          <Typography variant="caption" fontWeight={950}>
-                            {fmtTime(row.lastAt)}
-                          </Typography>
-                          <Typography variant="caption" fontWeight={800}>
-                            {fmtDate(row.lastAt)}
-                          </Typography>
-                          <Chip
-                            size="small"
-                            label={row.lastAction || "—"}
-                            sx={{
-                              height: 18,
-                              fontSize: "0.65rem",
-                              fontWeight: 800,
-                              bgcolor: alpha(theme.palette.primary.main, 0.15),
-                            }}
-                          />
-                        </Stack>
-                      </Box>
-
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                        <Button
-                          variant="contained"
-                          startIcon={<HistoryIcon />}
-                          onClick={() => setOpenUser(row)}
-                          sx={{
-                            textTransform: "none",
-                            fontWeight: 900,
-                            borderRadius: 2,
-                            px: 3,
-                            py: 1.25,
-                            boxShadow: `0 4px 12px ${alpha(theme.palette.primary.main, 0.3)}`,
-                            background: `linear-gradient(135deg, ${theme.palette.primary.main} 0%, ${theme.palette.primary.dark} 100%)`,
-                            "&:hover": {
-                              boxShadow: `0 6px 20px ${alpha(theme.palette.primary.main, 0.4)}`,
-                            },
-                          }}
-                        >
-                          Xem chi tiết
-                        </Button>
-                      </Box>
-                    </Stack>
-                  </CardContent>
-                </GradientCard>
-              </Fade>
-            ))}
-          </Stack>
-        )}
-
-        {/* ================= Pagination ================= */}
-        {pages > 1 && (
-          <Box py={4} display="flex" justifyContent="center">
-            <Pagination
-              page={page}
-              count={pages}
-              onChange={(_, v) => setPage(v)}
-              color="primary"
-              shape="rounded"
-              size="large"
-              showFirstButton
-              showLastButton
-            />
-          </Box>
-        )}
-
-        {/* ================= Detail dialog ================= */}
-        <Dialog
-          open={!!openUser}
-          onClose={() => setOpenUser(null)}
-          maxWidth="lg"
-          fullWidth
-          PaperProps={{ sx: { borderRadius: 3 } }}
-        >
-          {openUser && (
-            <>
-              <DialogTitle
-                sx={{
-                  borderBottom: `2px solid ${alpha(theme.palette.primary.main, 0.1)}`,
-                  background: `linear-gradient(135deg, ${alpha(
-                    theme.palette.primary.main,
-                    0.05
-                  )} 0%, white 100%)`,
-                  p: { xs: 2.5, md: 3 },
-                }}
-              >
-                <Stack
-                  direction={{ xs: "column", sm: "row" }}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", sm: "center" }}
-                  gap={2.5}
-                >
-                  <Stack direction="row" spacing={2} alignItems="center">
-                    <Avatar
-                      {...stringAvatar(openUser?.user?.name)}
-                      sx={{ width: 48, height: 48, ...stringAvatar(openUser?.user?.name).sx }}
-                    />
-                    <Box>
-                      <Typography variant="h5" fontWeight={950}>
-                        📜 {openUser?.user?.name || openUser?.user?._id || openUser.userId}
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        {openUser?.user?.email || "—"} • ID: {openUser.userId}
-                      </Typography>
-                    </Box>
-                  </Stack>
-
-                  <Stack direction="row" spacing={2} alignItems="center">
-                    <Tooltip title="Tải lại" arrow>
-                      <IconButton
-                        onClick={() => refetchDetail?.()}
-                        disabled={dFetching}
-                        sx={{
-                          bgcolor: alpha(theme.palette.primary.main, 0.1),
-                          "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.2) },
-                        }}
-                      >
-                        <RefreshIcon />
-                      </IconButton>
-                    </Tooltip>
-
-                    <Button
-                      onClick={() => setOpenUser(null)}
-                      variant="outlined"
-                      sx={{ borderRadius: 2, fontWeight: 800, px: 2.5 }}
-                    >
-                      Đóng
-                    </Button>
-                  </Stack>
-                </Stack>
-              </DialogTitle>
-
-              <DialogContent dividers sx={{ bgcolor: "var(--dp-soft)", p: { xs: 2.5, md: 3 } }}>
-                {/* ===== filters inside dialog ===== */}
-                <Paper
-                  variant="outlined"
-                  sx={{
-                    p: { xs: 2, md: 2.5 },
-                    mb: 3.5,
-                    bgcolor: "background.paper",
-                    borderRadius: 2,
-                    border: `1px solid ${alpha(theme.palette.primary.main, 0.1)}`,
-                  }}
-                >
-                  <Stack direction="row" alignItems="center" spacing={1.25}>
-                    <FilterListIcon fontSize="small" color="primary" />
-                    <Typography variant="subtitle2" fontWeight={900}>
-                      Lọc chi tiết
-                    </Typography>
-                  </Stack>
-
-                  <Divider sx={{ my: 2 }} />
-
-                  <Grid container spacing={2.5} columns={{ xs: 12, md: 14 }}>
-                    <Grid item xs={12} md={2}>
-                      <FormControl size="small" fullWidth>
-                        <InputLabel>Action</InputLabel>
-                        <Select
-                          label="Action"
-                          value={dAction}
-                          onChange={(e) => {
-                            setDAction(e.target.value);
-                            setDPage(1);
-                          }}
-                          sx={{ borderRadius: 2 }}
-                        >
-                          {ACTION_OPTIONS.map((o) => (
-                            <MenuItem key={o.value} value={o.value}>
-                              {o.icon} {o.label}
-                            </MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
-                    </Grid>
-
-                    <Grid item xs={12} md={2}>
-                      <FormControl size="small" fullWidth>
-                        <InputLabel>Loại</InputLabel>
-                        <Select
-                          label="Loại"
-                          value={dCategory}
-                          onChange={(e) => {
-                            setDCategory(e.target.value);
-                            setDPage(1);
-                          }}
-                          sx={{ borderRadius: 2 }}
-                        >
-                          {CATEGORY_OPTIONS.map((o) => (
-                            <MenuItem key={o.value} value={o.value}>
-                              {o.icon} {o.label}
-                            </MenuItem>
-                          ))}
-                        </Select>
-                      </FormControl>
-                    </Grid>
-
-                    <Grid item xs={12} md={3}>
-                      <TextField
-                        size="small"
-                        label="Field (exact)"
-                        placeholder="vd: avatar"
-                        value={dField}
-                        onChange={(e) => {
-                          setDField(e.target.value);
-                          setDPage(1);
-                        }}
-                        fullWidth
-                        sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
-                      />
-                    </Grid>
-
-                    <Grid item xs={12} md={3}>
-                      <TextField
-                        size="small"
-                        label="ActorId"
-                        placeholder="lọc theo người sửa (userId)"
-                        value={dActorId}
-                        onChange={(e) => {
-                          setDActorId(e.target.value);
-                          setDPage(1);
-                        }}
-                        fullWidth
-                        sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
-                      />
-                    </Grid>
-
-                    <Grid item xs={12} sm={6} md={2}>
-                      <TextField
-                        size="small"
-                        type="date"
-                        label="Từ ngày"
-                        InputLabelProps={{ shrink: true }}
-                        value={dFrom}
-                        onChange={(e) => {
-                          setDFrom(e.target.value);
-                          setDPage(1);
-                        }}
-                        fullWidth
-                        sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
-                      />
-                    </Grid>
-
-                    <Grid item xs={12} sm={6} md={2}>
-                      <TextField
-                        size="small"
-                        type="date"
-                        label="Đến ngày"
-                        InputLabelProps={{ shrink: true }}
-                        value={dTo}
-                        onChange={(e) => {
-                          setDTo(e.target.value);
-                          setDPage(1);
-                        }}
-                        fullWidth
-                        sx={{ "& .MuiOutlinedInput-root": { borderRadius: 2 } }}
-                      />
-                    </Grid>
-                  </Grid>
-
-                  <Box sx={{ mt: 1 }} />
-                </Paper>
-
-                {/* ===== detail content ===== */}
-                {dFetching ? (
-                  <Stack alignItems="center" py={8}>
-                    <CircularProgress size={48} />
-                    <Typography variant="body1" color="text.secondary" mt={3} fontWeight={700}>
-                      Đang tải lịch sử...
-                    </Typography>
-                  </Stack>
-                ) : dError ? (
-                  <Alert severity="error" sx={{ borderRadius: 2 }}>
-                    {dError?.data?.message || "Không tải được lịch sử"}
-                  </Alert>
-                ) : (detail?.items?.length || 0) === 0 ? (
-                  <Paper
-                    variant="outlined"
-                    sx={{
-                      p: 5,
-                      textAlign: "center",
-                      borderRadius: 3,
-                      bgcolor: alpha(theme.palette.grey[100], 0.5),
-                    }}
-                  >
-                    <Typography variant="h6" fontWeight={900}>
-                      📭 Chưa có log phù hợp
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" mt={1}>
-                      Thử đổi filter để tìm kiếm
-                    </Typography>
-                  </Paper>
-                ) : (
-                  <Stack spacing={2.5}>
-                    {detail.items.map((log, idx) => (
-                      <Fade in timeout={300 + idx * 30} key={log._id}>
-                        <Box>
-                          <LogCard log={log} />
-                        </Box>
-                      </Fade>
-                    ))}
-
-                    {(detail?.pages || 0) > 1 && (
-                      <Box display="flex" justifyContent="center" pt={2}>
-                        <Pagination
-                          page={dPage}
-                          count={detail.pages}
-                          onChange={(_, v) => setDPage(v)}
-                          color="primary"
-                          shape="rounded"
-                          showFirstButton
-                          showLastButton
-                        />
-                      </Box>
-                    )}
-                  </Stack>
-                )}
-              </DialogContent>
-
-              <DialogActions
-                sx={{
-                  px: { xs: 2.5, md: 3 },
-                  py: 2,
-                  borderTop: `2px solid ${alpha(theme.palette.primary.main, 0.1)}`,
-                  bgcolor: alpha(theme.palette.grey[50], 0.5),
-                }}
-              >
-                <Stack
-                  direction={{ xs: "column", sm: "row" }}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", sm: "center" }}
-                  width="100%"
-                  gap={2}
-                >
-                  <Typography variant="body2" color="text.secondary" fontWeight={700}>
-                    📊 Tổng: <strong>{detail?.total ?? "—"}</strong> bản ghi
-                  </Typography>
-
-                  <Stack direction="row" spacing={2}>
-                    <Button
-                      onClick={() => setOpenUser(null)}
-                      variant="contained"
-                      sx={{ borderRadius: 2, fontWeight: 800, px: 3 }}
-                    >
-                      Đóng
-                    </Button>
-                  </Stack>
-                </Stack>
-              </DialogActions>
-            </>
-          )}
-        </Dialog>
-      </Box>
-    </DashboardLayout>
-  );
-}
-
-/* ================= Log Card ================= */
-function LogCard({ log }) {
-  const theme = useTheme();
-  const [open, setOpen] = useState(false);
-
-  return (
-    <TimelineCard elevation={0}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
-        <Stack spacing={1.25} sx={{ minWidth: 0, flex: 1 }}>
-          <Stack
-            direction="row"
-            spacing={1.5}
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-            rowGap={1}
-          >
-            <Chip
-              icon={<TimelineIcon />}
-              size="small"
-              label={fmtTime(log.createdAt)}
-              sx={{
-                fontWeight: 950,
-                bgcolor: alpha(theme.palette.primary.main, 0.1),
-                color: theme.palette.primary.dark,
-              }}
-            />
-            <Typography fontWeight={900} color="text.primary">
-              {fmtDate(log.createdAt)}
-            </Typography>
-            <ActionChip
-              actiontype={log.action || "UPDATE"}
-              size="small"
-              icon={getActionIcon(log.action)}
-              label={log.action || "UPDATE"}
-            />
-          </Stack>
-
-          <Stack
-            direction="row"
-            spacing={1.25}
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-            rowGap={1}
-          >
-            <Chip
-              icon={<PersonIcon />}
-              size="small"
-              label={log?.actor?.kind || "user"}
-              sx={{
-                fontSize: "0.7rem",
-                height: 22,
-                bgcolor: alpha(theme.palette.secondary.main, 0.1),
-                color: theme.palette.secondary.dark,
-                fontWeight: 800,
-              }}
-            />
-            <Typography variant="caption" color="text.secondary" fontWeight={700}>
-              ID: {log?.actor?.id || "—"}
-            </Typography>
-            {log?.note && (
-              <Typography
-                variant="caption"
-                sx={{
-                  px: 1.5,
-                  py: 0.6,
-                  bgcolor: alpha(theme.palette.warning.main, 0.1),
-                  color: theme.palette.warning.dark,
-                  borderRadius: 1,
-                  fontWeight: 700,
-                }}
-              >
-                💬 {log.note}
-              </Typography>
-            )}
-          </Stack>
-        </Stack>
-
-        <IconButton
-          onClick={() => setOpen((v) => !v)}
-          sx={{
-            transform: open ? "rotate(180deg)" : "rotate(0deg)",
-            transition: "transform 0.3s ease",
-            bgcolor: alpha(theme.palette.primary.main, 0.08),
-            "&:hover": { bgcolor: alpha(theme.palette.primary.main, 0.15) },
-          }}
-        >
-          <ExpandMoreIcon />
-        </IconButton>
-      </Stack>
-
-      <Collapse in={open} timeout="auto" unmountOnExit>
-        <Divider sx={{ my: 2.5 }} />
-
-        <Stack spacing={2}>
-          {(log.changes || []).map((c, idx) => (
-            <Paper
-              key={`${log._id}-${idx}`}
-              variant="outlined"
-              sx={{
-                p: 2,
-                borderRadius: 2,
-                bgcolor: alpha(theme.palette.grey[50], 0.55),
-                border: `1px solid ${alpha(theme.palette.primary.main, 0.1)}`,
-                transition: "all 0.2s ease",
-                "&:hover": {
-                  boxShadow: `0 4px 12px ${alpha(theme.palette.primary.main, 0.1)}`,
-                  borderColor: theme.palette.primary.main,
-                },
-              }}
-            >
-              <Stack spacing={1.5}>
-                <Chip
-                  label={c.field}
-                  size="small"
-                  sx={{
-                    alignSelf: "flex-start",
-                    fontWeight: 950,
-                    bgcolor: alpha(theme.palette.primary.main, 0.15),
-                    color: theme.palette.primary.dark,
-                    fontSize: "0.75rem",
-                  }}
-                />
-
-                <Grid container spacing={2}>
-                  <Grid item xs={12} md={6}>
-                    <Stack
-                      spacing={0.75}
-                      sx={{
-                        p: 1.75,
-                        bgcolor: alpha(theme.palette.error.main, 0.05),
-                        borderRadius: 1.75,
-                        border: `1px solid ${alpha(theme.palette.error.main, 0.2)}`,
-                      }}
-                    >
-                      <Typography
-                        variant="caption"
-                        fontWeight={950}
-                        sx={{ color: theme.palette.error.dark }}
-                      >
-                        ❌ Trước
-                      </Typography>
-                      <DiffValue field={c.field} value={c.from} tone="error" />
-                    </Stack>
-                  </Grid>
-
-                  <Grid item xs={12} md={6}>
-                    <Stack
-                      spacing={0.75}
-                      sx={{
-                        p: 1.75,
-                        bgcolor: alpha(theme.palette.success.main, 0.05),
-                        borderRadius: 1.75,
-                        border: `1px solid ${alpha(theme.palette.success.main, 0.2)}`,
-                      }}
-                    >
-                      <Typography
-                        variant="caption"
-                        fontWeight={950}
-                        sx={{ color: theme.palette.success.dark }}
-                      >
-                        ✅ Sau
-                      </Typography>
-                      <DiffValue field={c.field} value={c.to} tone="success" />
-                    </Stack>
-                  </Grid>
-                </Grid>
-              </Stack>
-            </Paper>
-          ))}
-        </Stack>
-      </Collapse>
-    </TimelineCard>
-  );
-}
-
-/* ================= Image thumbnail (click mở full) ================= */
 function ImageThumb({ url }) {
-  const theme = useTheme();
   const [err, setErr] = useState(false);
-
-  if (err) {
-    return (
-      <Box
-        sx={{
-          width: 110,
-          height: 110,
-          borderRadius: 1.5,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          textAlign: "center",
-          p: 1,
-          bgcolor: alpha(theme.palette.grey[500], 0.08),
-          border: `1px dashed ${alpha(theme.palette.grey[600], 0.4)}`,
-        }}
-      >
-        <Typography variant="caption" color="text.secondary" fontWeight={700}>
-          🖼️ Ảnh không tải được
-        </Typography>
-      </Box>
-    );
-  }
-
+  if (err) return <span className="nd-sub">Không mở được ảnh</span>;
   return (
     <a href={url} target="_blank" rel="noreferrer" title="Mở ảnh gốc">
-      <Box
-        component="img"
-        src={url}
-        alt=""
-        loading="lazy"
-        onError={() => setErr(true)}
-        sx={{
-          width: 110,
-          height: 110,
-          objectFit: "cover",
-          display: "block",
-          borderRadius: 1.5,
-          bgcolor: "white",
-          border: `1px solid ${alpha(theme.palette.primary.main, 0.25)}`,
-          cursor: "zoom-in",
-        }}
-      />
+      <img className="nd-thumb" src={url} alt="" loading="lazy" onError={() => setErr(true)} />
     </a>
   );
 }
 
-/* ================= Diff value (ảnh inline + text) ================= */
-function DiffValue({ field, value, tone }) {
-  const theme = useTheme();
-  const color = tone === "error" ? theme.palette.error.dark : theme.palette.success.dark;
+function DiffValue({ field, value, label }) {
   const imgs = useMemo(() => extractImageUrls(field, value), [field, value]);
-
   return (
-    <>
-      {imgs.length > 0 && (
-        <Stack direction="row" flexWrap="wrap" useFlexGap rowGap={1} columnGap={1} sx={{ mb: 1 }}>
+    <div>
+      <span className="nd-sub">{label}</span>
+      {imgs.length ? (
+        <div className="kit-row">
           {imgs.map((u) => (
             <ImageThumb key={u} url={u} />
           ))}
-        </Stack>
+        </div>
+      ) : (
+        <div className="nd-diff-val">{fmtVal(field, value)}</div>
       )}
-      <Typography
-        variant="body2"
-        sx={{ fontFamily: "monospace", wordBreak: "break-word", color }}
-      >
-        {fmtVal(value)}
-      </Typography>
+    </div>
+  );
+}
+
+function LogRow({ log, onActor }) {
+  const a = ACTIONS[log.action] || ACTIONS.UPDATE;
+  const changes = log.changes || [];
+  const names = [...new Set(changes.map((c) => fieldLabel(c.field)))];
+  const what =
+    names.length > 3
+      ? `${names.slice(0, 3).join(", ")} và ${names.length - 3} mục khác`
+      : names.join(", ");
+  const actorId = log?.actor?.id;
+  const diff = (c, i) => (
+    <div className="nd-diff" key={`${log._id}-${i}`}>
+      <strong>{fieldLabel(c.field)}</strong>
+      <DiffValue field={c.field} value={c.from} label="Trước" />
+      <DiffValue field={c.field} value={c.to} label="Sau" />
+    </div>
+  );
+  return (
+    <li className="kit-item nd-log">
+      <time dateTime={log.createdAt}>{fmtDateTime(log.createdAt)}</time>
+      <div>
+        <strong>{actorText(log)}</strong> {a.verb} {what || "tài khoản"}
+        {log.note ? <div className="nd-sub">{NOTE[log.note] || log.note}</div> : null}
+        {changes.slice(0, 4).map(diff)}
+        {changes.length > 4 ? (
+          <Fold title={`Xem ${changes.length - 4} thay đổi còn lại`}>
+            {changes.slice(4).map((c, i) => diff(c, i + 4))}
+          </Fold>
+        ) : null}
+        <Fold>
+          <Facts
+            rows={[
+              ["Mã người làm", actorId || "—"],
+              ["Thiết bị", deviceOf(log?.actor?.userAgent)],
+              ["Địa chỉ IP", log?.actor?.ip || "—"],
+              ["Tên trường đã đổi", changes.map((c) => c.field).join(", ") || "—"],
+              ["Mã bản ghi", log._id],
+            ]}
+          />
+          {actorId ? (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              sx={{ mt: 1.5 }}
+              onClick={() => onActor(String(actorId))}
+            >
+              Chỉ xem việc của người này
+            </Button>
+          ) : null}
+        </Fold>
+      </div>
+      <Tag tone={a.tone}>{a.label}</Tag>
+    </li>
+  );
+}
+
+// Máy chủ hiểu "không chọn việc" là chỉ xem việc sửa, nên ở đây luôn chọn rõ một việc.
+const firstAction = (row) =>
+  Object.keys(ACTIONS).find((k) => row?.[ACTIONS[k].count] > 0) || "UPDATE";
+
+function UserHistoryDialog({ row, onClose }) {
+  const empty = { category: "all", from: "", to: "", field: "", actorId: "" };
+  const [action, setAction] = useState(() => firstAction(row));
+  const [f, setF] = useState(empty);
+  const [page, setPage] = useState(1);
+  const set = (patch) => {
+    setF((s) => ({ ...s, ...patch }));
+    setPage(1);
+  };
+  const { data, isFetching, error, refetch } = useGetUserAuditQuery({
+    userId: row.userId || row._id,
+    page,
+    limit: LIMIT,
+    action,
+    category: f.category || undefined,
+    from: f.from || undefined,
+    to: f.to || undefined,
+    field: f.field.trim() || undefined,
+    actorId: f.actorId.trim() || undefined,
+  });
+  const items = data?.items || [];
+  const extra = [f.field, f.actorId].filter((v) => v.trim()).length;
+  const filtering = f.category !== "all" || f.from || f.to || extra > 0;
+
+  let body;
+  if (error) {
+    body = <LoadError what="lịch sử" error={error} onRetry={refetch} />;
+  } else if (!data) {
+    body = <RowsLoading rows={3} />;
+  } else if (!items.length) {
+    body = (
+      <Empty
+        icon="history"
+        title="Không có thay đổi nào khớp"
+        text="Thử chọn việc khác hoặc bỏ bớt điều kiện lọc."
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" style={{ opacity: isFetching ? 0.6 : 1 }}>
+          {items.map((log) => (
+            <LogRow key={log._id} log={log} onActor={(actorId) => set({ actorId })} />
+          ))}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={LIMIT}
+          shown={items.length}
+          total={data.total}
+          unit="lần"
+          onChange={setPage}
+        />
+      </>
+    );
+  }
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
+      <DialogTitle>Lịch sử của {userName(row)}</DialogTitle>
+      <DialogContent>
+        <div className="kit-stack">
+          <p className="kit-sub">{[row.user?.email, row.user?.phone].filter(Boolean).join(" · ")}</p>
+          <FilterBar onClear={filtering ? () => set(empty) : undefined}>
+            <Segments
+              label="Việc"
+              value={action}
+              onChange={(v) => {
+                setAction(v);
+                setPage(1);
+              }}
+              options={Object.entries(ACTIONS).map(([value, a]) => ({
+                value,
+                label: a.label,
+              }))}
+            />
+            <Pick
+              label="Phần"
+              value={f.category}
+              onChange={(category) => set({ category })}
+              options={CATEGORY_OPTIONS}
+            />
+            <DateRange from={f.from} to={f.to} onChange={set} />
+          </FilterBar>
+          <Fold title={extra ? `Lọc thêm (đang dùng ${extra})` : "Lọc thêm"}>
+            <div className="nd-form">
+              <TextField
+                fullWidth
+                size="small"
+                label="Tên trường"
+                placeholder="avatar"
+                helperText="Gõ đúng tên trường trong hệ thống"
+                value={f.field}
+                onChange={(e) => set({ field: e.target.value })}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                label="Mã người làm"
+                value={f.actorId}
+                onChange={(e) => set({ actorId: e.target.value })}
+              />
+            </div>
+          </Fold>
+          <div>{body}</div>
+        </div>
+      </DialogContent>
+      <DialogActions>
+        <Button color="inherit" variant="outlined" onClick={refetch} disabled={isFetching}>
+          Tải lại
+        </Button>
+        <Button color="inherit" variant="outlined" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function DateRange({ from, to, onChange }) {
+  return (
+    <>
+      <label className="nd-date">
+        <span>Từ</span>
+        <input
+          type="date"
+          value={from}
+          max={to || undefined}
+          onChange={(e) => onChange({ from: e.target.value })}
+        />
+      </label>
+      <label className="nd-date">
+        <span>Đến</span>
+        <input
+          type="date"
+          value={to}
+          min={from || undefined}
+          onChange={(e) => onChange({ to: e.target.value })}
+        />
+      </label>
     </>
+  );
+}
+
+export default function AuditLogsPage() {
+  const [searchInput, setSearchInput] = useState("");
+  const [q, setQ] = useState("");
+  const [action, setAction] = useState("");
+  const [category, setCategory] = useState("all");
+  const [range, setRange] = useState({ from: "", to: "" });
+  const [page, setPage] = useState(1);
+  const [openUser, setOpenUser] = useState(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(searchInput.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const { data, isFetching, refetch, error } = useGetAuditUsersSummaryQuery(
+    {
+      page,
+      limit: LIMIT,
+      q: q || undefined,
+      action: action || undefined,
+      category: category || undefined,
+      from: range.from || undefined,
+      to: range.to || undefined,
+    },
+    { refetchOnMountOrArgChange: true }
+  );
+  const items = data?.items || [];
+  const sum = (key) => items.reduce((n, x) => n + (x[key] || 0), 0);
+  const filtering = Boolean(
+    searchInput || action || category !== "all" || range.from || range.to
+  );
+  const clear = () => {
+    setSearchInput("");
+    setAction("");
+    setCategory("all");
+    setRange({ from: "", to: "" });
+    setPage(1);
+  };
+
+  let body;
+  if (error) {
+    body = <LoadError what="lịch sử thay đổi" error={error} onRetry={refetch} />;
+  } else if (!data) {
+    body = <RowsLoading />;
+  } else if (!items.length) {
+    body = (
+      <Empty
+        icon="history"
+        title={filtering ? "Không có tài khoản nào khớp" : "Chưa có thay đổi nào"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc hoặc chọn khoảng ngày rộng hơn."
+            : "Khi người dùng tự sửa hồ sơ, hoặc ban tổ chức đổi ảnh của họ trong đơn đăng ký giải, lần sửa đó hiện ở đây."
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" style={{ opacity: isFetching ? 0.6 : 1 }}>
+          {items.map((row) => {
+            const last = ACTIONS[row.lastAction] || ACTIONS.OTHER;
+            const fields = (row.lastFields || []).filter(Boolean).map(fieldLabel);
+            return (
+              <li className="kit-item nd-audit" key={row.userId}>
+                <Person
+                  user={row.user}
+                  name={userName(row)}
+                  sub={[row.user?.phone, row.user?.email].filter(Boolean).join(" · ")}
+                  onClick={() => setOpenUser(row)}
+                >
+                  {row.user?.role && row.user.role !== "user" ? (
+                    <Tag tone="purple">{roleText(row.user.role)}</Tag>
+                  ) : null}
+                </Person>
+                <div>
+                  <div title={fmtDateTime(row.lastAt)}>
+                    {last.label} {fields.length ? fields.join(", ").toLowerCase() : "tài khoản"},{" "}
+                    {fmtRelative(row.lastAt)}
+                  </div>
+                  <div className="nd-sub">
+                    {fmtNumber(row.total)} lần:{" "}
+                    {Object.values(ACTIONS)
+                      .filter((a) => row[a.count] > 0)
+                      .map((a) => `${fmtNumber(row[a.count])} ${a.label.toLowerCase()}`)
+                      .join(", ")}
+                  </div>
+                </div>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => setOpenUser(row)}
+                >
+                  Xem lịch sử
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={LIMIT}
+          shown={items.length}
+          total={data.total}
+          unit="tài khoản"
+          onChange={setPage}
+        />
+      </>
+    );
+  }
+
+  return (
+    <DashboardLayout>
+      <DashboardNavbar />
+      <PageTop
+        desc="Hồ sơ của ai đã đổi, đổi gì và lúc nào, có trước và sau. Việc quản trị viên sửa ở trang Quản lý người dùng chưa được ghi ở đây."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            disabled={isFetching}
+            onClick={() => refetch()}
+          >
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder="Tên, email, số điện thoại, mã người dùng"
+          />
+          <Pick
+            label="Việc"
+            value={action}
+            onChange={(v) => {
+              setAction(v);
+              setPage(1);
+            }}
+            options={ACTION_OPTIONS}
+          />
+          <Pick
+            label="Phần"
+            value={category}
+            onChange={(v) => {
+              setCategory(v);
+              setPage(1);
+            }}
+            options={CATEGORY_OPTIONS}
+          />
+          <DateRange
+            from={range.from}
+            to={range.to}
+            onChange={(patch) => {
+              setRange((r) => ({ ...r, ...patch }));
+              setPage(1);
+            }}
+          />
+        </FilterBar>
+        <Section
+          flush
+          title="Tài khoản có thay đổi"
+          desc={
+            items.length
+              ? `Trang này có ${fmtNumber(sum("total"))} lần thay đổi: ${Object.values(ACTIONS)
+                  .map((a) => `${fmtNumber(sum(a.count))} ${a.label.toLowerCase()}`)
+                  .join(", ")}.`
+              : undefined
+          }
+        >
+          {body}
+        </Section>
+      </div>
+      <Footer />
+      {openUser ? (
+        <UserHistoryDialog key={openUser.userId} row={openUser} onClose={() => setOpenUser(null)} />
+      ) : null}
+    </DashboardLayout>
   );
 }

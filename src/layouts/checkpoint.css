@@ -1,0 +1,132 @@
+/* Trang xác minh khi đăng nhập lạ. Lớp bắt đầu bằng ck-. */
+.ck-wrap {
+  overflow-wrap: anywhere;
+}
+.ck-session {
+  grid-template-columns: minmax(170px, 1.1fr) minmax(150px, 0.9fr) minmax(220px, 1.8fr) 158px;
+}
+.ck-event {
+  grid-template-columns: minmax(180px, 1.3fr) minmax(170px, 1fr) minmax(170px, 1.2fr) 130px;
+  align-items: start;
+}
+.ck-session > *,
+.ck-event > * {
+  min-width: 0;
+}
+.ck-why {
+  overflow-wrap: anywhere;
+}
+.ck-do {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.ck-do .btn {
+  white-space: nowrap;
+}
+.ck-fold {
+  grid-column: 1 / -1;
+}
+.ck-fold .kit-fold {
+  border-top: 0;
+}
+.ck-fold .kit-fold > summary {
+  padding: 2px 0;
+  font-size: 13px;
+}
+.ck-counts {
+  margin: 6px 0 0;
+  padding: 0;
+}
+.ck-counts li {
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-top: 1px solid var(--dp-line);
+}
+.ck-counts li:first-child {
+  border-top: 0;
+}
+.ck-counts li > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ck-reasons {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.ck-reasons li {
+  list-style: disc;
+}
+.ck-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+}
+.ck-form {
+  display: grid;
+  gap: 14px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  align-items: start;
+}
+.ck-add {
+  margin-top: 12px;
+}
+.ck-gap {
+  margin: 20px 0 12px;
+}
+.ck-rules {
+  margin: 0;
+  padding: 0;
+}
+.ck-rules > li {
+  list-style: none;
+  padding: 4px 0;
+  border-top: 1px solid var(--dp-line);
+}
+.ck-rules > li:first-child {
+  border-top: 0;
+}
+.ck-rules .kit-fold {
+  border-top: 0;
+}
+.ck-rules .kit-fold > summary {
+  padding: 0 0 8px;
+  font-size: 13px;
+}
+.ck-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  border: 1px solid var(--dp-line);
+  border-radius: 8px;
+  background: var(--dp-card);
+}
+@media (max-width: 1100px) {
+  .ck-session {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .ck-event {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .ck-session .ck-do {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 640px) {
+  .ck-session,
+  .ck-event {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

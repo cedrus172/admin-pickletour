@@ -1,50 +1,42 @@
 /* eslint-disable react/prop-types */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "react-toastify";
+import Icon from "@mui/material/Icon";
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  Grid,
-  InputAdornment,
   LinearProgress,
-  Link,
-  MenuItem,
-  Stack,
-  Tab,
-  Tabs,
+  Pagination,
+  Skeleton,
   TextField,
-  Typography,
 } from "dreamspos/ui";
-import { DataGrid } from "dreamspos/ui/DataGrid";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SearchIcon from "@mui/icons-material/Search";
-import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
-import ReplayIcon from "@mui/icons-material/Replay";
-import RocketLaunchIcon from "@mui/icons-material/RocketLaunch";
-import RecordVoiceOverIcon from "@mui/icons-material/RecordVoiceOver";
-import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import DriveFileRenameOutlineIcon from "@mui/icons-material/DriveFileRenameOutline";
-import DriveFileMoveIcon from "@mui/icons-material/DriveFileMove";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-import { toast } from "react-toastify";
-
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Stats,
+  StatusTag,
+  Tag,
+  confirmDialog,
+  fmtBytes,
+  fmtDateTime,
+  fmtDuration,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useSocket } from "context/SocketContext";
 import {
   useBulkTrashLiveRecordingDriveAssetsMutation,
@@ -62,86 +54,52 @@ import {
   useRetryLiveRecordingExportMutation,
   useTrashLiveRecordingDriveAssetMutation,
 } from "slices/liveApiSlice";
-
-dayjs.extend(relativeTime);
+import { Bar, LiveMark, Verdict } from "./giamsat/parts";
+import {
+  COMMENTARY_STATUS,
+  LANGUAGES,
+  MatchName,
+  OpenLink,
+  SegmentList,
+  StageTag,
+  StageText,
+  VOICES,
+  canPlay,
+  commentaryKey,
+  commentaryNote,
+  errorVi,
+  modeText,
+  openUrl,
+  pairText,
+  playText,
+  rawUrl,
+} from "./giamsat/ghi";
 
 const DEFAULT_PAGE_SIZE = 25;
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
-
+// Mục đầu là mặc định của trang
 const STATUS_OPTIONS = [
-  { value: "ready", label: "Ready trên Drive" },
-  { value: "needs_action", label: "Cần xử lý" },
+  { value: "ready", label: "Sẵn sàng" },
+  { value: "needs_action", label: "Chưa hoàn tất" },
   { value: "all", label: "Tất cả" },
-  { value: "failed", label: "Thất bại" },
-  { value: "pending_export_window", label: "Chờ khung giờ" },
-  { value: "exporting", label: "Đang export" },
+  { value: "failed", label: "Lỗi" },
+  { value: "pending_export_window", label: "Chờ giờ xuất" },
+  { value: "exporting", label: "Đang xuất" },
   { value: "recording", label: "Đang ghi" },
-  { value: "uploading", label: "Đang tải segment" },
+  { value: "uploading", label: "Đang tải lên" },
 ];
-
 const COMMENTARY_OPTIONS = [
-  { value: "all", label: "BLV AI: Tất cả" },
-  { value: "ready", label: "BLV AI: Sẵn sàng" },
-  { value: "processing", label: "BLV AI: Đang chạy" },
-  { value: "missing", label: "BLV AI: Chưa có" },
-  { value: "failed", label: "BLV AI: Lỗi" },
-];
-
-const VIEW_TABS = [
-  { value: "ready", label: "Video ready" },
-  { value: "needs_action", label: "Cần xử lý" },
-  { value: "ai_ready", label: "BLV AI ready" },
   { value: "all", label: "Tất cả" },
+  { value: "ready", label: "Đã có" },
+  { value: "processing", label: "Đang chạy, đang chờ" },
+  { value: "missing", label: "Chưa có" },
+  { value: "failed", label: "Bị lỗi" },
 ];
 
-const STATUS_META = {
-  ready: { color: "success", label: "Ready" },
-  failed: { color: "error", label: "Thất bại" },
-  pending_export_window: { color: "secondary", label: "Chờ khung giờ" },
-  exporting: { color: "info", label: "Đang export" },
-  uploading: { color: "info", label: "Đang tải lên" },
-  recording: { color: "warning", label: "Đang ghi" },
-};
-
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = dayjs(value);
-  return date.isValid() ? date.format("DD/MM/YYYY HH:mm:ss") : "-";
-}
-
-function formatRelative(value) {
-  if (!value) return "-";
-  const date = dayjs(value);
-  return date.isValid() ? date.fromNow() : "-";
-}
-
-function formatBytes(bytes) {
-  const value = Number(bytes) || 0;
-  if (value <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let current = value;
-  let unitIndex = 0;
-  while (current >= 1024 && unitIndex < units.length - 1) {
-    current /= 1024;
-    unitIndex += 1;
-  }
-  return `${current.toFixed(current >= 100 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-}
-
-function formatDuration(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
-}
-
-async function copyTextToClipboard(value, successMessage = "Đã sao chép vào clipboard.") {
+async function copyTextToClipboard(value, successMessage = "Đã chép") {
   const normalized = String(value || "").trim();
   if (!normalized) {
-    toast.info("Không có dữ liệu để sao chép.");
+    toast.info("Không có gì để chép");
     return false;
   }
 
@@ -150,23 +108,13 @@ async function copyTextToClipboard(value, successMessage = "Đã sao chép vào 
     toast.success(successMessage);
     return true;
   } catch (_) {
-    toast.error("Không thể sao chép vào clipboard.");
+    toast.error("Trình duyệt không cho chép, hãy chép tay.");
     return false;
   }
 }
 
-function hasDriveLinks(row) {
-  return Boolean(
-    row?.playbackUrl ||
-      row?.drivePreviewUrl ||
-      row?.driveRawUrl ||
-      row?.rawStreamAvailable ||
-      row?.rawStreamUrl
-  );
-}
-
 function getDriveAssetLabel(target) {
-  return target === "ai" ? "video BLV AI" : "video gốc";
+  return target === "ai" ? "bản có bình luận AI" : "video gốc";
 }
 
 function getDriveAssetFileId(row, target) {
@@ -174,15 +122,6 @@ function getDriveAssetFileId(row, target) {
     return String(row?.aiCommentary?.dubbedDriveFileId || "").trim();
   }
   return String(row?.driveFileId || "").trim();
-}
-
-function rowNeedsAction(row) {
-  return (
-    row?.status !== "ready" ||
-    canRetryExport(row) ||
-    canForceExport(row) ||
-    (row?.status === "ready" && !hasDriveLinks(row))
-  );
 }
 
 function canQueueAiCommentary(row, commentaryGlobalEnabled) {
@@ -194,794 +133,6 @@ function canQueueAiCommentary(row, commentaryGlobalEnabled) {
 
 function canRerenderAiCommentary(row, commentaryGlobalEnabled) {
   return commentaryGlobalEnabled && row?.status === "ready";
-}
-
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
-  return (
-    <Card sx={{ borderRadius: 3, minWidth: 0, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={0.5}>
-          <Typography variant="body2" sx={{ opacity: 0.7 }}>
-            {title}
-          </Typography>
-          <Typography variant="h4" fontWeight={800} color={color}>
-            {value}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.65 }}>
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function InfoBox({ label, value, children }) {
-  return (
-    <Card variant="outlined" sx={{ borderRadius: 2.5, height: "100%" }}>
-      <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
-        <Stack spacing={0.45}>
-          <Typography variant="caption" sx={{ opacity: 0.65 }}>
-            {label}
-          </Typography>
-          {children || (
-            <Typography variant="body2" fontWeight={600} sx={{ whiteSpace: "normal" }}>
-              {value || "-"}
-            </Typography>
-          )}
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function StatusChip({ row }) {
-  const stage = String(row?.exportPipeline?.stage || "").trim();
-  if (stage === "stale_no_job" || stage === "worker_offline") {
-    return <Chip size="small" color="warning" label="Cần retry export" />;
-  }
-  const meta = STATUS_META[row?.status] || {
-    color: "default",
-    label: row?.status || "Unknown",
-  };
-  return <Chip size="small" color={meta.color} label={meta.label} />;
-}
-
-function CommentaryChip({ commentary }) {
-  const status = String(commentary?.status || "idle").toLowerCase();
-  const meta =
-    status === "completed" || commentary?.ready
-      ? { color: "success", label: "BLV AI sẵn sàng" }
-      : status === "running"
-      ? { color: "info", label: "BLV AI đang render" }
-      : status === "queued"
-      ? { color: "secondary", label: "BLV AI đang chờ" }
-      : status === "failed"
-      ? { color: "error", label: "BLV AI lỗi" }
-      : { color: "default", label: "BLV AI chưa có" };
-  return <Chip size="small" color={meta.color} label={meta.label} />;
-}
-
-function MatchCell({ row }) {
-  return (
-    <Stack spacing={0.45} sx={{ py: 0.75 }}>
-      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-        <Typography variant="body2" fontWeight={700}>
-          {row.matchCode || row.matchId || "-"}
-        </Typography>
-        {row.courtLabel ? <Chip size="small" variant="outlined" label={row.courtLabel} /> : null}
-      </Stack>
-      <Typography variant="body2" sx={{ whiteSpace: "normal" }}>
-        {row.participantsLabel || "-"}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-        {row.competitionLabel || "-"}
-      </Typography>
-    </Stack>
-  );
-}
-
-function OutputCell({ row }) {
-  return (
-    <Stack spacing={0.4} sx={{ py: 0.75 }}>
-      <Typography variant="body2" fontWeight={700}>
-        {formatDuration(row.durationSeconds)}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-        {formatBytes(row.sizeBytes)}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-        FileId: {row.driveFileId || "-"}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.62 }}>
-        Updated: {formatDateTime(row.updatedAt)}
-      </Typography>
-    </Stack>
-  );
-}
-
-function DriveLinksCell({ row, onOpenDriveAction, driveActionBusy = false }) {
-  const canPlay =
-    Boolean(row.playbackUrl) && (row.status === "ready" || row.temporaryPlaybackReady);
-  const rawHref = row.rawStreamAvailable
-    ? row.rawStreamUrl || row.driveRawUrl
-    : row.driveRawUrl || null;
-  const hasSourceDriveFile = Boolean(String(row?.driveFileId || "").trim());
-  const hasAiDriveFile = Boolean(String(row?.aiCommentary?.dubbedDriveFileId || "").trim());
-  const stop = (event) => event.stopPropagation();
-
-  return (
-    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ py: 0.75 }}>
-      {canPlay ? (
-        <Button
-          size="small"
-          color="info"
-          variant="outlined"
-          component={Link}
-          href={row.playbackUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<PlayCircleOutlineIcon />}
-          onClick={stop}
-        >
-          Playback
-        </Button>
-      ) : null}
-      {rawHref ? (
-        <Button
-          size="small"
-          color="success"
-          variant="outlined"
-          component={Link}
-          href={rawHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<CloudDownloadIcon />}
-          onClick={stop}
-        >
-          Tệp gốc
-        </Button>
-      ) : null}
-      {row.drivePreviewUrl ? (
-        <Button
-          size="small"
-          variant="outlined"
-          component={Link}
-          href={row.drivePreviewUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<OpenInNewIcon />}
-          onClick={stop}
-        >
-          Preview
-        </Button>
-      ) : null}
-      {hasSourceDriveFile ? (
-        <Button
-          size="small"
-          color="error"
-          variant="outlined"
-          disabled={driveActionBusy}
-          startIcon={<DeleteOutlineIcon />}
-          onClick={(event) => {
-            stop(event);
-            onOpenDriveAction?.(row, "source", "trash");
-          }}
-        >
-          Xóa gốc
-        </Button>
-      ) : null}
-      {hasAiDriveFile ? (
-        <Button
-          size="small"
-          color="error"
-          variant="outlined"
-          disabled={driveActionBusy}
-          startIcon={<DeleteOutlineIcon />}
-          onClick={(event) => {
-            stop(event);
-            onOpenDriveAction?.(row, "ai", "trash");
-          }}
-        >
-          Xóa AI
-        </Button>
-      ) : null}
-      {!canPlay && !rawHref && !row.drivePreviewUrl ? (
-        <Typography variant="caption" sx={{ opacity: 0.55 }}>
-          Chưa có link video
-        </Typography>
-      ) : null}
-    </Stack>
-  );
-}
-
-function DriveAssetActionDialog({
-  open,
-  row,
-  target,
-  mode,
-  assetQuery,
-  draftName,
-  draftFolderId,
-  submitting,
-  onChangeName,
-  onChangeFolderId,
-  onClose,
-  onSubmit,
-}) {
-  if (!open || !row) return null;
-
-  const assetLabel = getDriveAssetLabel(target);
-  const title =
-    mode === "rename"
-      ? `Đổi tên ${assetLabel}`
-      : mode === "move"
-      ? `Chuyển folder ${assetLabel}`
-      : `Xóa vĩnh viễn ${assetLabel}`;
-  const file = assetQuery?.data?.file || null;
-  const fileId = getDriveAssetFileId(row, target);
-  const errorMessage =
-    assetQuery?.error?.data?.message ||
-    assetQuery?.error?.error ||
-    assetQuery?.error?.message ||
-    "";
-
-  return (
-    <Dialog open={open} onClose={submitting ? undefined : onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={1.5}>
-          <Alert severity={mode === "trash" ? "warning" : "info"}>
-            {mode === "rename"
-              ? "Tên file sẽ được đổi trực tiếp trên Google Drive."
-              : mode === "move"
-              ? "Nhập folder ID đích. Nếu để trống, backend sẽ dùng folder Drive recording mặc định."
-              : "Thao tác này sẽ xóa hẳn file trên Google Drive và đồng bộ lại DB recording."}
-          </Alert>
-          <InfoBox label="Match" value={row.matchCode || row.matchId || "-"} />
-          <InfoBox label="Asset" value={assetLabel} />
-          <InfoBox label="Drive fileId" value={fileId || "-"} />
-          <InfoBox label="Tên hiện tại" value={file?.name || "-"} />
-          <InfoBox
-            label="Folder hiện tại"
-            value={
-              Array.isArray(file?.parents) && file.parents.length ? file.parents.join(", ") : "-"
-            }
-          />
-
-          {assetQuery?.isFetching ? (
-            <Stack direction="row" spacing={1} alignItems="center">
-              <CircularProgress size={16} />
-              <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                Đang tải metadata Drive...
-              </Typography>
-            </Stack>
-          ) : null}
-
-          {errorMessage ? <Alert severity="warning">{errorMessage}</Alert> : null}
-
-          {mode === "rename" ? (
-            <TextField
-              autoFocus
-              fullWidth
-              label="Tên file mới"
-              value={draftName}
-              onChange={(event) => onChangeName(event.target.value)}
-              placeholder="Nhập tên file mới..."
-              disabled={submitting}
-            />
-          ) : null}
-
-          {mode === "move" ? (
-            <TextField
-              autoFocus
-              fullWidth
-              label="Folder ID đích"
-              value={draftFolderId}
-              onChange={(event) => onChangeFolderId(event.target.value)}
-              placeholder="Folder ID mới, để trống để dùng folder mặc định"
-              disabled={submitting}
-            />
-          ) : null}
-
-          {mode === "trash" ? (
-            <Typography variant="body2" sx={{ opacity: 0.8 }}>
-              Sau khi xóa vĩnh viễn, {assetLabel} sẽ không còn được xem là sẵn sàng trong hệ thống.
-            </Typography>
-          ) : null}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={submitting}>
-          Hủy
-        </Button>
-        <Button
-          onClick={onSubmit}
-          color={mode === "trash" ? "error" : "primary"}
-          variant="contained"
-          disabled={submitting || !fileId || (mode === "rename" && !String(draftName || "").trim())}
-          startIcon={
-            submitting ? (
-              <CircularProgress size={16} color="inherit" />
-            ) : mode === "rename" ? (
-              <DriveFileRenameOutlineIcon />
-            ) : mode === "move" ? (
-              <DriveFileMoveIcon />
-            ) : (
-              <DeleteOutlineIcon />
-            )
-          }
-        >
-          {submitting
-            ? "Đang xử lý..."
-            : mode === "rename"
-            ? "Lưu tên mới"
-            : mode === "move"
-            ? "Chuyển folder"
-            : "Xóa vĩnh viễn"}
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-
-function BulkTrashSourceDialog({ open, count, submitting, onClose, onSubmit }) {
-  return (
-    <Dialog open={open} onClose={submitting ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Xóa vĩnh viễn video gốc đã chọn</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={1.5}>
-          <Alert severity="warning">
-            Thao tác này sẽ xóa hẳn file video gốc trên Google Drive và đồng bộ lại DB recording.
-          </Alert>
-          <Typography variant="body2" sx={{ opacity: 0.82 }}>
-            {`Bạn sắp xóa ${count} video gốc đã chọn. Thao tác này không thể hoàn tác.`}
-          </Typography>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={submitting}>
-          Hủy
-        </Button>
-        <Button
-          onClick={onSubmit}
-          color="error"
-          variant="contained"
-          disabled={submitting || !count}
-          startIcon={
-            submitting ? <CircularProgress size={16} color="inherit" /> : <DeleteOutlineIcon />
-          }
-        >
-          {submitting ? "Đang xóa..." : "Xóa gốc"}
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-
-function RecordingDetailDialog({
-  row,
-  open,
-  onClose,
-  onCopyFileId,
-  onOpenDriveAction,
-  driveActionBusy,
-  loadingDetail = false,
-  detailError = null,
-}) {
-  if (!row) return null;
-
-  const segments = Array.isArray(row?.segmentSummary?.segments) ? row.segmentSummary.segments : [];
-  const rawHref = row?.rawStreamAvailable
-    ? row?.rawStreamUrl || row?.driveRawUrl
-    : row?.driveRawUrl || null;
-  const ai = row?.aiCommentary || {};
-  const missingDriveLinks =
-    row.status === "ready" && !rawHref && !row.drivePreviewUrl && !row.playbackUrl;
-
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth scroll="paper">
-      <DialogTitle sx={{ pb: 1.5 }}>
-        <Stack spacing={0.75}>
-          <Typography variant="h5" fontWeight={800}>
-            Chi tiết video Drive
-          </Typography>
-          <Typography variant="body2" sx={{ opacity: 0.82 }}>
-            {row.matchCode || row.matchId || "-"}
-            {row.participantsLabel ? ` • ${row.participantsLabel}` : ""}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.68 }}>
-            {row.competitionLabel || "-"}
-          </Typography>
-        </Stack>
-      </DialogTitle>
-
-      <DialogContent dividers>
-        <Stack spacing={2.5}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={1} flexWrap="wrap">
-            <StatusChip row={row} />
-            <CommentaryChip commentary={ai} />
-            <Chip size="small" variant="outlined" label={`Mode: ${row.modeLabel || "-"}`} />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Created: ${formatDateTime(row.createdAt)}`}
-            />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Finalized: ${formatDateTime(row.finalizedAt)}`}
-            />
-            <Chip size="small" variant="outlined" label={`Ready: ${formatDateTime(row.readyAt)}`} />
-            {row.scheduledExportAt ? (
-              <Chip
-                size="small"
-                color="secondary"
-                variant="outlined"
-                label={`Scheduled: ${formatDateTime(row.scheduledExportAt)}`}
-              />
-            ) : null}
-          </Stack>
-
-          {missingDriveLinks ? (
-            <Alert severity="warning">
-              Recording đã ready trong DB nhưng chưa có đầy đủ link Drive/Playback.
-            </Alert>
-          ) : null}
-
-          {row.error ? <Alert severity="error">{row.error}</Alert> : null}
-
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {row.playbackUrl ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="info"
-                component={Link}
-                href={row.playbackUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<PlayCircleOutlineIcon />}
-              >
-                Playback
-              </Button>
-            ) : null}
-            {rawHref ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="success"
-                component={Link}
-                href={rawHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<CloudDownloadIcon />}
-              >
-                Tệp gốc
-              </Button>
-            ) : null}
-            {row.drivePreviewUrl ? (
-              <Button
-                size="small"
-                variant="outlined"
-                component={Link}
-                href={row.drivePreviewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<OpenInNewIcon />}
-              >
-                Preview
-              </Button>
-            ) : null}
-            {row.rawStatusUrl ? (
-              <Button
-                size="small"
-                variant="outlined"
-                component={Link}
-                href={row.rawStatusUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<SearchIcon />}
-              >
-                Raw status
-              </Button>
-            ) : null}
-            {row.driveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<ContentCopyIcon />}
-                onClick={() => onCopyFileId(row.driveFileId)}
-              >
-                Copy fileId
-              </Button>
-            ) : null}
-            {row.driveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={driveActionBusy}
-                startIcon={<DriveFileRenameOutlineIcon />}
-                onClick={() => onOpenDriveAction(row, "source", "rename")}
-              >
-                Đổi tên gốc
-              </Button>
-            ) : null}
-            {row.driveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={driveActionBusy}
-                startIcon={<DriveFileMoveIcon />}
-                onClick={() => onOpenDriveAction(row, "source", "move")}
-              >
-                Chuyển folder gốc
-              </Button>
-            ) : null}
-            {row.driveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
-                disabled={driveActionBusy}
-                startIcon={<DeleteOutlineIcon />}
-                onClick={() => onOpenDriveAction(row, "source", "trash")}
-              >
-                Xóa hẳn gốc
-              </Button>
-            ) : null}
-            {ai?.ready && ai?.dubbedPlaybackUrl ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="secondary"
-                component={Link}
-                href={ai.dubbedPlaybackUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<PlayCircleOutlineIcon />}
-              >
-                Mở BLV AI
-              </Button>
-            ) : null}
-            {ai?.dubbedDriveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={driveActionBusy}
-                startIcon={<DriveFileRenameOutlineIcon />}
-                onClick={() => onOpenDriveAction(row, "ai", "rename")}
-              >
-                Đổi tên AI
-              </Button>
-            ) : null}
-            {ai?.dubbedDriveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                disabled={driveActionBusy}
-                startIcon={<DriveFileMoveIcon />}
-                onClick={() => onOpenDriveAction(row, "ai", "move")}
-              >
-                Chuyển folder AI
-              </Button>
-            ) : null}
-            {ai?.dubbedDriveFileId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
-                disabled={driveActionBusy}
-                startIcon={<DeleteOutlineIcon />}
-                onClick={() => onOpenDriveAction(row, "ai", "trash")}
-              >
-                Xóa hẳn AI
-              </Button>
-            ) : null}
-          </Stack>
-
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Output"
-                value={formatDuration(row.durationSeconds)}
-                hint={formatBytes(row.sizeBytes)}
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Segments"
-                value={row.segmentSummary?.totalSegments || 0}
-                hint={`${row.segmentSummary?.uploadedSegments || 0} đã upload`}
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Export attempts"
-                value={row.exportAttempts || 0}
-                hint={`Cập nhật ${formatRelative(row.updatedAt)}`}
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Drive auth"
-                value={row.driveAuthMode || "-"}
-                hint={row.driveFileId || "Chưa có fileId"}
-              />
-            </Grid>
-          </Grid>
-
-          <Divider />
-
-          <Typography variant="h6" fontWeight={700}>
-            Metadata
-          </Typography>
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Recording ID" value={row.recordingId} />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Match ID" value={row.matchId} />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Drive fileId" value={row.driveFileId} />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Nguồn export" value={row.source?.label || row.source?.type} />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Source videoId" value={row.source?.videoId} />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Source pageId" value={row.source?.pageId} />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <InfoBox
-                label="Export pipeline"
-                value={
-                  [
-                    row.exportPipeline?.label || row.exportPipeline?.stage,
-                    row.exportPipeline?.detail,
-                  ]
-                    .filter(Boolean)
-                    .join(" • ") || "-"
-                }
-              />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <InfoBox
-                label="R2 target"
-                value={[row.r2TargetId, row.r2BucketName].filter(Boolean).join(" • ")}
-              />
-            </Grid>
-          </Grid>
-
-          <Divider />
-
-          <Typography variant="h6" fontWeight={700}>
-            BLV AI
-          </Typography>
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Trạng thái" value={ai.status} />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox
-                label="Ngôn ngữ / Voice"
-                value={[ai.language, ai.voicePreset].filter(Boolean).join(" • ")}
-              />
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <InfoBox label="Rendered" value={formatDateTime(ai.renderedAt)} />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <InfoBox
-                label="Job ID / Fingerprint"
-                value={[ai.latestJobId, ai.sourceFingerprint].filter(Boolean).join(" • ")}
-              />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <InfoBox label="Dubbed drive fileId" value={ai.dubbedDriveFileId} />
-            </Grid>
-            {ai.error ? (
-              <Grid item xs={12}>
-                <Alert severity="error">{ai.error}</Alert>
-              </Grid>
-            ) : null}
-          </Grid>
-
-          <Divider />
-
-          <Typography variant="h6" fontWeight={700}>
-            Danh sách segment
-          </Typography>
-
-          {loadingDetail ? (
-            <Alert severity="info">Đang tải danh sách segment chi tiết...</Alert>
-          ) : null}
-
-          {detailError ? (
-            <Alert severity="warning">
-              Không tải được chi tiết segment mới nhất. Đang hiển thị dữ liệu tóm tắt hiện có.
-            </Alert>
-          ) : null}
-
-          {segments.length === 0 && loadingDetail ? (
-            <Stack direction="row" spacing={1} alignItems="center">
-              <CircularProgress size={18} />
-              <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                Đang tải segment...
-              </Typography>
-            </Stack>
-          ) : segments.length === 0 ? (
-            <Alert severity="info">Chưa có segment nào trong DB.</Alert>
-          ) : (
-            <Stack spacing={1.25}>
-              {segments.map((segment) => (
-                <Card
-                  key={`${row.id}-segment-${segment.index}`}
-                  variant="outlined"
-                  sx={{ borderRadius: 2.5 }}
-                >
-                  <CardContent>
-                    <Stack spacing={0.9}>
-                      <Stack
-                        direction={{ xs: "column", md: "row" }}
-                        spacing={1}
-                        justifyContent="space-between"
-                        alignItems={{ xs: "flex-start", md: "center" }}
-                      >
-                        <Typography variant="subtitle1" fontWeight={700}>
-                          Segment #{segment.index}
-                          {segment.isFinal ? " (final)" : ""}
-                        </Typography>
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          label={segment.uploadStatus || "unknown"}
-                        />
-                      </Stack>
-
-                      <Typography variant="caption" sx={{ opacity: 0.8 }}>
-                        {formatBytes(segment.sizeBytes)} • {formatDuration(segment.durationSeconds)}{" "}
-                        • {segment.completedPartCount || 0}/{segment.totalParts || 0} parts
-                      </Typography>
-
-                      <Box>
-                        <LinearProgress
-                          variant="determinate"
-                          value={Math.max(0, Math.min(100, Number(segment.percent) || 0))}
-                          sx={{ height: 8, borderRadius: 999 }}
-                        />
-                        <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                          {Math.max(0, Math.min(100, Number(segment.percent) || 0))}% • target{" "}
-                          {[segment.storageTargetId, segment.bucketName]
-                            .filter(Boolean)
-                            .join(" • ") || "-"}
-                        </Typography>
-                      </Box>
-
-                      <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-                        {segment.objectKey || "-"}
-                      </Typography>
-                    </Stack>
-                  </CardContent>
-                </Card>
-              ))}
-            </Stack>
-          )}
-        </Stack>
-      </DialogContent>
-
-      <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
-      </DialogActions>
-    </Dialog>
-  );
 }
 
 function canRetryExport(row) {
@@ -997,6 +148,438 @@ function canRetryExport(row) {
 
 function canForceExport(row) {
   return row?.status === "pending_export_window";
+}
+
+const aiKey = (commentary) => (commentary?.ready ? "completed" : commentaryKey(commentary));
+
+/* ── Một video trong danh sách ── */
+function VideoRow({ row, checked, onCheck, onOpen, act }) {
+  const ai = row.aiCommentary || {};
+  const raw = rawUrl(row);
+  const retry = canRetryExport(row);
+  const force = canForceExport(row);
+  const sending = act.sendingId === row.recordingId;
+  let main = (
+    <Button size="small" variant="outlined" color="inherit" onClick={onOpen}>
+      Xem chi tiết
+    </Button>
+  );
+  if (retry || force) {
+    const run = retry ? act.retry : act.force;
+    main = (
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        disabled={act.busy}
+        onClick={() => run(row.recordingId)}
+      >
+        {sending ? "Đang gửi…" : retry ? "Xuất lại" : "Xuất ngay"}
+      </Button>
+    );
+  } else if (canPlay(row)) {
+    main = <OpenLink href={row.playbackUrl}>{playText(row)}</OpenLink>;
+  }
+  return (
+    <li className="kit-item gh-row gh-drv" data-on={checked || undefined}>
+      <input
+        type="checkbox"
+        className="gh-check"
+        checked={checked}
+        onChange={onCheck}
+        aria-label={`Chọn ${pairText(row)}`}
+      />
+      <MatchName row={row} code={row.matchCode} onOpen={onOpen} />
+      <StageText row={row} />
+      <div className="gh-prog">
+        <div>
+          <StatusTag map={COMMENTARY_STATUS} value={aiKey(ai)} />
+        </div>
+        <div className={ai.error && act.aiOn && row.status === "ready" ? "gs-bad" : "kit-sub"}>
+          {commentaryNote(row, act.aiOn, act.aiAuto)}
+        </div>
+      </div>
+      <div className="kit-sub">
+        <div className="kit-num" title={fmtDateTime(row.updatedAt)}>
+          {fmtRelative(row.updatedAt)}
+        </div>
+        <div>{fmtDuration(row.durationSeconds || 0)}</div>
+        <div>{fmtBytes(row.sizeBytes || 0)}</div>
+      </div>
+      <div className="gh-do">
+        {main}
+        <MoreMenu
+          label={`Thao tác khác với ${pairText(row)}`}
+          items={[
+            { label: "Chi tiết, đổi tên, chuyển thư mục", icon: "info", onClick: onOpen },
+            canPlay(row) && (retry || force)
+              ? {
+                  label: playText(row),
+                  icon: "play_circle",
+                  onClick: () => openUrl(row.playbackUrl),
+                }
+              : null,
+            raw ? { label: "Tải tệp gốc", icon: "download", onClick: () => openUrl(raw) } : null,
+            row.drivePreviewUrl
+              ? {
+                  label: "Mở trên Drive",
+                  icon: "open_in_new",
+                  onClick: () => openUrl(row.drivePreviewUrl),
+                }
+              : null,
+            retry && force
+              ? {
+                  label: "Xuất ngay",
+                  icon: "bolt",
+                  disabled: act.busy,
+                  onClick: () => act.force(row.recordingId),
+                }
+              : null,
+            "-",
+            ai.ready && ai.dubbedPlaybackUrl
+              ? {
+                  label: "Xem bản có bình luận AI",
+                  icon: "record_voice_over",
+                  onClick: () => openUrl(ai.dubbedPlaybackUrl),
+                }
+              : null,
+            {
+              label: "Lồng tiếng AI",
+              icon: "mic",
+              disabled: !canQueueAiCommentary(row, act.aiOn) || act.busy,
+              onClick: () => act.comment(row.recordingId, false),
+            },
+            {
+              label: "Lồng tiếng lại",
+              icon: "replay",
+              disabled: !canRerenderAiCommentary(row, act.aiOn) || act.busy,
+              onClick: () => act.comment(row.recordingId, true),
+            },
+            row.driveFileId || ai.dubbedDriveFileId ? "-" : null,
+            row.driveFileId
+              ? {
+                  label: "Xoá video gốc",
+                  icon: "delete",
+                  danger: true,
+                  disabled: act.driveBusy,
+                  onClick: () => act.drive(row, "source", "trash"),
+                }
+              : null,
+            ai.dubbedDriveFileId
+              ? {
+                  label: "Xoá bản có bình luận AI",
+                  icon: "delete",
+                  danger: true,
+                  disabled: act.driveBusy,
+                  onClick: () => act.drive(row, "ai", "trash"),
+                }
+              : null,
+          ]}
+        />
+      </div>
+    </li>
+  );
+}
+
+/* ── Đổi tên, chuyển thư mục, xoá một tệp trên Drive ── */
+const ACTION_TEXT = {
+  rename: {
+    title: "Đổi tên",
+    note: "Tên mới hiện ngay trên Google Drive.",
+    submit: "Lưu tên mới",
+  },
+  move: {
+    title: "Chuyển thư mục",
+    note: "Tệp được chuyển sang thư mục khác trên Google Drive.",
+    submit: "Chuyển thư mục",
+  },
+  trash: {
+    title: "Xoá vĩnh viễn",
+    note: "Tệp trên Google Drive sẽ mất hẳn, không lấy lại được. Người xem cũng không mở được video này nữa.",
+    submit: "Xoá vĩnh viễn",
+  },
+};
+function DriveAssetActionDialog({
+  open,
+  row,
+  target,
+  mode,
+  assetQuery,
+  draftName,
+  draftFolderId,
+  submitting,
+  onChangeName,
+  onChangeFolderId,
+  onClose,
+  onSubmit,
+}) {
+  if (!open || !row) return null;
+  const words = ACTION_TEXT[mode];
+  const file = assetQuery?.data?.file || null;
+  const fileId = getDriveAssetFileId(row, target);
+  const errorMessage =
+    assetQuery?.error?.data?.message ||
+    assetQuery?.error?.error ||
+    assetQuery?.error?.message ||
+    "";
+  let name = file?.name || "Chưa rõ";
+  if (assetQuery?.isFetching) name = "Đang đọc từ Drive…";
+
+  return (
+    <Dialog open={open} onClose={submitting ? undefined : onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>
+        {words.title} {getDriveAssetLabel(target)}
+      </DialogTitle>
+      <DialogContent dividers>
+        <div className="gs-gap">
+          <MatchName row={row} code={row.matchCode} />
+          <Facts rows={[["Tên tệp hiện tại", name]]} />
+          {mode === "trash" ? (
+            <Alert severity="warning">{words.note}</Alert>
+          ) : (
+            <p className="kit-sub">{words.note}</p>
+          )}
+          {errorMessage ? (
+            <Alert severity="warning">Chưa đọc được tệp trên Drive. {errorMessage}</Alert>
+          ) : null}
+          {mode === "rename" ? (
+            <TextField
+              autoFocus
+              fullWidth
+              size="small"
+              label="Tên mới"
+              value={draftName}
+              onChange={(event) => onChangeName(event.target.value)}
+              disabled={submitting}
+            />
+          ) : null}
+          {mode === "move" ? (
+            <TextField
+              autoFocus
+              fullWidth
+              size="small"
+              label="Mã thư mục đích"
+              value={draftFolderId}
+              onChange={(event) => onChangeFolderId(event.target.value)}
+              helperText="Là đoạn cuối trong địa chỉ khi mở thư mục trên Drive. Để trống thì dùng thư mục mặc định."
+              disabled={submitting}
+            />
+          ) : null}
+          <Fold>
+            <Facts
+              rows={[
+                ["Mã tệp trên Drive", fileId || "—"],
+                [
+                  "Mã thư mục hiện tại",
+                  Array.isArray(file?.parents) && file.parents.length
+                    ? file.parents.join(", ")
+                    : "—",
+                ],
+              ]}
+            />
+          </Fold>
+        </div>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose} disabled={submitting}>
+          Huỷ
+        </Button>
+        <Button
+          onClick={onSubmit}
+          color={mode === "trash" ? "error" : "primary"}
+          variant="contained"
+          disabled={submitting || !fileId || (mode === "rename" && !String(draftName || "").trim())}
+        >
+          {submitting ? "Đang xử lý…" : words.submit}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function FileMenu({ row, target, act }) {
+  if (!getDriveAssetFileId(row, target)) return null;
+  const item = (mode, label, icon, danger) => ({
+    label,
+    icon,
+    danger,
+    disabled: act.driveBusy,
+    onClick: () => act.drive(row, target, mode),
+  });
+  return (
+    <MoreMenu
+      label={`Sửa tệp ${getDriveAssetLabel(target)} trên Drive`}
+      items={[
+        item("rename", "Đổi tên tệp", "edit"),
+        item("move", "Chuyển thư mục", "drive_file_move"),
+        "-",
+        item("trash", "Xoá vĩnh viễn", "delete", true),
+      ]}
+    />
+  );
+}
+
+function RecordingDetailDialog({ row, open, onClose, act, loadingDetail, detailError }) {
+  if (!row) return null;
+  const segments = Array.isArray(row?.segmentSummary?.segments) ? row.segmentSummary.segments : [];
+  const raw = rawUrl(row);
+  const ai = row?.aiCommentary || {};
+  const missingDriveLinks =
+    row.status === "ready" && !raw && !row.drivePreviewUrl && !row.playbackUrl;
+  const retry = canRetryExport(row);
+  const force = canForceExport(row);
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+      <DialogTitle>Chi tiết video</DialogTitle>
+      <DialogContent dividers>
+        <div className="kit-stack gs-facts">
+          <div className="gs-gap">
+            <MatchName row={row} code={row.matchCode} />
+            <div className="gs-tags">
+              <StageTag row={row} />
+              <Tag>{modeText(row)}</Tag>
+            </div>
+          </div>
+          {row.error ? <Alert severity="error">{errorVi(row.error)}</Alert> : null}
+          {missingDriveLinks ? (
+            <Alert severity="warning">
+              Video báo đã xong nhưng chưa có đường dẫn xem hay tệp trên Drive.
+            </Alert>
+          ) : null}
+          {row.status !== "ready" && !row.error ? <StageText row={row} /> : null}
+          {retry || force ? (
+            <div className="kit-row">
+              {retry ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={act.busy}
+                  onClick={() => act.retry(row.recordingId)}
+                >
+                  Xuất lại
+                </Button>
+              ) : null}
+              {force ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={act.busy}
+                  onClick={() => act.force(row.recordingId)}
+                >
+                  Xuất ngay
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="gs-gap">
+            <h6 className="gs-h">Video gốc</h6>
+            <div className="kit-row">
+              <OpenLink href={row.playbackUrl}>{playText(row)}</OpenLink>
+              <OpenLink href={raw}>Tải tệp gốc</OpenLink>
+              <OpenLink href={row.drivePreviewUrl}>Mở trên Drive</OpenLink>
+              <FileMenu row={row} target="source" act={act} />
+            </div>
+            <Facts
+              rows={[
+                ["Thời lượng", fmtDuration(row.durationSeconds || 0)],
+                ["Dung lượng", fmtBytes(row.sizeBytes || 0)],
+                [
+                  "Đoạn đã tải lên",
+                  `${row.segmentSummary?.uploadedSegments || 0} trên ${
+                    row.segmentSummary?.totalSegments || 0
+                  }`,
+                ],
+                ["Số lần đã xuất", fmtNumber(row.exportAttempts)],
+                ["Bắt đầu ghi", fmtDateTime(row.createdAt)],
+                ["Ghi xong", fmtDateTime(row.finalizedAt)],
+                row.scheduledExportAt ? ["Hẹn xuất", fmtDateTime(row.scheduledExportAt)] : null,
+                ["Xem được từ", fmtDateTime(row.readyAt)],
+                ["Cập nhật", fmtRelative(row.updatedAt)],
+              ].filter(Boolean)}
+            />
+          </div>
+
+          <div className="gs-gap">
+            <h6 className="gs-h">Bản có bình luận AI</h6>
+            <div className="kit-row">
+              <StatusTag map={COMMENTARY_STATUS} value={aiKey(ai)} />
+              <OpenLink href={ai.ready ? ai.dubbedPlaybackUrl : null}>
+                Xem bản có bình luận
+              </OpenLink>
+              <FileMenu row={row} target="ai" act={act} />
+            </div>
+            {ai.error ? <Alert severity="error">{errorVi(ai.error)}</Alert> : null}
+            {ai.renderedAt || ai.voicePreset || ai.language ? (
+              <Facts
+                rows={[
+                  ["Ngôn ngữ", LANGUAGES[ai.language] || ai.language || "—"],
+                  ["Giọng", VOICES[ai.voicePreset] || ai.voicePreset || "—"],
+                  ["Xong lúc", fmtDateTime(ai.renderedAt)],
+                ]}
+              />
+            ) : null}
+          </div>
+
+          {detailError ? (
+            <Alert severity="warning">
+              Chưa tải được danh sách đoạn mới nhất, đang hiện số liệu tóm tắt.
+            </Alert>
+          ) : null}
+          {loadingDetail ? <LinearProgress /> : null}
+          {segments.length ? (
+            <Fold title={`Từng đoạn video (${fmtNumber(segments.length)})`}>
+              <SegmentList segments={segments} />
+            </Fold>
+          ) : null}
+          {!segments.length && !loadingDetail ? (
+            <p className="kit-sub">Chưa có đoạn video nào được lưu.</p>
+          ) : null}
+          <Fold>
+            <div className="gs-gap">
+              <Facts
+                rows={[
+                  ["Mã bản ghi", row.recordingId || "—"],
+                  ["Mã trận", row.matchId || "—"],
+                  ["Mã tệp gốc trên Drive", row.driveFileId || "—"],
+                  ["Mã tệp có bình luận", ai.dubbedDriveFileId || "—"],
+                  ["Cách đăng nhập Drive", row.driveAuthMode || "—"],
+                  ["Nguồn video", row.source?.label || row.source?.type || "—"],
+                  ["Mã video nguồn", row.source?.videoId || "—"],
+                  ["Mã trang nguồn", row.source?.pageId || "—"],
+                  ["Kho tạm", [row.r2TargetId, row.r2BucketName].filter(Boolean).join(", ") || "—"],
+                  ["Bước đang ghi nhận", row.exportPipeline?.stage || "—"],
+                  ["Mã lượt lồng tiếng", ai.latestJobId || "—"],
+                  ["Dấu nhận diện video", ai.sourceFingerprint || "—"],
+                ]}
+              />
+              <div className="kit-row">
+                {row.driveFileId ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => copyTextToClipboard(row.driveFileId, "Đã chép mã tệp Drive")}
+                  >
+                    Chép mã tệp Drive
+                  </Button>
+                ) : null}
+                <OpenLink href={row.rawStatusUrl}>Xem trạng thái tệp gốc</OpenLink>
+              </div>
+            </div>
+          </Fold>
+        </div>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
 }
 
 export default function DriveVideoManagerPage() {
@@ -1018,7 +601,6 @@ export default function DriveVideoManagerPage() {
   const [queueingCommentaryId, setQueueingCommentaryId] = useState(null);
   const [rerenderingCommentaryId, setRerenderingCommentaryId] = useState(null);
   const [bulkAction, setBulkAction] = useState(null);
-  const [bulkTrashSourceDialogOpen, setBulkTrashSourceDialogOpen] = useState(false);
   const [bulkTrashSourceSubmitting, setBulkTrashSourceSubmitting] = useState(false);
   const [driveActionDialog, setDriveActionDialog] = useState({
     open: false,
@@ -1109,7 +691,8 @@ export default function DriveVideoManagerPage() {
   const commentaryGlobalEnabled = Boolean(commentaryMonitor?.settings?.enabled);
   const commentaryAutoEnabled = Boolean(commentaryMonitor?.settings?.autoGenerateAfterDriveUpload);
   const queryError = rowsError || summaryError || null;
-  const rows = Array.isArray(rowsPage?.rows) ? rowsPage.rows : [];
+  // Giữ nguyên một mảng giữa các lần vẽ: mảng [] mới mỗi lần sẽ làm effect bên dưới chạy mãi
+  const rows = useMemo(() => (Array.isArray(rowsPage?.rows) ? rowsPage.rows : []), [rowsPage]);
   const summary =
     summaryData?.summary &&
     typeof summaryData.summary === "object" &&
@@ -1118,12 +701,12 @@ export default function DriveVideoManagerPage() {
       : {};
   const count = Number(rowsPage?.count || 0);
   const pageCount = Math.max(1, Number(rowsPage?.pages || 1));
-  const currentPageNumber = Number(rowsPage?.page || paginationModel.page + 1);
 
   useEffect(() => {
-    setSelectionModel((previous) =>
-      previous.filter((id) => rows.some((row) => String(row.id) === String(id)))
-    );
+    setSelectionModel((previous) => {
+      const next = previous.filter((id) => rows.some((row) => String(row.id) === String(id)));
+      return next.length === previous.length ? previous : next;
+    });
   }, [rows]);
 
   useEffect(() => {
@@ -1350,7 +933,7 @@ export default function DriveVideoManagerPage() {
   const runBulkAction = useCallback(
     async ({ rows: targetRows, label, runner }) => {
       if (!targetRows.length) {
-        toast.info(`Không có row hợp lệ cho "${label}".`);
+        toast.info(`Không có video nào phù hợp để ${label.toLowerCase()}.`);
         return;
       }
 
@@ -1367,7 +950,10 @@ export default function DriveVideoManagerPage() {
           errorCount += 1;
           if (!firstErrorMessage) {
             firstErrorMessage =
-              apiError?.data?.message || apiError?.error || apiError?.message || "Unknown error";
+              apiError?.data?.message ||
+              apiError?.error ||
+              apiError?.message ||
+              "Không rõ nguyên nhân.";
           }
         } finally {
           setBulkAction({ label, total: targetRows.length, done: index + 1 });
@@ -1378,11 +964,11 @@ export default function DriveVideoManagerPage() {
       refreshAll();
 
       if (successCount > 0) {
-        toast.success(`${label}: ${successCount}/${targetRows.length} thành công.`);
+        toast.success(`${label}: xong ${successCount} trên ${targetRows.length} video.`);
       }
       if (errorCount > 0) {
         toast.warn(
-          `${label}: ${errorCount}/${targetRows.length} lỗi.${
+          `${label}: ${errorCount} trên ${targetRows.length} video bị lỗi.${
             firstErrorMessage ? ` ${firstErrorMessage}` : ""
           }`
         );
@@ -1395,10 +981,10 @@ export default function DriveVideoManagerPage() {
     try {
       setRetryingRecordingId(recordingId);
       await retryExport(recordingId).unwrap();
-      toast.success("Đã đưa video vào hàng đợi retry export.");
+      toast.success("Đã đưa vào hàng chờ xuất lại");
       refreshAll();
     } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể retry export.");
+      toast.error(apiError?.data?.message || apiError?.error || "Chưa xuất lại được, thử lại sau.");
     } finally {
       setRetryingRecordingId(null);
     }
@@ -1408,10 +994,12 @@ export default function DriveVideoManagerPage() {
     try {
       setForcingRecordingId(recordingId);
       await forceExport(recordingId).unwrap();
-      toast.success("Đã force export ngay.");
+      toast.success("Đã chuyển lên xuất ngay");
       refreshAll();
     } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể force export.");
+      toast.error(
+        apiError?.data?.message || apiError?.error || "Chưa xuất ngay được, thử lại sau."
+      );
     } finally {
       setForcingRecordingId(null);
     }
@@ -1422,18 +1010,20 @@ export default function DriveVideoManagerPage() {
       if (rerender) {
         setRerenderingCommentaryId(recordingId);
         await rerenderAiCommentary(recordingId).unwrap();
-        toast.success("Đã đưa job render lại BLV AI vào hàng đợi.");
+        toast.success("Đã xếp hàng để lồng tiếng lại");
       } else {
         setQueueingCommentaryId(recordingId);
         await queueAiCommentary(recordingId).unwrap();
-        toast.success("Đã đưa job BLV AI vào hàng đợi.");
+        toast.success("Đã xếp hàng để lồng tiếng AI");
       }
       refreshAll();
     } catch (apiError) {
       toast.error(
         apiError?.data?.message ||
           apiError?.error ||
-          (rerender ? "Không thể render lại BLV AI." : "Không thể xếp hàng BLV AI.")
+          (rerender
+            ? "Chưa lồng tiếng lại được, thử lại sau."
+            : "Chưa xếp hàng lồng tiếng được, thử lại sau.")
       );
     } finally {
       setQueueingCommentaryId(null);
@@ -1452,15 +1042,11 @@ export default function DriveVideoManagerPage() {
     setDriveActionFolderId("");
   }, []);
 
-  const closeBulkTrashSourceDialog = useCallback(() => {
-    setBulkTrashSourceDialogOpen(false);
-  }, []);
-
   const openDriveActionDialog = useCallback(
     (row, target, mode) => {
       const fileId = getDriveAssetFileId(row, target);
       if (!fileId) {
-        toast.info(`Không có ${getDriveAssetLabel(target)} để thao tác.`);
+        toast.info(`Chưa có ${getDriveAssetLabel(target)} trên Drive.`);
         return;
       }
 
@@ -1482,7 +1068,7 @@ export default function DriveVideoManagerPage() {
           toast.warn(
             apiError?.data?.message ||
               apiError?.error ||
-              `Không tải được metadata cho ${getDriveAssetLabel(target)}.`
+              `Chưa đọc được thông tin ${getDriveAssetLabel(target)} trên Drive.`
           );
         });
     },
@@ -1505,16 +1091,16 @@ export default function DriveVideoManagerPage() {
           ...payload,
           name: String(driveActionName || "").trim(),
         }).unwrap();
-        toast.success(`Đã đổi tên ${assetLabel}.`);
+        toast.success(`Đã đổi tên ${assetLabel}`);
       } else if (driveActionDialog.mode === "move") {
         await moveDriveAsset({
           ...payload,
           folderId: String(driveActionFolderId || "").trim(),
         }).unwrap();
-        toast.success(`Đã chuyển folder cho ${assetLabel}.`);
+        toast.success(`Đã chuyển thư mục cho ${assetLabel}`);
       } else {
         await trashDriveAsset(payload).unwrap();
-        toast.success(`Đã xóa vĩnh viễn ${assetLabel} trên Drive.`);
+        toast.success(`Đã xoá vĩnh viễn ${assetLabel} trên Drive`);
       }
 
       closeDriveActionDialog();
@@ -1523,7 +1109,7 @@ export default function DriveVideoManagerPage() {
       toast.error(
         apiError?.data?.message ||
           apiError?.error ||
-          `Không thể xử lý ${getDriveAssetLabel(driveActionDialog.target)}.`
+          `Chưa xử lý được ${getDriveAssetLabel(driveActionDialog.target)}, thử lại sau.`
       );
     } finally {
       setDriveActionSubmitting(false);
@@ -1543,7 +1129,7 @@ export default function DriveVideoManagerPage() {
 
   const handleSubmitBulkTrashSource = useCallback(async () => {
     if (!selectedTrashSourceRows.length) {
-      toast.info("Không có video gốc hợp lệ để xóa.");
+      toast.info("Các video đã chọn chưa có tệp gốc trên Drive.");
       return;
     }
 
@@ -1552,6 +1138,17 @@ export default function DriveVideoManagerPage() {
         selectedTrashSourceRows.map((row) => String(row.recordingId || "").trim()).filter(Boolean)
       ),
     ];
+
+    const ok = await confirmDialog({
+      title: `Xoá vĩnh viễn ${recordingIds.length} video gốc?`,
+      text: "Tệp trên Google Drive sẽ mất hẳn, không lấy lại được. Bản có bình luận AI vẫn giữ nguyên.",
+      items: selectedTrashSourceRows.map((row) =>
+        [pairText(row), row.matchCode ? `trận ${row.matchCode}` : ""].filter(Boolean).join(", ")
+      ),
+      confirm: `Xoá ${recordingIds.length} video`,
+      danger: true,
+    });
+    if (!ok) return;
 
     try {
       setBulkTrashSourceSubmitting(true);
@@ -1581,26 +1178,27 @@ export default function DriveVideoManagerPage() {
           .filter((row) => failedRecordingIds.has(String(row.recordingId || "").trim()))
           .map((row) => row.id)
       );
-      closeBulkTrashSourceDialog();
 
       if (deletedCount > 0) {
-        toast.success(`Bulk xóa gốc: ${deletedCount}/${total} thành công.`);
+        toast.success(`Đã xoá ${deletedCount} trên ${total} video gốc`);
       }
       if (failedCount > 0) {
         toast.warn(
-          `Bulk xóa gốc: ${failedCount}/${total} lỗi.${
+          `${failedCount} trên ${total} video chưa xoá được.${
             firstErrorMessage ? ` ${firstErrorMessage}` : ""
           }`
         );
       }
     } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể bulk xóa video gốc.");
+      toast.error(
+        apiError?.data?.message || apiError?.error || "Chưa xoá được các video gốc, thử lại sau."
+      );
     } finally {
       setBulkTrashSourceSubmitting(false);
     }
-  }, [bulkTrashDriveAssets, closeBulkTrashSourceDialog, refreshAll, selectedTrashSourceRows]);
+  }, [bulkTrashDriveAssets, refreshAll, selectedTrashSourceRows]);
 
-  const handlePresetChange = useCallback((_event, nextValue) => {
+  const handlePresetChange = useCallback((nextValue) => {
     setViewMode(nextValue);
     if (nextValue === "ready") {
       setStatusFilter("ready");
@@ -1621,678 +1219,420 @@ export default function DriveVideoManagerPage() {
     setCommentaryFilter("all");
   }, []);
 
-  const columns = useMemo(
-    () => [
-      {
-        field: "status",
-        headerName: "Trạng thái",
-        minWidth: 150,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.55} sx={{ py: 0.75 }}>
-            <StatusChip row={row} />
-            <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-              {row.exportPipeline?.label || row.exportPipeline?.detail || row.status}
-            </Typography>
-          </Stack>
-        ),
-      },
-      {
-        field: "match",
-        headerName: "Trận đấu",
-        minWidth: 320,
-        flex: 1.15,
-        sortable: false,
-        renderCell: ({ row }) => <MatchCell row={row} />,
-      },
-      {
-        field: "output",
-        headerName: "Video",
-        minWidth: 200,
-        sortable: false,
-        renderCell: ({ row }) => <OutputCell row={row} />,
-      },
-      {
-        field: "driveLinks",
-        headerName: "Drive / Playback",
-        minWidth: 520,
-        flex: 1,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <DriveLinksCell
-            row={row}
-            onOpenDriveAction={openDriveActionDialog}
-            driveActionBusy={driveActionSubmitting}
-          />
-        ),
-      },
-      {
-        field: "commentary",
-        headerName: "BLV AI",
-        minWidth: 300,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.55} sx={{ py: 0.75 }}>
-            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-              <CommentaryChip commentary={row.aiCommentary} />
-              {row.aiCommentary?.ready && row.aiCommentary?.dubbedPlaybackUrl ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  component={Link}
-                  href={row.aiCommentary.dubbedPlaybackUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  startIcon={<PlayCircleOutlineIcon />}
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  Mở AI
-                </Button>
-              ) : null}
-            </Stack>
-            <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-              {!commentaryGlobalEnabled
-                ? "Global AI đang tắt."
-                : row.aiCommentary?.error
-                ? row.aiCommentary.error
-                : row.aiCommentary?.renderedAt
-                ? `Xong ${formatRelative(row.aiCommentary.renderedAt)}`
-                : commentaryAutoEnabled
-                ? "Auto sẽ chạy sau khi video lên Drive."
-                : "Auto đang tắt, có thể chạy tay."}
-            </Typography>
-          </Stack>
-        ),
-      },
-      {
-        field: "actions",
-        headerName: "Tác vụ",
-        minWidth: 460,
-        flex: 1.35,
-        sortable: false,
-        renderCell: ({ row }) => {
-          const canQueueAi = canQueueAiCommentary(row, commentaryGlobalEnabled);
-          const canRerenderAi = canRerenderAiCommentary(row, commentaryGlobalEnabled);
-          const stop = (event) => event.stopPropagation();
-
-          return (
-            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ py: 0.75 }}>
-              {canRetryExport(row) ? (
-                <Button
-                  size="small"
-                  color="warning"
-                  variant="outlined"
-                  disabled={busy}
-                  onClick={(event) => {
-                    stop(event);
-                    handleRetryExport(row.recordingId);
-                  }}
-                  startIcon={
-                    retryingRecordingId === row.recordingId ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <ReplayIcon />
-                    )
-                  }
-                >
-                  {retryingRecordingId === row.recordingId ? "Đang retry..." : "Retry export"}
-                </Button>
-              ) : null}
-              {canForceExport(row) ? (
-                <Button
-                  size="small"
-                  color="secondary"
-                  variant="outlined"
-                  disabled={busy}
-                  onClick={(event) => {
-                    stop(event);
-                    handleForceExport(row.recordingId);
-                  }}
-                  startIcon={
-                    forcingRecordingId === row.recordingId ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : (
-                      <RocketLaunchIcon />
-                    )
-                  }
-                >
-                  {forcingRecordingId === row.recordingId ? "Đang xuất..." : "Xuất ngay"}
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                variant="outlined"
-                disabled={!canQueueAi || busy}
-                onClick={(event) => {
-                  stop(event);
-                  handleQueueCommentary(row.recordingId, false);
-                }}
-                startIcon={
-                  queueingCommentaryId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : (
-                    <RecordVoiceOverIcon />
-                  )
-                }
-              >
-                {queueingCommentaryId === row.recordingId ? "Đang xếp..." : "Lồng tiếng AI"}
-              </Button>
-              <Button
-                size="small"
-                color="secondary"
-                variant="outlined"
-                disabled={!canRerenderAi || busy}
-                onClick={(event) => {
-                  stop(event);
-                  handleQueueCommentary(row.recordingId, true);
-                }}
-                startIcon={
-                  rerenderingCommentaryId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : (
-                    <AutoAwesomeIcon />
-                  )
-                }
-              >
-                {rerenderingCommentaryId === row.recordingId ? "Đang render..." : "Render lại"}
-              </Button>
-              {row.rawStatusUrl ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  component={Link}
-                  href={row.rawStatusUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  startIcon={<SearchIcon />}
-                  onClick={stop}
-                >
-                  Raw status
-                </Button>
-              ) : null}
-              {row.driveFileId ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={(event) => {
-                    stop(event);
-                    copyTextToClipboard(row.driveFileId, "Đã sao chép fileId.");
-                  }}
-                  startIcon={<ContentCopyIcon />}
-                >
-                  Copy fileId
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={(event) => {
-                  stop(event);
-                  setSelectedRowId(row.id);
-                }}
-                startIcon={<InfoOutlinedIcon />}
-              >
-                Chi tiết
-              </Button>
-            </Stack>
-          );
-        },
-      },
-    ],
-    [
-      busy,
-      commentaryAutoEnabled,
-      commentaryGlobalEnabled,
-      forcingRecordingId,
-      queueingCommentaryId,
-      rerenderingCommentaryId,
-      retryingRecordingId,
-    ]
+  // Đổi trạng thái thì đổi luôn nhóm đang xem, để hai điều kiện không loại trừ nhau
+  const changeStatus = (value) => {
+    setStatusFilter(value);
+    setViewMode(["ready", "needs_action"].includes(value) ? value : "all");
+  };
+  const changeCommentary = (value) => {
+    setCommentaryFilter(value);
+    if (viewMode === "ai_ready" && value !== "ready") setViewMode("all");
+  };
+  const clearFilters = () => {
+    setSearch("");
+    setTournamentFilter("");
+    handlePresetChange("ready");
+  };
+  const filtering = Boolean(
+    search || tournamentFilter || statusFilter !== "ready" || commentaryFilter !== "all"
   );
+
+  const act = {
+    busy,
+    driveBusy: driveActionSubmitting,
+    sendingId: retryingRecordingId || forcingRecordingId,
+    aiOn: commentaryGlobalEnabled,
+    aiAuto: commentaryAutoEnabled,
+    retry: handleRetryExport,
+    force: handleForceExport,
+    comment: handleQueueCommentary,
+    drive: openDriveActionDialog,
+  };
+
+  const failed = Number(summary.failed || 0);
+  const needsAction = Number(summary.needsAction || 0);
+  const processing = Number(summary.exporting || 0) + Number(summary.pendingExportWindow || 0);
+  // "needsAction" của máy chủ gồm mọi video chưa sẵn sàng, trừ phần đang chạy bình thường
+  const missingLinks = Math.max(
+    0,
+    needsAction -
+      failed -
+      processing -
+      Number(summary.recording || 0) -
+      Number(summary.uploading || 0)
+  );
+  let verdict = (
+    <Verdict
+      tone="good"
+      title="Kho video đang ổn"
+      text={
+        processing
+          ? `${fmtNumber(processing)} video đang chờ hoặc đang được đưa lên Drive.`
+          : "Không có video nào lỗi, kẹt hay thiếu đường dẫn."
+      }
+    />
+  );
+  if (queryError) {
+    verdict = (
+      <Verdict
+        tone="bad"
+        title="Chưa tải được kho video"
+        text={
+          rowsPage
+            ? "Danh sách bên dưới là số liệu của lần tải trước."
+            : "Máy chủ chưa trả lời. Bấm Tải lại, nếu vẫn lỗi thì xem trang Tình trạng máy chủ."
+        }
+        end={
+          <Button variant="contained" onClick={refreshAll}>
+            Tải lại
+          </Button>
+        }
+      />
+    );
+  } else if (!summaryData) {
+    verdict = <Skeleton variant="rounded" height={84} />;
+  } else if (failed || missingLinks) {
+    const issues = [];
+    if (failed) {
+      issues.push({
+        tone: "bad",
+        text: `${fmtNumber(failed)} video xuất không thành công.`,
+        action: "Xem và xuất lại",
+        onClick: () => changeStatus("failed"),
+      });
+    }
+    if (missingLinks) {
+      issues.push({
+        tone: "warn",
+        text: `${fmtNumber(missingLinks)} video bị kẹt hoặc thiếu đường dẫn Drive.`,
+        action: "Xem video chưa hoàn tất",
+        onClick: () => handlePresetChange("needs_action"),
+      });
+    }
+    verdict = (
+      <Verdict
+        tone={failed ? "bad" : "warn"}
+        title={issues.length === 1 ? "Có một việc cần xem" : `Có ${issues.length} việc cần xem`}
+        text={
+          processing
+            ? `${fmtNumber(processing)} video khác đang chờ hoặc đang được đưa lên Drive.`
+            : "Các video còn lại đều ổn."
+        }
+        issues={issues}
+      />
+    );
+  }
+
+  const stat = (label, value, note, active, onClick, tone) => ({
+    label,
+    value: summaryData ? fmtNumber(value) : "—",
+    note,
+    tone,
+    active,
+    onClick,
+  });
+  const allOn = statusFilter === "all" && commentaryFilter === "all";
+
+  const pageIds = rows.map((row) => row.id);
+  const allChecked = Boolean(pageIds.length) && selectionModel.length === pageIds.length;
+  const toggle = (id) =>
+    setSelectionModel((previous) =>
+      previous.includes(id) ? previous.filter((x) => x !== id) : [...previous, id]
+    );
+  const bulkButton = (label, targets, runner) => (
+    <Button
+      size="small"
+      variant="outlined"
+      color="inherit"
+      disabled={busy || !targets.length}
+      onClick={() => runBulkAction({ rows: targets, label, runner })}
+    >
+      {label} ({fmtNumber(targets.length)})
+    </Button>
+  );
+
+  let list;
+  if (!rowsPage && rowsError) {
+    list = (
+      <Empty
+        icon="cloud_off"
+        title="Chưa tải được danh sách video"
+        action={
+          <Button variant="outlined" color="inherit" onClick={refreshAll}>
+            Tải lại
+          </Button>
+        }
+      />
+    );
+  } else if (isRowsLoading || !rowsPage) {
+    list = (
+      <div className="kit-card-body" aria-busy="true">
+        <Skeleton variant="rounded" height={260} />
+      </div>
+    );
+  } else if (!rows.length) {
+    list = (
+      <Empty
+        icon={filtering ? "search_off" : "movie"}
+        title={filtering ? "Không có video nào khớp" : "Chưa có video nào trên Drive"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc."
+            : "Trận ghi xong và xuất thành công sẽ hiện ở đây."
+        }
+        action={
+          filtering ? null : (
+            <Button variant="outlined" color="inherit" onClick={() => handlePresetChange("all")}>
+              Xem mọi bản ghi
+            </Button>
+          )
+        }
+      />
+    );
+  } else {
+    list = (
+      <>
+        <div className="gh-all">
+          <label htmlFor="gh-drive-all">
+            <input
+              id="gh-drive-all"
+              type="checkbox"
+              className="gh-check"
+              checked={allChecked}
+              onChange={() => setSelectionModel(allChecked ? [] : pageIds)}
+            />
+            Chọn tất cả trên trang này
+          </label>
+        </div>
+        <ul className="kit-list">
+          {rows.map((row) => (
+            <VideoRow
+              key={row.id}
+              row={row}
+              checked={selectionModel.includes(row.id)}
+              onCheck={() => toggle(row.id)}
+              onOpen={() => setSelectedRowId(row.id)}
+              act={act}
+            />
+          ))}
+        </ul>
+        <div className="kit-pager">
+          <span>{fmtNumber(count)} video</span>
+          {pageCount > 1 ? (
+            <Pagination
+              color="primary"
+              page={paginationModel.page + 1}
+              count={pageCount}
+              onChange={(_, page) =>
+                setPaginationModel((previous) =>
+                  previous.page === page - 1 ? previous : { ...previous, page: page - 1 }
+                )
+              }
+            />
+          ) : null}
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            justifyContent="space-between"
-            alignItems={{ xs: "stretch", md: "center" }}
-          >
-            <Stack spacing={0.35}>
-              <Typography variant="h4" fontWeight={800}>
-                Drive Video Manager
-              </Typography>
-              <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                Quản lý video đã lên Drive, playback, file gốc, preview và các tác vụ export/BLV AI.
-              </Typography>
-            </Stack>
-
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-              <Chip
-                color={socketOn ? "success" : "default"}
-                label={socketOn ? "Socket realtime OK" : "Socket mất kết nối"}
-              />
+      <PageTop
+        desc="Xem, tải, đổi tên, chuyển thư mục và xoá video trận đã lưu trên Google Drive."
+        actions={
+          <>
+            <LiveMark on={socketOn}>
+              {socketOn
+                ? "Đang cập nhật trực tiếp"
+                : "Mất kết nối trực tiếp, tự tải lại mỗi 15 giây"}
+            </LiveMark>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={refreshAll}
+              disabled={
+                isRowsFetching || isSummaryFetching || isTournamentsFetching || commentaryFetching
+              }
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {verdict}
+        <Stats
+          items={[
+            stat(
+              "Sẵn sàng",
+              summary.ready,
+              "Đã có trên Drive",
+              statusFilter === "ready" && commentaryFilter === "all",
+              () => handlePresetChange("ready")
+            ),
+            stat(
+              "Chưa hoàn tất",
+              summary.needsAction,
+              "Chưa xong hoặc thiếu đường dẫn",
+              statusFilter === "needs_action",
+              () => handlePresetChange("needs_action")
+            ),
+            stat(
+              "Lỗi",
+              summary.failed,
+              "Cần xuất lại",
+              statusFilter === "failed",
+              () => changeStatus("failed"),
+              failed ? "bad" : undefined
+            ),
+            {
+              label: "Đang xử lý",
+              value: summaryData ? fmtNumber(processing) : "—",
+              note: "Đang xuất và chờ giờ xuất",
+            },
+            stat(
+              "Có bình luận AI",
+              summary.commentaryReady,
+              "Đã lồng tiếng xong",
+              viewMode === "ai_ready",
+              () => handlePresetChange("ai_ready")
+            ),
+            stat("Tất cả", summary.total, "Mọi bản ghi", allOn, () => handlePresetChange("all")),
+          ]}
+        />
+        <FilterBar
+          onClear={filtering ? clearFilters : undefined}
+          end={
+            <Pick
+              label="Mỗi trang"
+              value={paginationModel.pageSize}
+              onChange={(value) => setPaginationModel({ page: 0, pageSize: Number(value) })}
+              options={[
+                DEFAULT_PAGE_SIZE,
+                ...PAGE_SIZE_OPTIONS.filter((n) => n !== DEFAULT_PAGE_SIZE),
+              ].map((n) => ({ value: n, label: `${n} dòng` }))}
+            />
+          }
+        >
+          <SearchBox value={search} onChange={setSearch} placeholder="Tìm trận, giải, tệp, lỗi" />
+          <Pick
+            label="Trạng thái"
+            value={statusFilter}
+            onChange={changeStatus}
+            options={STATUS_OPTIONS}
+          />
+          <Pick
+            label="Bình luận AI"
+            value={commentaryFilter}
+            onChange={changeCommentary}
+            options={COMMENTARY_OPTIONS}
+          />
+          <Pick
+            label="Giải"
+            value={tournamentFilter}
+            onChange={setTournamentFilter}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...tournamentOptions.map((option) => ({
+                value: option.value,
+                label: `${option.label} (${option.count})`,
+              })),
+            ]}
+          />
+        </FilterBar>
+        {selectionModel.length || bulkAction ? (
+          <div className="gh-bulk">
+            <strong>Đã chọn {fmtNumber(selectionModel.length)} video</strong>
+            <div className="kit-row">
+              {bulkButton("Xuất lại", selectedRetryRows, (row) =>
+                retryExport(row.recordingId).unwrap()
+              )}
+              {bulkButton("Xuất ngay", selectedForceRows, (row) =>
+                forceExport(row.recordingId).unwrap()
+              )}
+              {bulkButton("Lồng tiếng AI", selectedQueueAiRows, (row) =>
+                queueAiCommentary(row.recordingId).unwrap()
+              )}
+              {bulkButton("Lồng tiếng lại", selectedRerenderAiRows, (row) =>
+                rerenderAiCommentary(row.recordingId).unwrap()
+              )}
               <Button
+                size="small"
                 variant="outlined"
-                onClick={refreshAll}
-                disabled={
-                  isRowsFetching ||
-                  isSummaryFetching ||
-                  isTournamentsFetching ||
-                  commentaryFetching
-                }
-                startIcon={
-                  isRowsFetching ||
-                  isSummaryFetching ||
-                  isTournamentsFetching ||
-                  commentaryFetching ? (
-                    <CircularProgress size={16} color="inherit" />
-                  ) : (
-                    <RefreshIcon />
-                  )
-                }
+                color="error"
+                disabled={busy || !selectedTrashSourceRows.length}
+                onClick={handleSubmitBulkTrashSource}
               >
-                Làm mới
+                {bulkTrashSourceSubmitting
+                  ? "Đang xoá…"
+                  : `Xoá video gốc (${fmtNumber(selectedTrashSourceRows.length)})`}
               </Button>
-            </Stack>
-          </Stack>
-
-          {queryError ? (
-            <Alert severity="error">
-              {queryError?.data?.message ||
-                queryError?.error ||
-                "Không tải được danh sách video Drive."}
-            </Alert>
-          ) : null}
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <SummaryCard
-                title="Tổng video"
-                value={summary.total}
-                hint="Tất cả recording trong monitor"
+              <Button
+                size="small"
+                color="inherit"
+                disabled={busy}
+                onClick={() => setSelectionModel([])}
+              >
+                Bỏ chọn
+              </Button>
+              <MoreMenu
+                label="Thao tác khác với video đã chọn"
+                items={[
+                  {
+                    label: "Chép mã tệp Drive",
+                    icon: "content_copy",
+                    disabled: !selectedFileIds,
+                    onClick: () =>
+                      copyTextToClipboard(selectedFileIds, "Đã chép mã tệp của các video đã chọn"),
+                  },
+                ]}
               />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <SummaryCard
-                title="Ready"
-                value={summary.ready}
-                hint="Đã có video trên Drive"
-                color="success.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <SummaryCard
-                title="Cần xử lý"
-                value={summary.needsAction}
-                hint="Retry / force / thiếu link"
-                color="warning.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <SummaryCard
-                title="Đang xử lý"
-                value={(summary.exporting || 0) + (summary.pendingExportWindow || 0)}
-                hint="Exporting và chờ khung giờ"
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <SummaryCard
-                title="Thất bại"
-                value={summary.failed}
-                hint="Cần retry export"
-                color="error.main"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4} lg={2}>
-              <SummaryCard
-                title="BLV AI ready"
-                value={summary.commentaryReady}
-                hint="Đã có video lồng tiếng"
-                color="secondary.main"
-              />
-            </Grid>
-          </Grid>
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Tabs
-                  value={viewMode}
-                  onChange={handlePresetChange}
-                  variant="scrollable"
-                  allowScrollButtonsMobile
-                >
-                  {VIEW_TABS.map((tab) => (
-                    <Tab key={tab.value} value={tab.value} label={tab.label} />
-                  ))}
-                </Tabs>
-
-                <Stack
-                  direction={{ xs: "column", lg: "row" }}
-                  spacing={1.5}
-                  alignItems={{ xs: "stretch", lg: "center" }}
-                >
-                  <TextField
-                    fullWidth
-                    label="Tìm kiếm"
-                    placeholder="Mã trận, cặp đấu, fileId, link, lỗi..."
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <SearchIcon fontSize="small" />
-                        </InputAdornment>
-                      ),
-                    }}
-                  />
-                  <TextField
-                    select
-                    label="Trạng thái"
-                    value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
-                    sx={{ minWidth: 220 }}
-                  >
-                    {STATUS_OPTIONS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
-                    label="BLV AI"
-                    value={commentaryFilter}
-                    onChange={(event) => setCommentaryFilter(event.target.value)}
-                    sx={{ minWidth: 220 }}
-                  >
-                    {COMMENTARY_OPTIONS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
-                    label="Giải đấu"
-                    value={tournamentFilter}
-                    onChange={(event) => setTournamentFilter(event.target.value)}
-                    sx={{ minWidth: 260 }}
-                  >
-                    <MenuItem value="">Tất cả giải đấu</MenuItem>
-                    {tournamentOptions.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label} ({option.count})
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Stack>
-
-                <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                  Hiển thị {rows.length}/{count} video. Trang {currentPageNumber}/{pageCount}. Tab
-                  đầu tiên tập trung vào video ready trên Drive để thao tác nhanh.
-                </Typography>
-
-                {tournamentFilter ? (
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    {`Đang lọc theo giải đấu: ${tournamentFilter}`}
-                  </Typography>
-                ) : null}
-
-                {selectionModel.length > 0 ? (
-                  <Card variant="outlined" sx={{ borderRadius: 2.5 }}>
-                    <CardContent sx={{ py: 1.5, "&:last-child": { pb: 1.5 } }}>
-                      <Stack spacing={1.2}>
-                        <Stack
-                          direction={{ xs: "column", lg: "row" }}
-                          spacing={1.25}
-                          justifyContent="space-between"
-                          alignItems={{ xs: "stretch", lg: "center" }}
-                        >
-                          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                            <Chip
-                              size="small"
-                              color="primary"
-                              label={`${selectionModel.length} video đã chọn`}
-                            />
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={`Retry: ${selectedRetryRows.length}`}
-                            />
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={`Force: ${selectedForceRows.length}`}
-                            />
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={`AI queue: ${selectedQueueAiRows.length}`}
-                            />
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={`AI rerender: ${selectedRerenderAiRows.length}`}
-                            />
-                          </Stack>
-
-                          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              startIcon={<ContentCopyIcon />}
-                              disabled={!selectedFileIds}
-                              onClick={() =>
-                                copyTextToClipboard(
-                                  selectedFileIds,
-                                  "Đã sao chép danh sách fileId của các video đã chọn."
-                                )
-                              }
-                            >
-                              Copy fileIds
-                            </Button>
-                            <Button
-                              size="small"
-                              color="warning"
-                              variant="outlined"
-                              disabled={busy || !selectedRetryRows.length}
-                              onClick={() =>
-                                runBulkAction({
-                                  rows: selectedRetryRows,
-                                  label: "Bulk retry export",
-                                  runner: (row) => retryExport(row.recordingId).unwrap(),
-                                })
-                              }
-                            >
-                              Retry export
-                            </Button>
-                            <Button
-                              size="small"
-                              color="secondary"
-                              variant="outlined"
-                              disabled={busy || !selectedForceRows.length}
-                              onClick={() =>
-                                runBulkAction({
-                                  rows: selectedForceRows,
-                                  label: "Bulk force export",
-                                  runner: (row) => forceExport(row.recordingId).unwrap(),
-                                })
-                              }
-                            >
-                              Xuất ngay
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              disabled={busy || !selectedQueueAiRows.length}
-                              onClick={() =>
-                                runBulkAction({
-                                  rows: selectedQueueAiRows,
-                                  label: "Bulk queue AI",
-                                  runner: (row) => queueAiCommentary(row.recordingId).unwrap(),
-                                })
-                              }
-                            >
-                              Lồng tiếng AI
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="secondary"
-                              disabled={busy || !selectedRerenderAiRows.length}
-                              onClick={() =>
-                                runBulkAction({
-                                  rows: selectedRerenderAiRows,
-                                  label: "Bulk rerender AI",
-                                  runner: (row) => rerenderAiCommentary(row.recordingId).unwrap(),
-                                })
-                              }
-                            >
-                              Render lại
-                            </Button>
-                            <Button
-                              size="small"
-                              color="error"
-                              variant="outlined"
-                              disabled={busy || !selectedTrashSourceRows.length}
-                              startIcon={<DeleteOutlineIcon />}
-                              onClick={() => setBulkTrashSourceDialogOpen(true)}
-                            >
-                              Xóa gốc
-                            </Button>
-                            <Button
-                              size="small"
-                              color="inherit"
-                              variant="text"
-                              disabled={busy}
-                              onClick={() => setSelectionModel([])}
-                            >
-                              Bỏ chọn
-                            </Button>
-                          </Stack>
-                        </Stack>
-
-                        {bulkAction ? (
-                          <Box>
-                            <Stack
-                              direction={{ xs: "column", sm: "row" }}
-                              spacing={1}
-                              justifyContent="space-between"
-                              alignItems={{ xs: "flex-start", sm: "center" }}
-                              sx={{ mb: 0.75 }}
-                            >
-                              <Typography variant="caption" sx={{ opacity: 0.75 }}>
-                                {bulkAction.label}: {bulkAction.done}/{bulkAction.total}
-                              </Typography>
-                              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                                Chạy tuần tự để tránh spam API
-                              </Typography>
-                            </Stack>
-                            <LinearProgress
-                              variant="determinate"
-                              value={
-                                bulkAction.total > 0
-                                  ? Math.round((bulkAction.done / bulkAction.total) * 100)
-                                  : 0
-                              }
-                              sx={{ height: 8, borderRadius: 999 }}
-                            />
-                          </Box>
-                        ) : null}
-                      </Stack>
-                    </CardContent>
-                  </Card>
-                ) : null}
-
-                <DataGrid
-                  autoHeight
-                  checkboxSelection
-                  disableColumnMenu
-                  disableRowSelectionOnClick
-                  rows={rows}
-                  columns={columns}
-                  rowCount={count}
-                  paginationMode="server"
-                  paginationModel={paginationModel}
-                  onPaginationModelChange={setPaginationModel}
-                  pageSizeOptions={PAGE_SIZE_OPTIONS}
-                  loading={isRowsLoading && rows.length === 0}
-                  getRowHeight={() => "auto"}
-                  selectionModel={selectionModel}
-                  onSelectionModelChange={(nextModel) =>
-                    setSelectionModel(Array.isArray(nextModel) ? nextModel : [])
+            </div>
+            {bulkAction ? (
+              <>
+                <span className="kit-sub">
+                  {bulkAction.label}: {bulkAction.done} trên {bulkAction.total}, đang làm lần lượt
+                  từng video.
+                </span>
+                <Bar
+                  value={
+                    bulkAction.total > 0
+                      ? Math.round((bulkAction.done / bulkAction.total) * 100)
+                      : 0
                   }
-                  onRowClick={(params) => setSelectedRowId(params.row.id)}
-                  sx={{
-                    border: 0,
-                    "& .MuiDataGrid-columnHeaders": {
-                      borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-                    },
-                    "& .MuiDataGrid-cell": {
-                      alignItems: "flex-start",
-                      py: 1,
-                      cursor: "pointer",
-                    },
-                  }}
                 />
+              </>
+            ) : null}
+          </div>
+        ) : null}
+        <Section flush>{list}</Section>
+      </div>
+      <Footer />
 
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.25}
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  justifyContent="space-between"
-                >
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    Chọn hàng chỉ áp dụng trên trang hiện tại.
-                  </Typography>
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    Đổi trang và số dòng/trang bằng thanh pagination bên dưới bảng.
-                  </Typography>
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-
-          <RecordingDetailDialog
-            row={selectedRowForDialog}
-            open={Boolean(selectedRow)}
-            onClose={() => setSelectedRowId(null)}
-            onCopyFileId={(fileId) => copyTextToClipboard(fileId, "Đã sao chép fileId.")}
-            onOpenDriveAction={openDriveActionDialog}
-            driveActionBusy={driveActionSubmitting}
-            loadingDetail={selectedRowDetailLoading}
-            detailError={selectedRowDetailError}
-          />
-          <DriveAssetActionDialog
-            open={driveActionDialog.open && Boolean(driveActionRow)}
-            row={driveActionRow}
-            target={driveActionDialog.target}
-            mode={driveActionDialog.mode}
-            assetQuery={activeDriveAssetQuery}
-            draftName={driveActionName}
-            draftFolderId={driveActionFolderId}
-            submitting={driveActionSubmitting}
-            onChangeName={setDriveActionName}
-            onChangeFolderId={setDriveActionFolderId}
-            onClose={closeDriveActionDialog}
-            onSubmit={handleSubmitDriveAction}
-          />
-          <BulkTrashSourceDialog
-            open={bulkTrashSourceDialogOpen}
-            count={selectedTrashSourceRows.length}
-            submitting={bulkTrashSourceSubmitting}
-            onClose={closeBulkTrashSourceDialog}
-            onSubmit={handleSubmitBulkTrashSource}
-          />
-        </Stack>
-      </Box>
+      <RecordingDetailDialog
+        row={selectedRowForDialog}
+        open={Boolean(selectedRow)}
+        onClose={() => setSelectedRowId(null)}
+        act={act}
+        loadingDetail={selectedRowDetailLoading}
+        detailError={selectedRowDetailError}
+      />
+      <DriveAssetActionDialog
+        open={driveActionDialog.open && Boolean(driveActionRow)}
+        row={driveActionRow}
+        target={driveActionDialog.target}
+        mode={driveActionDialog.mode}
+        assetQuery={activeDriveAssetQuery}
+        draftName={driveActionName}
+        draftFolderId={driveActionFolderId}
+        submitting={driveActionSubmitting}
+        onChangeName={setDriveActionName}
+        onChangeFolderId={setDriveActionFolderId}
+        onClose={closeDriveActionDialog}
+        onSubmit={handleSubmitDriveAction}
+      />
     </DashboardLayout>
   );
 }

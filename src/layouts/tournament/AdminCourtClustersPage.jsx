@@ -1,46 +1,40 @@
-import { useEffect, useMemo, useState } from "react";
+/* eslint-disable react/prop-types */
+// Cụm sân thi đấu: nhiều giải dùng chung một cụm. Mỗi sân giữ một trận hiện tại, cập nhật trực tiếp.
+import { useEffect, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 import {
-  Alert,
-  Autocomplete,
-  Box,
-  Button,
-  Card,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  Grid,
-  IconButton,
-  MenuItem,
-  Paper,
-  Stack,
-  Switch,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
-import AddRoundedIcon from "@mui/icons-material/AddRounded";
-import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
-import DragIndicatorRoundedIcon from "@mui/icons-material/DragIndicatorRounded";
-import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import SaveRoundedIcon from "@mui/icons-material/SaveRounded";
-import QrCode2RoundedIcon from "@mui/icons-material/QrCode2Rounded";
-import QrSvg from "components/QrSvg";
-import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import { closestCenter, DndContext, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import {
   arrayMove,
   SortableContext,
+  sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import PropTypes from "prop-types";
+
+import { Alert, Button, Skeleton, TextField } from "dreamspos/ui";
+import {
+  Empty,
+  Facts,
+  MoreMenu,
+  PageTop,
+  Section,
+  StatusTag,
+  Tag,
+  confirmDialog,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useSocket } from "context/SocketContext";
-import { toast } from "react-toastify";
 import {
   useAssignMatchToCourtStationMutation,
   useCreateCourtClusterMutation,
@@ -57,225 +51,246 @@ import {
   useRemoveClusterRefereeMutation,
   useLazyGetClusterRefereeQrQuery,
 } from "slices/courtClustersApiSlice";
+import {
+  AssignDialog,
+  ClusterDialog,
+  RefereeQrDialog,
+  STATION_STATUS,
+  StationDialog,
+  matchCodeOf,
+  matchTeams,
+  sid,
+} from "./courtClusterDialogs";
+import { errorText } from "./liveParts";
 
-const EMPTY_CLUSTER = {
-  name: "",
-  venueName: "",
-  description: "",
-  notes: "",
-  isActive: true,
-};
-
-const EMPTY_STATION = {
-  name: "",
-  status: "idle",
-  isActive: true,
-};
-
-const STATION_STATUS_OPTIONS = [
-  { value: "idle", label: "Sẵn sàng", color: "success" },
-  { value: "assigned", label: "Đã gán trận", color: "info" },
-  { value: "live", label: "Đang live", color: "error" },
-  { value: "maintenance", label: "Bảo trì", color: "warning" },
-];
-
-function sid(value) {
-  if (!value) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "object" && value._id) return String(value._id);
-  return String(value);
-}
-
-function normalizeText(value) {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D");
-}
-
-function buildStationCodePreview(name) {
-  const base = normalizeText(name)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-");
-  return base || "SAN";
-}
-
-function teamName(match, side) {
-  const sideKey = String(side || "A").toUpperCase() === "B" ? "B" : "A";
-  return (
-    match?.[`team${sideKey}Name`] ||
-    match?.teams?.[sideKey]?.name ||
-    match?.[`pair${sideKey}`]?.displayName ||
-    match?.[`pair${sideKey}`]?.name ||
-    `Đội ${sideKey}`
-  );
-}
-
-function teamLine(match) {
-  return `${teamName(match, "A")} vs ${teamName(match, "B")}`;
-}
-
-function getStationStatusMeta(status) {
-  return STATION_STATUS_OPTIONS.find((item) => item.value === status) || STATION_STATUS_OPTIONS[0];
-}
-
-function buildStationDraft(station) {
-  return {
-    name: station?.name || "",
-    status: station?.status || "idle",
-    isActive: station?.isActive !== false,
-  };
-}
-
-function buildMatchOptionLabel(match) {
-  const code = match?.displayCode || match?.code || "Trận";
-  const tournament = match?.tournament?.name ? ` · ${match.tournament.name}` : "";
-  return `${code} · ${teamLine(match)}${tournament}`;
-}
-
-function SortableItem({ id, children }) {
+/* ── Một dòng kéo thả được. Chỉ tay nắm mới kéo, bấm chỗ khác vẫn bình thường ── */
+function SortableRow({ id, className, label, children, ...rest }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
   });
-
   return (
-    <Box
+    <li
       ref={setNodeRef}
-      sx={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-        opacity: isDragging ? 0.7 : 1,
-      }}
+      className={`kit-item ${className}`}
+      data-drag={isDragging || undefined}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      {...rest}
     >
-      {children({ attributes, listeners, isDragging })}
-    </Box>
+      <span
+        className="al-grip"
+        title="Kéo để đổi thứ tự"
+        {...attributes}
+        {...listeners}
+        aria-label={`Kéo để đổi thứ tự ${label}`}
+      >
+        <Icon>drag_indicator</Icon>
+      </span>
+      {children}
+    </li>
   );
 }
 
-SortableItem.propTypes = {
-  id: PropTypes.string.isRequired,
-  children: PropTypes.func.isRequired,
-};
+function SortableList({ items, onDragEnd, children }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <SortableContext items={items.map(sid)} strategy={verticalListSortingStrategy}>
+        <ul className="kit-list">{children}</ul>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
+const Loading = () => (
+  <div className="kit-card-body" aria-busy="true">
+    <Skeleton height={44} />
+    <Skeleton height={44} />
+    <Skeleton height={44} />
+  </div>
+);
+
+function Referees({ clusterId, cluster }) {
+  const [phone, setPhone] = useState("");
+  const [qr, setQr] = useState(null);
+  const {
+    currentData: referees = [],
+    isFetching,
+    error,
+    refetch,
+  } = useListClusterRefereesQuery(clusterId);
+  const [addReferee, { isLoading: adding }] = useAddClusterRefereeMutation();
+  const [removeReferee, { isLoading: removing }] = useRemoveClusterRefereeMutation();
+  const [fetchQr, { isFetching: qrLoading }] = useLazyGetClusterRefereeQrQuery();
+  const nameOf = (r) => r?.name || r?.fullName || r?.nickname || "Trọng tài";
+
+  const add = async () => {
+    const value = phone.trim();
+    if (!value) {
+      toast.error("Chưa nhập số điện thoại trọng tài");
+      return;
+    }
+    try {
+      await addReferee({ clusterId, phone: value }).unwrap();
+      setPhone("");
+      toast.success("Đã thêm trọng tài");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa thêm được trọng tài"));
+    }
+  };
+  const remove = async (r) => {
+    const ok = await confirmDialog({
+      title: `Bỏ ${nameOf(r)} khỏi cụm sân?`,
+      text: "Người này không còn chấm được mọi sân trong cụm. Có thể thêm lại bằng số điện thoại.",
+      confirm: "Bỏ trọng tài",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await removeReferee({ clusterId, userId: sid(r) }).unwrap();
+      toast.success("Đã bỏ trọng tài khỏi cụm sân");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa bỏ được trọng tài"));
+    }
+  };
+  const openQr = async () => {
+    try {
+      setQr(await fetchQr(clusterId).unwrap());
+    } catch (e) {
+      toast.error(errorText(e, "Chưa lấy được mã QR"));
+    }
+  };
+
+  return (
+    <Section
+      title="Trọng tài của cụm"
+      desc="Người trong danh sách này chấm được mọi sân của cụm."
+      actions={
+        <Button
+          variant="outlined"
+          color="inherit"
+          startIcon={<Icon>qr_code_2</Icon>}
+          onClick={openQr}
+          disabled={qrLoading}
+        >
+          Mã QR
+        </Button>
+      }
+    >
+      <form
+        className="al-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <TextField
+          size="small"
+          fullWidth
+          type="tel"
+          label="Thêm bằng số điện thoại"
+          placeholder="Số đã đăng ký PickleTour"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+        <Button variant="outlined" type="submit" disabled={adding}>
+          Thêm
+        </Button>
+      </form>
+      {error ? (
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetch}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được danh sách trọng tài. {errorText(error, "")}
+        </Alert>
+      ) : null}
+      {!error && !referees.length ? (
+        <p className="kit-sub" style={{ margin: 0 }}>
+          {isFetching ? "Đang tải danh sách trọng tài" : "Chưa có trọng tài nào."}
+        </p>
+      ) : null}
+      {referees.length ? (
+        <ul className="kit-list al-people">
+          {referees.map((r) => (
+            <li key={sid(r)} className="kit-item">
+              <div>
+                <span className="kit-item-name">{nameOf(r)}</span>
+                <div className="kit-sub">
+                  {[r?.nickname, r?.phone || r?.email].filter(Boolean).join(" · ") ||
+                    "Chưa có thông tin liên hệ"}
+                </div>
+              </div>
+              <Button size="small" color="error" onClick={() => remove(r)} disabled={removing}>
+                Bỏ
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {qr ? <RefereeQrDialog data={qr} cluster={cluster} onClose={() => setQr(null)} /> : null}
+    </Section>
+  );
+}
 
 function AdminCourtClustersPage() {
   const socket = useSocket();
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const [socketConnected, setSocketConnected] = useState(Boolean(socket?.connected));
   const [selectedClusterId, setSelectedClusterId] = useState("");
-  const [newCluster, setNewCluster] = useState(EMPTY_CLUSTER);
-  const [clusterForm, setClusterForm] = useState(EMPTY_CLUSTER);
-  const [newStation, setNewStation] = useState(EMPTY_STATION);
   const [orderedClusters, setOrderedClusters] = useState([]);
   const [orderedStations, setOrderedStations] = useState([]);
-  const [stationDrafts, setStationDrafts] = useState({});
-  const [stationSelections, setStationSelections] = useState({});
-  const [confirmDialog, setConfirmDialog] = useState({
-    open: false,
-    title: "",
-    description: "",
-    confirmText: "Xác nhận",
-    confirmColor: "error",
-    onConfirm: null,
-  });
+  const [dialog, setDialog] = useState(null); // { type: "cluster" | "station" | "assign", item }
+  const closeDialog = () => setDialog(null);
 
   const {
     data: clusters = [],
+    isLoading: clustersLoading,
     isFetching: isClustersFetching,
+    error: clustersError,
     refetch: refetchClusters,
   } = useListCourtClustersQuery();
   const {
-    data: runtime,
+    currentData: runtime,
     isFetching: isRuntimeFetching,
+    error: runtimeError,
     refetch: refetchRuntime,
   } = useGetCourtClusterRuntimeQuery(selectedClusterId, { skip: !selectedClusterId });
 
-  const [createCourtCluster, { isLoading: isCreatingCluster }] = useCreateCourtClusterMutation();
-  const [updateCourtCluster, { isLoading: isUpdatingCluster }] = useUpdateCourtClusterMutation();
-  const [deleteCourtCluster, { isLoading: isDeletingCluster }] = useDeleteCourtClusterMutation();
-  const [createCourtStation, { isLoading: isCreatingStation }] = useCreateCourtStationMutation();
-  const [updateCourtStation, { isLoading: isUpdatingStation }] = useUpdateCourtStationMutation();
-  const [deleteCourtStation, { isLoading: isDeletingStation }] = useDeleteCourtStationMutation();
-  const [assignMatchToCourtStation, { isLoading: isAssigningStation }] =
-    useAssignMatchToCourtStationMutation();
+  const [createCourtCluster] = useCreateCourtClusterMutation();
+  const [updateCourtCluster] = useUpdateCourtClusterMutation();
+  const [deleteCourtCluster] = useDeleteCourtClusterMutation();
+  const [createCourtStation] = useCreateCourtStationMutation();
+  const [updateCourtStation] = useUpdateCourtStationMutation();
+  const [deleteCourtStation] = useDeleteCourtStationMutation();
+  const [assignMatchToCourtStation] = useAssignMatchToCourtStationMutation();
   const [freeCourtStation, { isLoading: isFreeingStation }] = useFreeCourtStationMutation();
 
-  const [refereePhone, setRefereePhone] = useState("");
-  const [refereeQrDialog, setRefereeQrDialog] = useState({ open: false, data: null });
-  const { data: clusterReferees = [], isFetching: isRefereesFetching } = useListClusterRefereesQuery(
-    selectedClusterId,
-    { skip: !selectedClusterId }
-  );
-  const [addClusterReferee, { isLoading: isAddingReferee }] = useAddClusterRefereeMutation();
-  const [removeClusterReferee, { isLoading: isRemovingReferee }] =
-    useRemoveClusterRefereeMutation();
-  const [fetchClusterRefereeQr, { isFetching: isQrFetching }] = useLazyGetClusterRefereeQrQuery();
-
-  const selectedCluster = useMemo(
-    () =>
-      runtime?.cluster ||
-      orderedClusters.find((item) => sid(item?._id) === sid(selectedClusterId)) ||
-      null,
-    [orderedClusters, runtime?.cluster, selectedClusterId]
-  );
-  const stations = useMemo(() => orderedStations, [orderedStations]);
-  const allowedTournaments = useMemo(
-    () => runtime?.allowedTournaments || [],
-    [runtime?.allowedTournaments]
-  );
-  const availableMatches = useMemo(
-    () => runtime?.availableMatches || [],
-    [runtime?.availableMatches]
-  );
-  const newStationCodePreview = useMemo(
-    () => buildStationCodePreview(newStation.name),
-    [newStation.name]
-  );
+  const cluster =
+    runtime?.cluster || orderedClusters.find((c) => sid(c) === selectedClusterId) || null;
+  const tournaments = runtime?.allowedTournaments || [];
+  const matches = runtime?.availableMatches || [];
 
   useEffect(() => {
     setOrderedClusters(clusters);
   }, [clusters]);
-
   useEffect(() => {
     setOrderedStations(runtime?.stations || []);
   }, [runtime?.stations]);
-
   useEffect(() => {
     if (!clusters.length) {
       setSelectedClusterId("");
       return;
     }
-    if (!selectedClusterId || !clusters.some((item) => sid(item?._id) === sid(selectedClusterId))) {
-      setSelectedClusterId(sid(clusters[0]?._id));
+    if (!selectedClusterId || !clusters.some((c) => sid(c) === selectedClusterId)) {
+      setSelectedClusterId(sid(clusters[0]));
     }
   }, [clusters, selectedClusterId]);
-
-  useEffect(() => {
-    if (!selectedCluster) {
-      setClusterForm(EMPTY_CLUSTER);
-      return;
-    }
-    setClusterForm({
-      name: selectedCluster?.name || "",
-      venueName: selectedCluster?.venueName || "",
-      description: selectedCluster?.description || "",
-      notes: selectedCluster?.notes || "",
-      isActive: selectedCluster?.isActive !== false,
-    });
-  }, [selectedCluster]);
-
-  useEffect(() => {
-    const nextDrafts = {};
-    const nextSelections = {};
-    stations.forEach((station) => {
-      nextDrafts[sid(station?._id)] = buildStationDraft(station);
-      nextSelections[sid(station?._id)] = station?.currentMatch || null;
-    });
-    setStationDrafts(nextDrafts);
-    setStationSelections(nextSelections);
-  }, [stations]);
 
   useEffect(() => {
     if (!socket || !selectedClusterId) return undefined;
@@ -306,47 +321,9 @@ function AdminCourtClustersPage() {
     };
   }, [refetchClusters, refetchRuntime, selectedClusterId, socket]);
 
-  const refreshAll = async () => {
-    await Promise.allSettled([
-      refetchClusters(),
-      selectedClusterId ? refetchRuntime() : Promise.resolve(),
-    ]);
-    toast.info("Đã tải lại dữ liệu cụm sân.");
-  };
-
-  const openConfirmDialog = ({ title, description, confirmText = "Xác nhận", onConfirm }) => {
-    setConfirmDialog({
-      open: true,
-      title,
-      description,
-      confirmText,
-      confirmColor: "error",
-      onConfirm,
-    });
-  };
-
-  const closeConfirmDialog = () => {
-    setConfirmDialog({
-      open: false,
-      title: "",
-      description: "",
-      confirmText: "Xác nhận",
-      confirmColor: "error",
-      onConfirm: null,
-    });
-  };
-
-  const confirmDangerDialog = async () => {
-    if (typeof confirmDialog.onConfirm !== "function") {
-      closeConfirmDialog();
-      return;
-    }
-    try {
-      await confirmDialog.onConfirm();
-      closeConfirmDialog();
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Thao tác thất bại.");
-    }
+  const refreshAll = () => {
+    refetchClusters();
+    if (selectedClusterId) refetchRuntime();
   };
 
   const handleClusterSortEnd = async ({ active, over }) => {
@@ -373,7 +350,7 @@ function AdminCourtClustersPage() {
       }
     } catch (error) {
       setOrderedClusters(previous);
-      toast.error(error?.data?.message || error?.message || "Sắp xếp cụm sân thất bại.");
+      toast.error(errorText(error, "Chưa đổi được thứ tự cụm sân"));
     }
   };
 
@@ -395,1030 +372,348 @@ function AdminCourtClustersPage() {
       }
     } catch (error) {
       setOrderedStations(previous);
-      toast.error(error?.data?.message || error?.message || "Sắp xếp sân thất bại.");
+      toast.error(errorText(error, "Chưa đổi được thứ tự sân"));
     }
   };
 
-  const handleCreateCluster = async () => {
-    if (!newCluster.name.trim()) {
-      toast.error("Tên cụm không được để trống.");
+  const saveCluster = async (body) => {
+    const editing = dialog.item;
+    if (editing) {
+      await updateCourtCluster({ id: sid(editing), body }).unwrap();
+      toast.success("Đã lưu cụm sân");
       return;
     }
-    try {
-      const created = await createCourtCluster({
-        name: newCluster.name.trim(),
-        venueName: newCluster.venueName.trim(),
-        description: newCluster.description.trim(),
-        notes: newCluster.notes.trim(),
-        order: clusters.length + 1,
-        isActive: newCluster.isActive,
-      }).unwrap();
-      setNewCluster(EMPTY_CLUSTER);
-      setSelectedClusterId(sid(created?._id));
-      toast.success("Đã tạo cụm sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Tạo cụm sân thất bại.");
-    }
+    const created = await createCourtCluster({ ...body, order: clusters.length + 1 }).unwrap();
+    setSelectedClusterId(sid(created));
+    toast.success("Đã thêm cụm sân");
   };
-
-  const handleSaveCluster = async () => {
-    if (!selectedClusterId || !clusterForm.name.trim()) {
-      toast.error("Tên cụm không được để trống.");
-      return;
-    }
-    try {
-      await updateCourtCluster({
-        id: selectedClusterId,
-        body: {
-          name: clusterForm.name.trim(),
-          venueName: clusterForm.venueName.trim(),
-          description: clusterForm.description.trim(),
-          notes: clusterForm.notes.trim(),
-          isActive: clusterForm.isActive,
-        },
-      }).unwrap();
-      toast.success("Đã lưu thông tin cụm sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Lưu cụm sân thất bại.");
-    }
-  };
-
-  const handleDeleteCluster = async () => {
-    if (!selectedClusterId) return;
-    openConfirmDialog({
-      title: "Xóa cụm sân",
-      description: "Bạn có chắc muốn xóa cụm sân này không?",
-      confirmText: "Xóa cụm",
-      onConfirm: async () => {
-        await deleteCourtCluster(selectedClusterId).unwrap();
-        toast.success("Đã xóa cụm sân.");
-        setSelectedClusterId("");
-      },
+  const removeCluster = async () => {
+    const ok = await confirmDialog({
+      title: `Xoá cụm sân ${cluster?.name}?`,
+      text: orderedStations.length
+        ? `Cụm này đang có ${orderedStations.length} sân. Xoá rồi không khôi phục được. Nếu chỉ tạm nghỉ, hãy tắt cụm.`
+        : "Xoá rồi không khôi phục được.",
+      confirm: "Xoá cụm sân",
+      danger: true,
     });
-  };
-
-  const createNewStation = async () => {
-    if (!selectedClusterId || !newStation.name.trim()) {
-      toast.error("Tên sân không được để trống.");
-      return;
-    }
+    if (!ok) return;
     try {
-      await createCourtStation({
-        clusterId: selectedClusterId,
-        body: {
-          name: newStation.name.trim(),
-          order: stations.length + 1,
-          status: newStation.status,
-          isActive: newStation.isActive,
-        },
-      }).unwrap();
-      setNewStation(EMPTY_STATION);
-      toast.success("Đã thêm sân vật lý.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Thêm sân thất bại.");
+      await deleteCourtCluster(selectedClusterId).unwrap();
+      toast.success("Đã xoá cụm sân");
+      setSelectedClusterId("");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xoá được cụm sân"));
     }
   };
 
-  const saveStation = async (station) => {
-    const stationId = sid(station?._id);
-    const draft = stationDrafts[stationId];
-    if (!draft?.name?.trim()) {
-      toast.error("Tên sân không được để trống.");
-      return;
-    }
-    try {
+  const saveStation = async (body) => {
+    const editing = dialog.item;
+    if (editing) {
       await updateCourtStation({
         clusterId: selectedClusterId,
-        stationId,
-        body: {
-          name: draft.name.trim(),
-          status: draft.status,
-          isActive: draft.isActive,
-        },
+        stationId: sid(editing),
+        body,
       }).unwrap();
-      toast.success("Đã lưu thông tin sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Lưu sân thất bại.");
+      toast.success("Đã lưu sân");
+      return;
     }
+    await createCourtStation({
+      clusterId: selectedClusterId,
+      body: { ...body, order: orderedStations.length + 1 },
+    }).unwrap();
+    toast.success("Đã thêm sân");
   };
-
-  const removeStation = async (stationId) => {
-    openConfirmDialog({
-      title: "Xóa sân vật lý",
-      description: "Bạn có chắc muốn xóa sân vật lý này không?",
-      confirmText: "Xóa sân",
-      onConfirm: async () => {
-        await deleteCourtStation({ clusterId: selectedClusterId, stationId }).unwrap();
-        toast.success("Đã xóa sân vật lý.");
-      },
+  const removeStation = async (station) => {
+    const ok = await confirmDialog({
+      title: `Xoá ${station.name}?`,
+      text: "Xoá rồi không khôi phục được. Nếu chỉ tạm nghỉ, hãy tắt sân hoặc chuyển sang Bảo trì.",
+      confirm: "Xoá sân",
+      danger: true,
     });
-  };
-
-  const assignToStation = async (stationId) => {
-    const selectedMatch = stationSelections[stationId];
-    if (!selectedMatch?._id) {
-      toast.error("Hãy chọn trận trước khi gán.");
-      return;
-    }
+    if (!ok) return;
     try {
-      await assignMatchToCourtStation({
-        stationId,
-        matchId: selectedMatch._id,
+      await deleteCourtStation({
+        clusterId: selectedClusterId,
+        stationId: sid(station),
       }).unwrap();
-      toast.success("Đã gán trận cho sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Gán trận thất bại.");
+      toast.success("Đã xoá sân");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xoá được sân"));
     }
   };
-
-  const clearStation = async (stationId) => {
+  const assignMatch = async (matchId) => {
+    await assignMatchToCourtStation({ stationId: sid(dialog.item), matchId }).unwrap();
+    toast.success("Đã gán trận vào sân");
+  };
+  const freeStation = async (station) => {
+    const ok = await confirmDialog({
+      title: `Giải phóng ${station.name}?`,
+      text: `Trận ${matchCodeOf(station.currentMatch)} (${matchTeams(
+        station.currentMatch
+      )}) được gỡ khỏi sân. Trận không bị xoá.`,
+      confirm: "Giải phóng sân",
+    });
+    if (!ok) return;
     try {
-      await freeCourtStation(stationId).unwrap();
-      toast.success("Đã giải phóng sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Giải phóng sân thất bại.");
+      await freeCourtStation(sid(station)).unwrap();
+      toast.success("Đã giải phóng sân");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa giải phóng được sân"));
     }
   };
 
-  const handleAddReferee = async () => {
-    if (!selectedClusterId) return;
-    const phone = refereePhone.trim();
-    if (!phone) {
-      toast.error("Hãy nhập số điện thoại trọng tài.");
-      return;
-    }
-    try {
-      await addClusterReferee({ clusterId: selectedClusterId, phone }).unwrap();
-      setRefereePhone("");
-      toast.success("Đã thêm trọng tài cụm sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Thêm trọng tài thất bại.");
-    }
-  };
+  let list;
+  if (clustersError) {
+    list = (
+      <div className="kit-card-body">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetchClusters}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được danh sách cụm sân. {errorText(clustersError, "")}
+        </Alert>
+      </div>
+    );
+  } else if (clustersLoading) list = <Loading />;
+  else if (!clusters.length) {
+    list = (
+      <Empty
+        icon="grid_view"
+        title="Chưa có cụm sân nào"
+        text="Thêm cụm sân đầu tiên, sau đó chọn cụm này trong phần Thông tin của giải."
+      />
+    );
+  } else {
+    list = (
+      <SortableList items={orderedClusters} onDragEnd={handleClusterSortEnd}>
+        {orderedClusters.map((c) => (
+          <SortableRow
+            key={sid(c)}
+            id={sid(c)}
+            label={c.name}
+            className="al-cluster"
+            data-on={sid(c) === selectedClusterId || undefined}
+          >
+            <button
+              type="button"
+              aria-current={sid(c) === selectedClusterId || undefined}
+              onClick={() => setSelectedClusterId(sid(c))}
+            >
+              <span className="kit-item-name">{c.name}</span>
+              <span className="kit-sub">{c.venueName || "Chưa có địa điểm"}</span>
+            </button>
+            {c.isActive === false ? <Tag>Đã tắt</Tag> : null}
+          </SortableRow>
+        ))}
+      </SortableList>
+    );
+  }
 
-  const handleRemoveReferee = async (userId) => {
-    if (!selectedClusterId || !userId) return;
-    try {
-      await removeClusterReferee({ clusterId: selectedClusterId, userId }).unwrap();
-      toast.success("Đã xóa trọng tài khỏi cụm sân.");
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Xóa trọng tài thất bại.");
-    }
-  };
-
-  const openRefereeQr = async () => {
-    if (!selectedClusterId) return;
-    try {
-      const data = await fetchClusterRefereeQr(selectedClusterId).unwrap();
-      setRefereeQrDialog({ open: true, data });
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Lấy mã QR trọng tài thất bại.");
-    }
-  };
-
-  const closeRefereeQr = () => setRefereeQrDialog({ open: false, data: null });
-
-  const copyToClipboard = async (text) => {
-    try {
-      await navigator.clipboard.writeText(text || "");
-      toast.success("Đã sao chép.");
-    } catch (error) {
-      toast.error("Không sao chép được.");
-    }
-  };
+  let courts;
+  if (runtimeError) {
+    courts = (
+      <div className="kit-card-body">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetchRuntime}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được các sân của cụm. {errorText(runtimeError, "")}
+        </Alert>
+      </div>
+    );
+  } else if (!runtime) courts = <Loading />;
+  else if (!orderedStations.length) {
+    courts = (
+      <Empty icon="sports_tennis" title="Cụm này chưa có sân" text="Thêm sân để gán trận vào." />
+    );
+  } else {
+    courts = (
+      <SortableList items={orderedStations} onDragEnd={handleStationSortEnd}>
+        {orderedStations.map((s) => (
+          <SortableRow key={sid(s)} id={sid(s)} label={s.name} className="al-station">
+            <div>
+              <span className="kit-item-name">{s.name}</span>
+              <div className="kit-sub">{s.code}</div>
+            </div>
+            <div>
+              <div className="kit-row">
+                <StatusTag map={STATION_STATUS} value={s.status || "idle"} />
+                {s.isActive === false ? <Tag>Đã tắt</Tag> : null}
+              </div>
+              {s.currentMatch ? (
+                <div className="al-match">
+                  <strong>{matchCodeOf(s.currentMatch)}</strong> {matchTeams(s.currentMatch)}
+                  <div className="kit-sub">{s.currentMatch.tournament?.name || "Chưa rõ giải"}</div>
+                </div>
+              ) : (
+                <div className="kit-sub al-match">Chưa có trận</div>
+              )}
+            </div>
+            <div className="kit-row">
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setDialog({ type: "assign", item: s })}
+              >
+                {s.currentMatch ? "Đổi trận" : "Gán trận"}
+              </Button>
+              <MoreMenu
+                items={[
+                  {
+                    label: "Giải phóng sân",
+                    icon: "logout",
+                    disabled: !s.currentMatch || isFreeingStation,
+                    hint: s.currentMatch ? undefined : "Sân chưa có trận",
+                    onClick: () => freeStation(s),
+                  },
+                  {
+                    label: "Sửa sân",
+                    icon: "edit",
+                    onClick: () => setDialog({ type: "station", item: s }),
+                  },
+                  "-",
+                  {
+                    label: "Xoá sân",
+                    icon: "delete",
+                    danger: true,
+                    onClick: () => removeStation(s),
+                  },
+                ]}
+              />
+            </div>
+          </SortableRow>
+        ))}
+      </SortableList>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          justifyContent="space-between"
-          alignItems={{ xs: "flex-start", md: "center" }}
-          spacing={2}
-          mb={3}
-        >
-          <Box>
-            <Typography variant="h4" fontWeight={700}>
-              Cụm sân live
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Quản lý cụm sân dùng chung nhiều giải và sắp xếp bằng kéo thả.
-            </Typography>
-          </Box>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Chip
-              size="small"
-              color={socketConnected ? "success" : "default"}
-              label={socketConnected ? "Socket đang kết nối" : "Socket chưa kết nối"}
-            />
+      <PageTop
+        desc="Một cụm sân có thể dùng chung cho nhiều giải. Kéo biểu tượng chấm ở đầu dòng để đổi thứ tự."
+        actions={
+          <>
+            {socketConnected ? null : (
+              <Tag tone="warn" title="Trận và trạng thái sân không tự đổi, bấm Tải lại để cập nhật">
+                Mất cập nhật trực tiếp
+              </Tag>
+            )}
             <Button
               variant="outlined"
-              startIcon={<RefreshRoundedIcon />}
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
               onClick={refreshAll}
               disabled={isClustersFetching || isRuntimeFetching}
             >
               Tải lại
             </Button>
-          </Stack>
-        </Stack>
-
-        <Grid container spacing={3}>
-          <Grid item xs={12} lg={4}>
-            <Stack spacing={3}>
-              <Card sx={{ p: 3, borderRadius: 3 }}>
-                <Typography variant="h6" fontWeight={700} mb={2}>
-                  Tạo cụm sân mới
-                </Typography>
-                <Stack spacing={2}>
-                  <TextField
-                    label="Tên cụm"
-                    value={newCluster.name}
-                    onChange={(e) => setNewCluster((prev) => ({ ...prev, name: e.target.value }))}
-                    fullWidth
-                  />
-                  <TextField
-                    label="Địa điểm"
-                    value={newCluster.venueName}
-                    onChange={(e) =>
-                      setNewCluster((prev) => ({ ...prev, venueName: e.target.value }))
-                    }
-                    fullWidth
-                  />
-                  <Alert severity="info">Thứ tự cụm được sắp bằng kéo thả trong danh sách.</Alert>
-                  <TextField
-                    label="Mô tả"
-                    value={newCluster.description}
-                    onChange={(e) =>
-                      setNewCluster((prev) => ({ ...prev, description: e.target.value }))
-                    }
-                    multiline
-                    minRows={2}
-                    fullWidth
-                  />
-                  <Stack direction="row" alignItems="center" justifyContent="space-between">
-                    <Typography variant="body2" fontWeight={600}>
-                      Bật cụm
-                    </Typography>
-                    <Switch
-                      checked={newCluster.isActive}
-                      onChange={(e) =>
-                        setNewCluster((prev) => ({ ...prev, isActive: e.target.checked }))
-                      }
-                    />
-                  </Stack>
-                  <Button
-                    variant="contained"
-                    startIcon={<AddRoundedIcon />}
-                    onClick={handleCreateCluster}
-                    disabled={isCreatingCluster}
-                  >
-                    Tạo cụm
-                  </Button>
-                </Stack>
-              </Card>
-
-              <Card sx={{ p: 2.5, borderRadius: 3 }}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
-                  <Typography variant="h6" fontWeight={700}>
-                    Danh sách cụm
-                  </Typography>
-                  <Chip label={`${clusters.length} cụm`} size="small" />
-                </Stack>
-                <Stack spacing={1.5}>
-                  <DndContext
-                    sensors={sensors}
-                    collisionDetection={closestCenter}
-                    onDragEnd={handleClusterSortEnd}
-                  >
-                    <SortableContext
-                      items={orderedClusters.map((cluster) => sid(cluster?._id))}
-                      strategy={verticalListSortingStrategy}
-                    >
-                      {orderedClusters.map((cluster) => {
-                        const clusterId = sid(cluster?._id);
-                        const isActive = clusterId === sid(selectedClusterId);
-                        return (
-                          <SortableItem key={clusterId} id={clusterId}>
-                            {({ attributes, listeners }) => (
-                              <Paper
-                                variant="outlined"
-                                onClick={() => setSelectedClusterId(clusterId)}
-                                sx={{
-                                  p: 2,
-                                  cursor: "pointer",
-                                  borderRadius: 2.5,
-                                  borderColor: isActive ? "primary.main" : "divider",
-                                  bgcolor: isActive ? "rgba(37,99,235,0.05)" : "background.paper",
-                                }}
-                              >
-                                <Stack
-                                  direction="row"
-                                  justifyContent="space-between"
-                                  alignItems="flex-start"
-                                >
-                                  <Box>
-                                    <Typography variant="h5" fontWeight={700} mb={0.5}>
-                                      {cluster?.name}
-                                    </Typography>
-                                    <Typography variant="body2" color="text.secondary">
-                                      {cluster?.venueName || "Chưa có địa điểm"}
-                                    </Typography>
-                                  </Box>
-                                  <Stack spacing={1} alignItems="flex-end">
-                                    <Chip
-                                      size="small"
-                                      color={cluster?.isActive !== false ? "success" : "default"}
-                                      label={cluster?.isActive !== false ? "Đang bật" : "Đang tắt"}
-                                    />
-                                    <Box
-                                      {...attributes}
-                                      {...listeners}
-                                      onClick={(e) => e.stopPropagation()}
-                                      sx={{
-                                        display: "inline-flex",
-                                        cursor: "grab",
-                                        color: "text.secondary",
-                                      }}
-                                    >
-                                      <DragIndicatorRoundedIcon fontSize="small" />
-                                    </Box>
-                                  </Stack>
-                                </Stack>
-                              </Paper>
-                            )}
-                          </SortableItem>
-                        );
-                      })}
-                    </SortableContext>
-                  </DndContext>
-                  {!clusters.length && <Alert severity="info">Chưa có cụm sân nào.</Alert>}
-                </Stack>
-              </Card>
-            </Stack>
-          </Grid>
-          <Grid item xs={12} lg={8}>
-            <Stack spacing={3}>
-              <Card sx={{ p: 3, borderRadius: 3 }}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  spacing={2}
-                  mb={2.5}
-                >
-                  <Box>
-                    <Typography variant="h5" fontWeight={700}>
-                      {selectedCluster?.name || "Chọn cụm sân"}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {selectedCluster?.venueName || "Chưa có địa điểm"}
-                    </Typography>
-                  </Box>
-                  {selectedCluster && (
-                    <Chip
-                      size="small"
-                      color={selectedCluster?.isActive !== false ? "success" : "default"}
-                      label={selectedCluster?.isActive !== false ? "Cụm đang bật" : "Cụm đang tắt"}
-                    />
+            <Button
+              variant="contained"
+              startIcon={<Icon>add</Icon>}
+              onClick={() => setDialog({ type: "cluster" })}
+            >
+              Thêm cụm sân
+            </Button>
+          </>
+        }
+      />
+      <div className="al-clusters">
+        <Section
+          flush
+          title={clusters.length ? `${clusters.length} cụm sân` : "Cụm sân"}
+          className="al-cluster-list"
+        >
+          {list}
+        </Section>
+        {cluster ? (
+          <div className="kit-stack">
+            <Section
+              title={cluster.name}
+              desc={cluster.venueName || "Chưa có địa điểm"}
+              actions={
+                <>
+                  {cluster.isActive === false ? (
+                    <Tag>Đã tắt</Tag>
+                  ) : (
+                    <Tag tone="good">Đang dùng</Tag>
                   )}
-                </Stack>
-
-                {selectedCluster ? (
-                  <Grid container spacing={2}>
-                    <Grid item xs={12} md={7}>
-                      <TextField
-                        label="Tên cụm"
-                        fullWidth
-                        value={clusterForm.name}
-                        onChange={(e) =>
-                          setClusterForm((prev) => ({ ...prev, name: e.target.value }))
-                        }
-                      />
-                    </Grid>
-                    <Grid item xs={12} md={5}>
-                      <TextField
-                        label="Địa điểm"
-                        fullWidth
-                        value={clusterForm.venueName}
-                        onChange={(e) =>
-                          setClusterForm((prev) => ({ ...prev, venueName: e.target.value }))
-                        }
-                      />
-                    </Grid>
-                    <Grid item xs={12}>
-                      <TextField
-                        label="Mô tả"
-                        fullWidth
-                        multiline
-                        minRows={2}
-                        value={clusterForm.description}
-                        onChange={(e) =>
-                          setClusterForm((prev) => ({ ...prev, description: e.target.value }))
-                        }
-                      />
-                    </Grid>
-                    <Grid item xs={12}>
-                      <TextField
-                        label="Ghi chú"
-                        fullWidth
-                        multiline
-                        minRows={2}
-                        value={clusterForm.notes}
-                        onChange={(e) =>
-                          setClusterForm((prev) => ({ ...prev, notes: e.target.value }))
-                        }
-                      />
-                    </Grid>
-                    <Grid item xs={12}>
-                      <Stack direction="row" alignItems="center" justifyContent="space-between">
-                        <Typography variant="body2" fontWeight={600}>
-                          Bật cụm
-                        </Typography>
-                        <Switch
-                          checked={clusterForm.isActive}
-                          onChange={(e) =>
-                            setClusterForm((prev) => ({ ...prev, isActive: e.target.checked }))
-                          }
-                        />
-                      </Stack>
-                    </Grid>
-                    <Grid item xs={12}>
-                      <Stack direction="row" spacing={1.5}>
-                        <Button
-                          variant="contained"
-                          startIcon={<SaveRoundedIcon />}
-                          onClick={handleSaveCluster}
-                          disabled={isUpdatingCluster}
-                        >
-                          Lưu cụm
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          color="error"
-                          startIcon={<DeleteOutlineRoundedIcon />}
-                          onClick={handleDeleteCluster}
-                          disabled={isDeletingCluster}
-                        >
-                          Xóa cụm
-                        </Button>
-                      </Stack>
-                    </Grid>
-                  </Grid>
-                ) : (
-                  <Alert severity="info">Hãy chọn một cụm sân ở cột bên trái.</Alert>
-                )}
-              </Card>
-
-              <Card sx={{ p: 3, borderRadius: 3 }}>
-                <Typography variant="h6" fontWeight={700} mb={2}>
-                  Giải được phép dùng cụm này
-                </Typography>
-                {allowedTournaments.length ? (
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {allowedTournaments.map((item) => (
-                      <Chip
-                        key={sid(item?._id)}
-                        label={item?.name}
-                        color="primary"
-                        variant="outlined"
-                      />
-                    ))}
-                  </Stack>
-                ) : (
-                  <Alert severity="info">Chưa có giải nào map vào cụm sân này.</Alert>
-                )}
-              </Card>
-
-              <Card sx={{ p: 3, borderRadius: 3 }}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  spacing={2}
-                  mb={2}
-                >
-                  <Box>
-                    <Typography variant="h6" fontWeight={700}>
-                      Trọng tài cụm sân
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Trọng tài được thêm ở đây có thể chấm mọi sân trong cụm.
-                    </Typography>
-                  </Box>
                   <Button
                     variant="outlined"
-                    startIcon={<QrCode2RoundedIcon />}
-                    onClick={openRefereeQr}
-                    disabled={!selectedClusterId || isQrFetching}
+                    color="inherit"
+                    onClick={() => setDialog({ type: "cluster", item: cluster })}
                   >
-                    Mã QR trọng tài cụm
+                    Sửa
                   </Button>
-                </Stack>
-
-                {selectedCluster ? (
-                  <Stack spacing={2}>
-                    <Stack
-                      direction={{ xs: "column", sm: "row" }}
-                      spacing={1.5}
-                      alignItems={{ xs: "stretch", sm: "flex-start" }}
-                    >
-                      <TextField
-                        label="Số điện thoại trọng tài"
-                        fullWidth
-                        value={refereePhone}
-                        onChange={(e) => setRefereePhone(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleAddReferee();
-                        }}
-                      />
-                      <Button
-                        variant="contained"
-                        startIcon={<AddRoundedIcon />}
-                        onClick={handleAddReferee}
-                        disabled={isAddingReferee}
-                        sx={{ whiteSpace: "nowrap" }}
-                      >
-                        Thêm
-                      </Button>
-                    </Stack>
-
-                    {clusterReferees.length ? (
-                      <Stack spacing={1}>
-                        {clusterReferees.map((referee) => (
-                          <Paper
-                            key={sid(referee?._id)}
-                            variant="outlined"
-                            sx={{ p: 1.5, borderRadius: 2 }}
-                          >
-                            <Stack
-                              direction="row"
-                              justifyContent="space-between"
-                              alignItems="center"
-                              spacing={1.5}
-                            >
-                              <Box>
-                                <Typography variant="body2" fontWeight={700}>
-                                  {referee?.name ||
-                                    referee?.fullName ||
-                                    referee?.nickname ||
-                                    "Trọng tài"}
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary">
-                                  {[referee?.nickname, referee?.phone || referee?.email]
-                                    .filter(Boolean)
-                                    .join(" · ") || "Chưa có thông tin liên hệ"}
-                                </Typography>
-                              </Box>
-                              <IconButton
-                                size="small"
-                                color="error"
-                                onClick={() => handleRemoveReferee(sid(referee?._id))}
-                                disabled={isRemovingReferee}
-                              >
-                                <CloseRoundedIcon fontSize="small" />
-                              </IconButton>
-                            </Stack>
-                          </Paper>
-                        ))}
-                      </Stack>
-                    ) : (
-                      <Alert severity="info">
-                        {isRefereesFetching
-                          ? "Đang tải danh sách trọng tài..."
-                          : "Cụm này chưa có trọng tài nào."}
-                      </Alert>
-                    )}
-                  </Stack>
-                ) : (
-                  <Alert severity="info">Hãy chọn một cụm sân ở cột bên trái.</Alert>
-                )}
-              </Card>
-
-              <Card sx={{ p: 3, borderRadius: 3 }}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  spacing={2}
-                  mb={2}
-                >
-                  <Box>
-                    <Typography variant="h5" fontWeight={700}>
-                      Sân vật lý
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Mã sân tự sinh từ tên sân. Kéo thả để đổi vị trí sân.
-                    </Typography>
-                  </Box>
-                  <Chip label={`${stations.length} sân`} size="small" />
-                </Stack>
-
-                <Paper
+                  <MoreMenu
+                    items={[
+                      {
+                        label: "Xoá cụm sân",
+                        icon: "delete",
+                        danger: true,
+                        onClick: removeCluster,
+                      },
+                    ]}
+                  />
+                </>
+              }
+            >
+              <Facts
+                rows={[
+                  [
+                    "Giải đang dùng cụm này",
+                    tournaments.length
+                      ? tournaments.map((t) => t.name).join(", ")
+                      : "Chưa có giải nào. Chọn cụm sân ở phần Thông tin của giải.",
+                  ],
+                  cluster.description ? ["Mô tả", cluster.description] : null,
+                  cluster.notes ? ["Ghi chú", cluster.notes] : null,
+                ]}
+              />
+            </Section>
+            <Section
+              flush
+              title={orderedStations.length ? `${orderedStations.length} sân` : "Sân trong cụm"}
+              actions={
+                <Button
                   variant="outlined"
-                  sx={{
-                    p: 2,
-                    mb: 3,
-                    borderRadius: 2.5,
-                    borderStyle: "dashed",
-                    borderColor: "primary.main",
-                    bgcolor: "rgba(37,99,235,0.03)",
-                  }}
+                  startIcon={<Icon>add</Icon>}
+                  onClick={() => setDialog({ type: "station" })}
                 >
-                  <Typography variant="subtitle1" fontWeight={700} mb={2}>
-                    Thêm sân mới
-                  </Typography>
-                  <Grid container spacing={2} alignItems="center">
-                    <Grid item xs={12} md={5}>
-                      <TextField
-                        label="Tên sân"
-                        fullWidth
-                        value={newStation.name}
-                        onChange={(e) =>
-                          setNewStation((prev) => ({ ...prev, name: e.target.value }))
-                        }
-                      />
-                    </Grid>
-                    <Grid item xs={12} md={3}>
-                      <TextField
-                        label="Mã sân"
-                        fullWidth
-                        value={newStationCodePreview}
-                        InputProps={{ readOnly: true }}
-                        helperText="Tự sinh theo tên sân"
-                      />
-                    </Grid>
-                    <Grid item xs={12} md={2}>
-                      <TextField
-                        select
-                        label="Trạng thái"
-                        fullWidth
-                        value={newStation.status}
-                        onChange={(e) =>
-                          setNewStation((prev) => ({ ...prev, status: e.target.value }))
-                        }
-                      >
-                        {STATION_STATUS_OPTIONS.map((item) => (
-                          <MenuItem key={item.value} value={item.value}>
-                            {item.label}
-                          </MenuItem>
-                        ))}
-                      </TextField>
-                    </Grid>
-                    <Grid item xs={12} md={2}>
-                      <Stack alignItems="center">
-                        <Typography variant="caption" color="text.secondary">
-                          Bật
-                        </Typography>
-                        <Switch
-                          checked={newStation.isActive}
-                          onChange={(e) =>
-                            setNewStation((prev) => ({ ...prev, isActive: e.target.checked }))
-                          }
-                        />
-                      </Stack>
-                    </Grid>
-                    <Grid item xs={12}>
-                      <Button
-                        variant="contained"
-                        startIcon={<AddRoundedIcon />}
-                        onClick={createNewStation}
-                        disabled={!selectedClusterId || isCreatingStation}
-                      >
-                        Thêm sân
-                      </Button>
-                    </Grid>
-                  </Grid>
-                </Paper>
-
-                <Stack spacing={2}>
-                  <DndContext
-                    sensors={sensors}
-                    collisionDetection={closestCenter}
-                    onDragEnd={handleStationSortEnd}
-                  >
-                    <SortableContext
-                      items={orderedStations.map((station) => sid(station?._id))}
-                      strategy={verticalListSortingStrategy}
-                    >
-                      {orderedStations.map((station) => {
-                        const stationId = sid(station?._id);
-                        const draft = stationDrafts[stationId] || buildStationDraft(station);
-                        const statusMeta = getStationStatusMeta(draft.status);
-                        const selectedMatch = stationSelections[stationId] || null;
-                        const matchOptions =
-                          station?.currentMatch &&
-                          !availableMatches.some(
-                            (item) => sid(item?._id) === sid(station.currentMatch?._id)
-                          )
-                            ? [station.currentMatch, ...availableMatches]
-                            : availableMatches;
-
-                        return (
-                          <SortableItem key={stationId} id={stationId}>
-                            {({ attributes, listeners }) => (
-                              <Paper
-                                variant="outlined"
-                                sx={{
-                                  p: 2,
-                                  borderRadius: 2.5,
-                                  borderLeft: "4px solid",
-                                  borderLeftColor:
-                                    station?.isActive !== false ? "primary.main" : "divider",
-                                }}
-                              >
-                                <Stack
-                                  direction={{ xs: "column", md: "row" }}
-                                  justifyContent="space-between"
-                                  alignItems={{ xs: "flex-start", md: "center" }}
-                                  spacing={1.5}
-                                  mb={2}
-                                >
-                                  <Box>
-                                    <Typography variant="h6" fontWeight={700}>
-                                      {station?.name}
-                                    </Typography>
-                                    <Typography variant="body2" color="text.secondary">
-                                      {station?.code}
-                                    </Typography>
-                                  </Box>
-                                  <Stack
-                                    direction="row"
-                                    spacing={1}
-                                    alignItems="center"
-                                    flexWrap="wrap"
-                                    useFlexGap
-                                  >
-                                    <Chip
-                                      label={statusMeta.label}
-                                      size="small"
-                                      color={statusMeta.color}
-                                    />
-                                    <Chip
-                                      label={station?.isActive !== false ? "Đang bật" : "Đang tắt"}
-                                      size="small"
-                                      color={station?.isActive !== false ? "success" : "default"}
-                                      variant="outlined"
-                                    />
-                                    <Box
-                                      {...attributes}
-                                      {...listeners}
-                                      sx={{
-                                        display: "inline-flex",
-                                        cursor: "grab",
-                                        color: "text.secondary",
-                                      }}
-                                    >
-                                      <DragIndicatorRoundedIcon fontSize="small" />
-                                    </Box>
-                                  </Stack>
-                                </Stack>
-
-                                <Grid container spacing={2} alignItems="flex-start">
-                                  <Grid item xs={12} md={5}>
-                                    <TextField
-                                      label="Tên sân"
-                                      fullWidth
-                                      value={draft.name}
-                                      onChange={(e) =>
-                                        setStationDrafts((prev) => ({
-                                          ...prev,
-                                          [stationId]: { ...draft, name: e.target.value },
-                                        }))
-                                      }
-                                    />
-                                  </Grid>
-                                  <Grid item xs={12} md={3}>
-                                    <TextField
-                                      label="Mã sân"
-                                      fullWidth
-                                      value={buildStationCodePreview(draft.name)}
-                                      InputProps={{ readOnly: true }}
-                                      helperText="Tự sinh theo tên sân"
-                                    />
-                                  </Grid>
-                                  <Grid item xs={12} md={2}>
-                                    <TextField
-                                      select
-                                      label="Trạng thái"
-                                      fullWidth
-                                      value={draft.status}
-                                      onChange={(e) =>
-                                        setStationDrafts((prev) => ({
-                                          ...prev,
-                                          [stationId]: { ...draft, status: e.target.value },
-                                        }))
-                                      }
-                                    >
-                                      {STATION_STATUS_OPTIONS.map((item) => (
-                                        <MenuItem key={item.value} value={item.value}>
-                                          {item.label}
-                                        </MenuItem>
-                                      ))}
-                                    </TextField>
-                                  </Grid>
-                                  <Grid item xs={12} md={2}>
-                                    <Stack alignItems="center">
-                                      <Typography variant="caption" color="text.secondary">
-                                        Bật
-                                      </Typography>
-                                      <Switch
-                                        checked={draft.isActive}
-                                        onChange={(e) =>
-                                          setStationDrafts((prev) => ({
-                                            ...prev,
-                                            [stationId]: { ...draft, isActive: e.target.checked },
-                                          }))
-                                        }
-                                      />
-                                    </Stack>
-                                  </Grid>
-                                  <Grid item xs={12}>
-                                    <Stack direction="row" spacing={1.5} justifyContent="flex-end">
-                                      <Button
-                                        variant="contained"
-                                        startIcon={<SaveRoundedIcon />}
-                                        onClick={() => saveStation(station)}
-                                        disabled={isUpdatingStation}
-                                      >
-                                        Lưu sân
-                                      </Button>
-                                      <Button
-                                        variant="outlined"
-                                        color="error"
-                                        startIcon={<DeleteOutlineRoundedIcon />}
-                                        onClick={() => removeStation(stationId)}
-                                        disabled={isDeletingStation}
-                                      >
-                                        Xóa
-                                      </Button>
-                                    </Stack>
-                                  </Grid>
-                                  <Grid item xs={12}>
-                                    <Divider />
-                                  </Grid>
-                                  <Grid item xs={12} md={6}>
-                                    <Stack spacing={1}>
-                                      <Typography variant="subtitle2" fontWeight={700}>
-                                        Trận hiện tại
-                                      </Typography>
-                                      {station?.currentMatch ? (
-                                        <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-                                          <Typography variant="body2" fontWeight={700}>
-                                            {station?.currentMatch?.displayCode ||
-                                              station?.currentMatch?.code}
-                                          </Typography>
-                                          <Typography variant="body2">
-                                            {teamLine(station.currentMatch)}
-                                          </Typography>
-                                          <Typography variant="caption" color="text.secondary">
-                                            {station?.currentMatch?.tournament?.name ||
-                                              "Chưa rõ giải"}
-                                          </Typography>
-                                        </Paper>
-                                      ) : (
-                                        <Alert severity="info">Sân này hiện chưa gán trận.</Alert>
-                                      )}
-                                    </Stack>
-                                  </Grid>
-                                  <Grid item xs={12} md={6}>
-                                    <Stack spacing={1.5}>
-                                      <Typography variant="subtitle2" fontWeight={700}>
-                                        Gán hoặc đổi trận
-                                      </Typography>
-                                      <Autocomplete
-                                        options={matchOptions}
-                                        value={selectedMatch}
-                                        onChange={(_, value) =>
-                                          setStationSelections((prev) => ({
-                                            ...prev,
-                                            [stationId]: value,
-                                          }))
-                                        }
-                                        isOptionEqualToValue={(option, value) =>
-                                          sid(option?._id) === sid(value?._id)
-                                        }
-                                        getOptionLabel={buildMatchOptionLabel}
-                                        renderInput={(params) => (
-                                          <TextField
-                                            {...params}
-                                            label="Chọn trận"
-                                            placeholder="Tìm theo mã hoặc đội"
-                                          />
-                                        )}
-                                      />
-                                      <Stack direction="row" spacing={1.5}>
-                                        <Button
-                                          variant="contained"
-                                          onClick={() => assignToStation(stationId)}
-                                          disabled={isAssigningStation}
-                                        >
-                                          Gán trận
-                                        </Button>
-                                        <Button
-                                          variant="outlined"
-                                          color="warning"
-                                          onClick={() => clearStation(stationId)}
-                                          disabled={isFreeingStation || !station?.currentMatch}
-                                        >
-                                          Giải phóng sân
-                                        </Button>
-                                      </Stack>
-                                    </Stack>
-                                  </Grid>
-                                </Grid>
-                              </Paper>
-                            )}
-                          </SortableItem>
-                        );
-                      })}
-                    </SortableContext>
-                  </DndContext>
-                  {!stations.length && (
-                    <Alert severity="info">Cụm này chưa có sân vật lý nào.</Alert>
-                  )}
-                </Stack>
-              </Card>
-            </Stack>
-          </Grid>
-        </Grid>
-      </Box>
-
-      <Dialog open={refereeQrDialog.open} onClose={closeRefereeQr} maxWidth="sm" fullWidth>
-        <DialogTitle>Mã QR trọng tài cụm sân</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} mt={1}>
-            <Box>
-              <Typography variant="subtitle1" fontWeight={700}>
-                {refereeQrDialog.data?.clusterName || selectedCluster?.name || "Cụm sân"}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {refereeQrDialog.data?.venueName || selectedCluster?.venueName || "Chưa có địa điểm"}
-              </Typography>
-            </Box>
-            {refereeQrDialog.data?.qrPayload ? (
-              <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1 }}>
-                <Box sx={{ p: 1, bgcolor: "#fff", borderRadius: 2 }}>
-                  <QrSvg value={refereeQrDialog.data.qrPayload} size={200} />
-                </Box>
-                <Typography variant="caption" color="text.secondary" textAlign="center">
-                  Trọng tài mở app PickleTour → &quot;Quét QR trọng tài&quot; → quét mã này để
-                  được chấm mọi sân/trận trong cụm.
-                </Typography>
-              </Box>
-            ) : null}
-            <TextField
-              label="Liên kết tham gia (joinUrl)"
-              value={refereeQrDialog.data?.joinUrl || ""}
-              fullWidth
-              multiline
-              InputProps={{ readOnly: true }}
-            />
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => copyToClipboard(refereeQrDialog.data?.joinUrl)}
-              sx={{ alignSelf: "flex-start" }}
+                  Thêm sân
+                </Button>
+              }
             >
-              Sao chép liên kết
-            </Button>
-            <TextField
-              label="Chuỗi QR (qrPayload)"
-              value={refereeQrDialog.data?.qrPayload || ""}
-              fullWidth
-              InputProps={{ readOnly: true }}
-            />
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => copyToClipboard(refereeQrDialog.data?.qrPayload)}
-              sx={{ alignSelf: "flex-start" }}
-            >
-              Sao chép chuỗi QR
-            </Button>
-          </Stack>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 3 }}>
-          <Button onClick={closeRefereeQr}>Đóng</Button>
-        </DialogActions>
-      </Dialog>
+              {courts}
+            </Section>
+            <Referees key={selectedClusterId} clusterId={selectedClusterId} cluster={cluster} />
+          </div>
+        ) : null}
+      </div>
+      <Footer />
 
-      <Dialog open={confirmDialog.open} onClose={closeConfirmDialog} maxWidth="sm" fullWidth>
-        <DialogTitle>{confirmDialog.title}</DialogTitle>
-        <DialogContent>
-          <Typography variant="body1">{confirmDialog.description}</Typography>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 3 }}>
-          <Button onClick={closeConfirmDialog}>Hủy</Button>
-          <Button
-            variant="contained"
-            color={confirmDialog.confirmColor}
-            onClick={confirmDangerDialog}
-          >
-            {confirmDialog.confirmText}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {dialog?.type === "cluster" ? (
+        <ClusterDialog cluster={dialog.item} onSave={saveCluster} onClose={closeDialog} />
+      ) : null}
+      {dialog?.type === "station" ? (
+        <StationDialog station={dialog.item} onSave={saveStation} onClose={closeDialog} />
+      ) : null}
+      {dialog?.type === "assign" ? (
+        <AssignDialog
+          station={dialog.item}
+          matches={matches}
+          onSave={assignMatch}
+          onClose={closeDialog}
+        />
+      ) : null}
     </DashboardLayout>
   );
 }

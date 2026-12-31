@@ -1,30 +1,28 @@
 /* eslint-disable react/prop-types */
-// layouts/FeedManagerPage.jsx — Quản lý Bảng tin (posts + reports)
+// layouts/FeedManagerPage.jsx — Kiểm duyệt Bảng tin: báo cáo của người dùng và mọi bài viết
 import { useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
+import { Button } from "dreamspos/ui";
 import {
-  Box,
-  Card,
-  Chip,
-  IconButton,
-  MenuItem,
-  Select,
-  Stack,
-  Tab,
-  Tabs,
-  Tooltip,
-  Typography,
-  Button,
-  CircularProgress,
-} from "dreamspos/ui";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import PushPinIcon from "@mui/icons-material/PushPin";
-import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
-import GavelIcon from "@mui/icons-material/Gavel";
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  Section,
+  Segments,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+  promptDialog,
+} from "dreamspos/kit";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useAdminListFeedPostsQuery,
   useAdminPatchFeedPostMutation,
@@ -32,318 +30,373 @@ import {
   useAdminListFeedReportsQuery,
   useAdminResolveFeedReportMutation,
 } from "slices/feedAdminApiSlice";
+import { LoadError, LoadRows, Thumb, errorText } from "./noidung/parts";
 
 const REASON_LABEL = {
-  spam: "Spam",
+  spam: "Tin rác",
   harassment: "Quấy rối",
   hate: "Ngôn từ thù ghét",
   nudity: "Khiêu dâm",
   violence: "Bạo lực",
-  misinformation: "Sai lệch",
+  misinformation: "Sai sự thật",
   impersonation: "Mạo danh",
-  other: "Khác",
+  other: "Lý do khác",
 };
+const POST_FILTERS = [
+  { value: "all", label: "Chưa xoá" },
+  { value: "reported", label: "Bị báo cáo" },
+  { value: "hidden", label: "Đang ẩn" },
+  { value: "deleted", label: "Đã xoá" },
+];
+const REPORT_FILTERS = [
+  { value: "pending", label: "Chờ xử lý" },
+  { value: "actioned", label: "Đã xử lý" },
+  { value: "dismissed", label: "Đã bỏ qua" },
+];
+const authorName = (u) => u?.nickname || u?.name || "Không rõ tên";
 
-const fmtTime = (iso) => {
-  if (!iso) return "";
-  return new Date(iso).toLocaleString("vi-VN");
-};
-const authorName = (u) => u?.nickname || u?.name || "N/A";
+function Media({ list }) {
+  const videos = list.slice(0, 4).filter((m) => m.type !== "image").length;
+  return (
+    <div className="ct-tags" style={{ marginTop: 8 }}>
+      {list.slice(0, 4).map((m) =>
+        m.type === "image" ? (
+          <a key={m.url} href={m.url} target="_blank" rel="noopener noreferrer" title="Mở ảnh lớn">
+            <Thumb src={m.url} w={104} h={78} />
+          </a>
+        ) : null
+      )}
+      {videos ? <Tag>{videos} video</Tag> : null}
+      {list.length > 4 ? <span className="kit-sub">và {list.length - 4} tệp nữa</span> : null}
+    </div>
+  );
+}
 
-/* ─────────── POSTS TAB ─────────── */
-function PostsTab() {
+/* ─────────── Bài viết ─────────── */
+function PostsTab({ switcher }) {
   const [filter, setFilter] = useState("all");
   const [cursor, setCursor] = useState(null);
-  const { data, isFetching, refetch } = useAdminListFeedPostsQuery({
-    filter,
-    cursor,
-  });
-  const [patchPost] = useAdminPatchFeedPostMutation();
+  const { data, isFetching, error, refetch } = useAdminListFeedPostsQuery({ filter, cursor });
+  const [patchPost, { isLoading: patching }] = useAdminPatchFeedPostMutation();
   const [deletePost] = useAdminDeleteFeedPostMutation();
-
   const items = data?.items || [];
 
-  const handleHide = async (post) => {
-    await patchPost({ id: post._id, isHidden: !post.isHidden }).unwrap();
+  const patch = async (body, done) => {
+    try {
+      await patchPost(body).unwrap();
+      toast.success(done);
+    } catch (e) {
+      toast.error(errorText(e, "Chưa đổi được bài viết"));
+    }
   };
-  const handlePin = async (post) => {
-    await patchPost({ id: post._id, isPinned: !post.isPinned }).unwrap();
-  };
+  const handleHide = (post) =>
+    patch(
+      { id: post._id, isHidden: !post.isHidden },
+      post.isHidden ? "Bài đã hiện lại trên Bảng tin" : "Đã ẩn bài khỏi Bảng tin"
+    );
+  const handlePin = (post) =>
+    patch(
+      { id: post._id, isPinned: !post.isPinned },
+      post.isPinned ? "Đã bỏ ghim" : "Đã ghim bài lên đầu"
+    );
   const handleDelete = async (post) => {
-    if (!window.confirm(`Xoá cứng bài viết của ${authorName(post.author)}?`))
-      return;
-    await deletePost(post._id).unwrap();
+    const ok = await confirmDialog({
+      title: "Xoá hẳn bài viết này?",
+      text: `Bài của ${authorName(post.author)} sẽ mất và không khôi phục được. Muốn cất tạm thì chọn Ẩn bài.`,
+      items: [
+        `${fmtNumber(post.commentCount)} bình luận bị xoá theo`,
+        post.reportCount ? `${fmtNumber(post.reportCount)} báo cáo về bài bị xoá theo` : null,
+      ].filter(Boolean),
+      confirm: "Xoá hẳn",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deletePost(post._id).unwrap();
+      toast.success("Đã xoá bài viết");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xoá được bài viết"));
+    }
   };
 
+  let body;
+  if (error && !data) body = <LoadError what="bài viết" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows height={70} />;
+  else if (!items.length) {
+    body = <Empty icon="dynamic_feed" title="Không có bài viết nào trong mục này" />;
+  } else {
+    body = (
+      <ul className="kit-list" aria-busy={isFetching} style={{ opacity: isFetching ? 0.6 : 1 }}>
+        {items.map((p) => (
+          <li
+            key={p._id}
+            className="kit-item ct-row"
+            style={{ "--ct": "minmax(0, 1fr) auto", alignItems: "start" }}
+          >
+            <div>
+              <div className="kit-row">
+                <strong className="ct-strong">{authorName(p.author)}</strong>
+                <span className="kit-sub" title={fmtDateTime(p.createdAt)}>
+                  {fmtRelative(p.createdAt)}
+                </span>
+                {p.isPinned ? <Tag tone="info">Đang ghim</Tag> : null}
+                {p.isHidden ? <Tag tone="warn">Đang ẩn</Tag> : null}
+                {p.reportCount > 0 ? (
+                  <Tag tone="bad">{fmtNumber(p.reportCount)} báo cáo</Tag>
+                ) : null}
+              </div>
+              <div className="ct-text" style={{ marginTop: 6 }}>
+                {p.content || <span className="kit-sub">Bài không có chữ</span>}
+              </div>
+              {p.media?.length ? <Media list={p.media} /> : null}
+              <div className="ct-tags kit-sub">
+                <span>{fmtNumber(p.reactionCount)} cảm xúc,</span>
+                <span>{fmtNumber(p.commentCount)} bình luận</span>
+                {p.tags?.map((t) => (
+                  <span key={t}>#{t}</span>
+                ))}
+              </div>
+            </div>
+            <div className="ct-do">
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={patching}
+                startIcon={<Icon>{p.isHidden ? "visibility" : "visibility_off"}</Icon>}
+                onClick={() => handleHide(p)}
+              >
+                {p.isHidden ? "Hiện lại" : "Ẩn bài"}
+              </Button>
+              <MoreMenu
+                label={`Thao tác khác với bài của ${authorName(p.author)}`}
+                items={[
+                  {
+                    label: p.isPinned ? "Bỏ ghim" : "Ghim lên đầu Bảng tin",
+                    icon: "push_pin",
+                    disabled: patching,
+                    onClick: () => handlePin(p),
+                  },
+                  "-",
+                  {
+                    label: "Xoá hẳn",
+                    hint: "Mất cả bình luận, không khôi phục được",
+                    icon: "delete",
+                    danger: true,
+                    onClick: () => handleDelete(p),
+                  },
+                ]}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
-    <Box>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2 }}>
-        <Typography variant="body2">Lọc:</Typography>
-        <Select
-          size="small"
+    <>
+      <FilterBar end={<Reload onClick={refetch} />}>
+        {switcher}
+        <Pick
+          label="Xem bài"
           value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
+          onChange={(v) => {
+            setFilter(v);
             setCursor(null);
           }}
-        >
-          <MenuItem value="all">Tất cả (chưa xoá)</MenuItem>
-          <MenuItem value="reported">Bị báo cáo</MenuItem>
-          <MenuItem value="hidden">Đã ẩn</MenuItem>
-          <MenuItem value="deleted">Đã xoá</MenuItem>
-        </Select>
-        <Button size="small" onClick={() => refetch()}>
-          Làm mới
-        </Button>
-      </Stack>
-      {isFetching && !data && <CircularProgress />}
-      <Stack spacing={1.5}>
-        {items.length === 0 && !isFetching && (
-          <Typography color="text.secondary">Không có bài viết.</Typography>
-        )}
-        {items.map((p) => (
-          <Card key={p._id} sx={{ p: 2 }}>
-            <Stack direction="row" spacing={2}>
-              <Box flex={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography variant="subtitle2" fontWeight={700}>
-                    {authorName(p.author)}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {fmtTime(p.createdAt)}
-                  </Typography>
-                  {p.isPinned && (
-                    <Chip size="small" color="primary" label="Ghim" />
-                  )}
-                  {p.isHidden && (
-                    <Chip size="small" color="warning" label="Đã ẩn" />
-                  )}
-                  {p.reportCount > 0 && (
-                    <Chip
-                      size="small"
-                      color="error"
-                      label={`${p.reportCount} báo cáo`}
-                    />
-                  )}
-                </Stack>
-                <Typography sx={{ mt: 1, whiteSpace: "pre-wrap" }}>
-                  {p.content || "(không có nội dung)"}
-                </Typography>
-                {p.tags?.length > 0 && (
-                  <Stack direction="row" spacing={0.5} sx={{ mt: 1 }}>
-                    {p.tags.map((t) => (
-                      <Chip
-                        key={t}
-                        size="small"
-                        variant="outlined"
-                        label={`#${t}`}
-                      />
-                    ))}
-                  </Stack>
-                )}
-                {p.media?.length > 0 && (
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    sx={{ mt: 1, flexWrap: "wrap" }}
-                  >
-                    {p.media.slice(0, 4).map((m, i) =>
-                      m.type === "image" ? (
-                        <img
-                          key={i}
-                          src={m.url}
-                          alt=""
-                          style={{
-                            maxWidth: 120,
-                            maxHeight: 120,
-                            borderRadius: 8,
-                          }}
-                        />
-                      ) : (
-                        <Chip key={i} label="🎬 Video" variant="outlined" />
-                      )
-                    )}
-                  </Stack>
-                )}
-                <Stack
-                  direction="row"
-                  spacing={2}
-                  sx={{ mt: 1, color: "text.secondary", fontSize: 13 }}
-                >
-                  <span>{p.reactionCount || 0} 💬</span>
-                  <span>{p.commentCount || 0} cmt</span>
-                </Stack>
-              </Box>
-              <Stack spacing={0.5}>
-                <Tooltip title={p.isHidden ? "Bỏ ẩn" : "Ẩn khỏi feed"}>
-                  <IconButton onClick={() => handleHide(p)} size="small">
-                    {p.isHidden ? (
-                      <VisibilityIcon />
-                    ) : (
-                      <VisibilityOffIcon />
-                    )}
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title={p.isPinned ? "Bỏ ghim" : "Ghim"}>
-                  <IconButton onClick={() => handlePin(p)} size="small">
-                    {p.isPinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="Xoá cứng">
-                  <IconButton
-                    onClick={() => handleDelete(p)}
-                    size="small"
-                    color="error"
-                  >
-                    <DeleteOutlineIcon />
-                  </IconButton>
-                </Tooltip>
-              </Stack>
-            </Stack>
-          </Card>
-        ))}
-      </Stack>
-      {data?.hasMore && (
-        <Box textAlign="center" mt={2}>
-          <Button onClick={() => setCursor(data.nextCursor)}>Tải thêm</Button>
-        </Box>
-      )}
-    </Box>
+          options={POST_FILTERS}
+        />
+      </FilterBar>
+      <Section flush className="ct-flat">
+        {body}
+        {data?.hasMore || cursor ? (
+          <div className="kit-pager">
+            {cursor ? (
+              <Button variant="outlined" color="inherit" onClick={() => setCursor(null)}>
+                Về bài mới nhất
+              </Button>
+            ) : (
+              <span />
+            )}
+            {data?.hasMore ? (
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={isFetching}
+                onClick={() => setCursor(data.nextCursor)}
+              >
+                Xem các bài cũ hơn
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </Section>
+    </>
   );
 }
 
-/* ─────────── REPORTS TAB ─────────── */
-function ReportsTab() {
+function Reload({ onClick }) {
+  return (
+    <Button variant="outlined" color="inherit" startIcon={<Icon>refresh</Icon>} onClick={onClick}>
+      Tải lại
+    </Button>
+  );
+}
+
+/* ─────────── Báo cáo ─────────── */
+function ReportsTab({ switcher }) {
   const [status, setStatus] = useState("pending");
-  const { data, isFetching, refetch } = useAdminListFeedReportsQuery({
-    status,
-  });
-  const [resolve] = useAdminResolveFeedReportMutation();
+  const { data, isFetching, error, refetch } = useAdminListFeedReportsQuery({ status });
+  const [resolve, { isLoading: resolving }] = useAdminResolveFeedReportMutation();
   const items = data?.items || [];
 
-  const act = async (rid, action) => {
-    const note =
-      action === "dismiss" ? "" : window.prompt("Ghi chú (tuỳ chọn):") || "";
-    await resolve({ rid, action, note }).unwrap();
+  const act = async (r, action) => {
+    const what = r.targetType === "post" ? "bài viết" : "bình luận";
+    let note = "";
+    if (action !== "dismiss") {
+      const typed = await promptDialog({
+        title: action === "hide" ? `Ẩn ${what} bị báo cáo?` : `Xoá ${what} bị báo cáo?`,
+        text:
+          action === "hide"
+            ? `Người dùng không còn thấy ${what} này.`
+            : `${what === "bài viết" ? "Bài viết" : "Bình luận"} bị gỡ khỏi Bảng tin.`,
+        label: "Ghi chú xử lý (không bắt buộc)",
+        multiline: true,
+        confirm: action === "hide" ? `Ẩn ${what}` : `Xoá ${what}`,
+        danger: action === "delete",
+      });
+      if (typed === null) return;
+      note = typed;
+    }
+    try {
+      await resolve({ rid: r._id, action, note }).unwrap();
+      toast.success(
+        { dismiss: "Đã bỏ qua báo cáo", hide: `Đã ẩn ${what}`, delete: `Đã xoá ${what}` }[action]
+      );
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xử lý được báo cáo"));
+    }
   };
 
-  return (
-    <Box>
-      <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 2 }}>
-        <Typography variant="body2">Trạng thái:</Typography>
-        <Select
-          size="small"
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-        >
-          <MenuItem value="pending">Chờ xử lý</MenuItem>
-          <MenuItem value="actioned">Đã xử lý</MenuItem>
-          <MenuItem value="dismissed">Đã bỏ qua</MenuItem>
-        </Select>
-        <Button size="small" onClick={() => refetch()}>
-          Làm mới
-        </Button>
-      </Stack>
-      {isFetching && !data && <CircularProgress />}
-      <Stack spacing={1.5}>
-        {items.length === 0 && !isFetching && (
-          <Typography color="text.secondary">Không có báo cáo.</Typography>
-        )}
+  let body;
+  if (error && !data) body = <LoadError what="báo cáo" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows height={70} />;
+  else if (!items.length) {
+    body =
+      status === "pending" ? (
+        <Empty icon="task_alt" title="Không còn báo cáo nào chờ xử lý" />
+      ) : (
+        <Empty icon="flag" title="Chưa có báo cáo nào trong mục này" />
+      );
+  } else {
+    body = (
+      <ul className="kit-list" aria-busy={isFetching} style={{ opacity: isFetching ? 0.6 : 1 }}>
         {items.map((r) => (
-          <Card key={r._id} sx={{ p: 2 }}>
-            <Stack direction="row" spacing={2}>
-              <Box flex={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip
-                    size="small"
-                    color="error"
-                    icon={<GavelIcon />}
-                    label={REASON_LABEL[r.reason] || r.reason}
-                  />
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={r.targetType === "post" ? "Bài viết" : "Bình luận"}
-                  />
-                  <Typography variant="caption" color="text.secondary">
-                    {fmtTime(r.createdAt)} · reporter{" "}
-                    <strong>{authorName(r.reporter)}</strong>
-                  </Typography>
-                </Stack>
-                {r.note && (
-                  <Typography sx={{ mt: 0.5 }} variant="body2">
-                    “{r.note}”
-                  </Typography>
+          <li
+            key={r._id}
+            className="kit-item ct-row"
+            style={{ "--ct": "minmax(0, 1fr) auto", alignItems: "start" }}
+          >
+            <div>
+              <div className="kit-row">
+                <Tag tone="bad">{REASON_LABEL[r.reason] || r.reason}</Tag>
+                <Tag>{r.targetType === "post" ? "Bài viết" : "Bình luận"}</Tag>
+                <span className="kit-sub" title={fmtDateTime(r.createdAt)}>
+                  {authorName(r.reporter)} báo {fmtRelative(r.createdAt)}
+                </span>
+              </div>
+              {r.note ? (
+                <div className="ct-text" style={{ marginTop: 6 }}>
+                  Người báo viết: {r.note}
+                </div>
+              ) : null}
+              <div className="ct-text fd-quote">
+                {r.postId?.isHidden ? <Tag tone="warn">Đang ẩn</Tag> : null}{" "}
+                {r.postId?.content || (
+                  <span className="kit-sub">
+                    Không có chữ để hiện: nội dung đã mất hoặc báo cáo nhắm vào bình luận.
+                  </span>
                 )}
-                <Box
-                  sx={{
-                    mt: 1,
-                    p: 1.5,
-                    bgcolor: "action.hover",
-                    borderRadius: 2,
-                  }}
+              </div>
+            </div>
+            {status === "pending" ? (
+              <div className="ct-do">
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={resolving}
+                  onClick={() => act(r, "dismiss")}
                 >
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      whiteSpace: "pre-wrap",
-                      opacity: r.postId?.isHidden ? 0.5 : 1,
-                    }}
-                  >
-                    {r.postId?.content || "(target không còn nội dung hoặc là comment)"}
-                  </Typography>
-                </Box>
-              </Box>
-              {status === "pending" && (
-                <Stack spacing={0.5}>
-                  <Button size="small" onClick={() => act(r._id, "dismiss")}>
-                    Bỏ qua
-                  </Button>
-                  <Button
-                    size="small"
-                    color="warning"
-                    onClick={() => act(r._id, "hide")}
-                  >
-                    Ẩn
-                  </Button>
-                  <Button
-                    size="small"
-                    color="error"
-                    onClick={() => act(r._id, "delete")}
-                  >
-                    Xoá
-                  </Button>
-                </Stack>
-              )}
-            </Stack>
-          </Card>
+                  Bỏ qua
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={resolving}
+                  onClick={() => act(r, "hide")}
+                >
+                  Ẩn
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  disabled={resolving}
+                  onClick={() => act(r, "delete")}
+                >
+                  Xoá
+                </Button>
+              </div>
+            ) : null}
+          </li>
         ))}
-      </Stack>
-    </Box>
+      </ul>
+    );
+  }
+
+  return (
+    <>
+      <FilterBar end={<Reload onClick={refetch} />}>
+        {switcher}
+        <Pick label="Báo cáo" value={status} onChange={setStatus} options={REPORT_FILTERS} />
+      </FilterBar>
+      <Section flush className="ct-flat">
+        {body}
+      </Section>
+    </>
   );
 }
 
-/* ─────────── PAGE ─────────── */
 export default function FeedManagerPage() {
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState("posts");
+  const { data: waiting } = useAdminListFeedReportsQuery({ status: "pending" });
+  const n = waiting?.items?.length || 0;
+  const switcher = (
+    <Segments
+      label="Chọn mục"
+      value={tab}
+      onChange={setTab}
+      options={[
+        { value: "posts", label: "Bài viết" },
+        {
+          value: "reports",
+          label: "Báo cáo",
+          count: waiting ? `${n}${waiting.hasMore ? "+" : ""}` : undefined,
+        },
+      ]}
+    />
+  );
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: 3 }}>
-        <Typography variant="h4" fontWeight={700} sx={{ mb: 2 }}>
-          Quản lý Bảng tin
-        </Typography>
-        <Tabs
-          value={tab}
-          onChange={(e, v) => setTab(v)}
-          sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}
-        >
-          <Tab label="Bài viết" />
-          <Tab label="Báo cáo" />
-        </Tabs>
-        {tab === 0 && <PostsTab />}
-        {tab === 1 && <ReportsTab />}
-      </Box>
+      <PageTop desc="Ẩn, ghim hoặc xoá bài trên Bảng tin và xử lý báo cáo người dùng gửi." />
+      <div className="kit-stack">
+        {tab === "posts" ? <PostsTab switcher={switcher} /> : <ReportsTab switcher={switcher} />}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

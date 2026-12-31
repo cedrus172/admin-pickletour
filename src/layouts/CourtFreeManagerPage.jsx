@@ -1,43 +1,70 @@
+/* eslint-disable react/prop-types */
+// src/layouts/CourtFreeManagerPage.jsx — Gỡ trận hoặc gỡ điện thoại đang giữ sân, theo từng giải
 import { useDeferredValue, useMemo, useState } from "react";
-import PropTypes from "prop-types";
+import { toast } from "react-toastify";
+import Icon from "@mui/material/Icon";
+import { Button } from "dreamspos/ui";
 import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
-  Alert,
-  Box,
-  Button,
-  Card,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  FormControlLabel,
-  Grid,
-  Paper,
-  Stack,
-  Switch,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
-import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import LockOpenRoundedIcon from "@mui/icons-material/LockOpenRounded";
-import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import DeleteSweepRoundedIcon from "@mui/icons-material/DeleteSweepRounded";
+  Empty,
+  FilterBar,
+  PageTop,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  StatusTag,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import { toast } from "react-toastify";
+import Footer from "examples/Footer";
 import {
   useForceFreeCourtStationMutation,
   useForceReleaseCourtStationPresenceMutation,
   useGetCourtFreeManagerQuery,
 } from "slices/courtFreeManagerApiSlice";
+import { LoadError, LoadRows, errorText } from "./noidung/parts";
+
+const TOURNAMENT_STATUS = {
+  ongoing: { label: "Đang diễn ra", tone: "good" },
+  finished: { label: "Đã kết thúc", tone: "default" },
+  upcoming: { label: "Sắp diễn ra", tone: "info" },
+};
+const STATION_STATUS = {
+  live: { label: "Đang đấu", tone: "bad" },
+  assigned: { label: "Đã xếp trận", tone: "info" },
+  maintenance: { label: "Bảo trì", tone: "warn" },
+  idle: { label: "Rảnh", tone: "good" },
+};
+// Trạng thái màn hình app phát trực tiếp gửi lên
+const SCREEN = {
+  live: "đang phát trực tiếp",
+  connecting: "đang kết nối",
+  reconnecting: "đang kết nối lại",
+  starting_countdown: "sắp phát",
+  armed_waiting_for_court: "đang chờ sân",
+  armed_waiting_for_next_match: "đang chờ trận kế",
+  ending_live: "đang dừng phát",
+  ending_countdown: "sắp dừng phát",
+  preview: "đang xem trước hình",
+  waiting_for_court: "đang chờ sân",
+  waiting_for_next_match: "đang chờ trận kế",
+  idle: "đang để không",
+};
+const COLUMNS = "minmax(0, 0.9fr) minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 176px";
+
+const lower = (v) => String(v || "").trim().toLowerCase();
+const known = (map, v, fallback) => (map[lower(v)] ? lower(v) : fallback);
+const listOf = (v) => (Array.isArray(v) ? v : []);
+const isBusy = (s) => Boolean(s?.management?.canForceFree);
+const isHeld = (s) => Boolean(s?.management?.hasPresenceLock);
 
 function sid(value) {
   if (!value) return "";
-  if (typeof value === "string") return value;
   if (typeof value === "object" && value._id) return String(value._id);
   return String(value);
 }
@@ -52,47 +79,20 @@ function normalizeText(value) {
     .trim();
 }
 
-function formatDateTime(value) {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  if (!Number.isFinite(parsed.getTime())) return "—";
-  return parsed.toLocaleString("vi-VN", {
-    hour12: false,
-  });
-}
-
-function tournamentStatusMeta(status) {
-  const normalized = String(status || "").trim().toLowerCase();
-  if (normalized === "ongoing") return { label: "Đang diễn ra", color: "warning" };
-  if (normalized === "finished") return { label: "Đã kết thúc", color: "default" };
-  return { label: "Sắp diễn ra", color: "info" };
-}
-
-function stationStatusMeta(status) {
-  const normalized = String(status || "").trim().toLowerCase();
-  if (normalized === "live") return { label: "Đang live", color: "error" };
-  if (normalized === "assigned") return { label: "Đã gán", color: "info" };
-  if (normalized === "maintenance") return { label: "Bảo trì", color: "warning" };
-  return { label: "Rảnh", color: "success" };
-}
-
 function teamName(match, side) {
-  const sideKey = String(side || "A").toUpperCase() === "B" ? "B" : "A";
   return (
-    match?.[`team${sideKey}Name`] ||
-    match?.teams?.[sideKey]?.name ||
-    match?.[`pair${sideKey}`]?.displayName ||
-    match?.[`pair${sideKey}`]?.name ||
-    `Đội ${sideKey}`
+    match?.[`team${side}Name`] ||
+    match?.teams?.[side]?.name ||
+    match?.[`pair${side}`]?.displayName ||
+    match?.[`pair${side}`]?.name ||
+    `Đội ${side}`
   );
 }
+const teamLine = (match) => `${teamName(match, "A")} gặp ${teamName(match, "B")}`;
+const matchCode = (match) => match?.displayCode || match?.code || "";
 
-function teamLine(match) {
-  return `${teamName(match, "A")} vs ${teamName(match, "B")}`;
-}
-
-function buildStationSearchText(tournament, cluster, station) {
-  return normalizeText(
+const stationText = (tournament, cluster, station) =>
+  normalizeText(
     [
       tournament?.name,
       tournament?.code,
@@ -108,617 +108,359 @@ function buildStationSearchText(tournament, cluster, station) {
       station?.presence?.screenState,
     ].join(" ")
   );
+
+function filterTournaments(items, term, show) {
+  return items
+    .map((tournament) => {
+      const tournamentHit = term
+        ? normalizeText(
+            `${tournament?.name} ${tournament?.code} ${tournament?.location}`
+          ).includes(term)
+        : false;
+      const clusters = listOf(tournament?.clusters)
+        .map((cluster) => {
+          const clusterHit = term
+            ? normalizeText(`${cluster?.name} ${cluster?.venueName}`).includes(term)
+            : false;
+          const stations = listOf(cluster?.stations).filter((station) => {
+            if (show === "busy" && !isBusy(station)) return false;
+            if (show === "held" && !isHeld(station)) return false;
+            if (!term || tournamentHit || clusterHit) return true;
+            return stationText(tournament, cluster, station).includes(term);
+          });
+          if (!stations.length && (show || (!clusterHit && !tournamentHit))) return null;
+          return { ...cluster, stations };
+        })
+        .filter(Boolean);
+      if (!clusters.length && (show || !tournamentHit)) return null;
+      return { ...tournament, clusters };
+    })
+    .filter(Boolean);
 }
 
-function CourtStationCard({ station, onForceFree, onReleasePresence, busy }) {
-  const status = stationStatusMeta(station?.status);
-  const currentMatch = station?.currentMatch;
-  const presence = station?.presence;
-  const clusterName = station?.clusterName || "Cụm chưa rõ";
+function counts(stations) {
+  const busy = stations.filter(isBusy).length;
+  const held = stations.filter(isHeld).length;
+  return [
+    `${fmtNumber(stations.length)} sân`,
+    busy ? `${fmtNumber(busy)} đang bận` : "",
+    held ? `${fmtNumber(held)} có điện thoại giữ` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
+function MatchLine({ match, empty }) {
+  if (!match) return <div className="kit-sub">{empty}</div>;
   return (
-    <Paper
-      variant="outlined"
-      sx={{
-        p: 2,
-        borderRadius: 2.5,
-        borderLeft: "4px solid",
-        borderLeftColor: busy ? "warning.main" : "success.main",
-        height: "100%",
-      }}
-    >
-      <Stack direction="row" justifyContent="space-between" spacing={1.5} mb={1.5}>
-        <Box>
-          <Typography variant="h6" fontWeight={700}>
-            {station?.name || "Sân chưa rõ"}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ display: "none" }}>
-            {station?.nextQueuedMatch
-              ? `${station.nextQueuedMatch?.displayCode || station.nextQueuedMatch?.code || "Trận kế"} · ${teamLine(station.nextQueuedMatch)}`
-              : "Không có trận chờ"}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {station?.code || "—"} · {clusterName}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ display: "none" }}>
-            {station?.code || "—"} · {clusterName}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ display: "none" }}>
-            {station?.nextQueuedMatch
-              ? `${station.nextQueuedMatch?.displayCode || station.nextQueuedMatch?.code || "Tráº­n káº¿"} Â· ${teamLine(station.nextQueuedMatch)}`
-              : "KhÃ´ng cÃ³ tráº­n chá»"}
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ display: "none" }}>
-            {station?.code || "—"} · {clusterName}
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="flex-end">
-          <Chip size="small" label={status.label} color={status.color} />
-          {station?.management?.hasPresenceLock ? (
-            <Chip size="small" color="secondary" label="App đang giữ" />
-          ) : null}
-          {station?.queueCount ? (
-            <Chip size="small" variant="outlined" label={`Queue ${station.queueCount}`} />
-          ) : null}
-        </Stack>
-      </Stack>
-
-      <Stack spacing={1.25}>
-        <Box>
-          <Typography variant="caption" color="text.secondary" display="block">
-            Trận hiện tại
-          </Typography>
-          {currentMatch ? (
-            <>
-              <Typography variant="body2" fontWeight={700}>
-                {currentMatch?.displayCode || currentMatch?.code || "Trận hiện tại"}
-              </Typography>
-              <Typography variant="body2">{teamLine(currentMatch)}</Typography>
-              <Typography variant="body2" sx={{ display: "none" }}>
-                {currentMatch?.pairA?.name || "Đội A"} vs {currentMatch?.pairB?.name || "Đội B"}
-              </Typography>
-            </>
-          ) : (
-            <Typography variant="body2" color="text.secondary">
-              Không có trận đang gán
-            </Typography>
-          )}
-        </Box>
-
-        <Box>
-          <Typography variant="caption" color="text.secondary" display="block">
-            Giải / Queue tiếp theo
-          </Typography>
-          <Typography variant="body2">
-            {station?.currentTournament?.name || "Không có giải đang chiếm sân"}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {station?.nextQueuedMatch
-              ? `${station.nextQueuedMatch?.displayCode || station.nextQueuedMatch?.code || "Trận kế"} · ${teamLine(station.nextQueuedMatch)}`
-              : "Không có trận chờ"}
-          </Typography>
-        </Box>
-
-        <Box>
-          <Typography variant="caption" color="text.secondary" display="block">
-            Lock app live
-          </Typography>
-          {presence ? (
-            <>
-              <Typography variant="body2">
-                {presence?.screenState || "active"} · heartbeat {formatDateTime(presence?.lastHeartbeatAt)}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Tự nhả lúc {formatDateTime(presence?.previewReleaseAt)}
-              </Typography>
-            </>
-          ) : (
-            <Typography variant="body2" color="text.secondary">
-              Không có lock app
-            </Typography>
-          )}
-        </Box>
-      </Stack>
-
-      <Divider sx={{ my: 2 }} />
-
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
-        <Button
-          fullWidth
-          variant="contained"
-          color="warning"
-          startIcon={<DeleteSweepRoundedIcon />}
-          onClick={() => onForceFree(station)}
-          disabled={!station?.management?.canForceFree}
-        >
-          Free sân
-        </Button>
-        <Button
-          fullWidth
-          variant="outlined"
-          color="secondary"
-          startIcon={<LockOpenRoundedIcon />}
-          onClick={() => onReleasePresence(station)}
-          disabled={!station?.management?.canReleasePresence}
-        >
-          Gỡ lock app
-        </Button>
-      </Stack>
-    </Paper>
+    <>
+      <div className="ct-strong">{matchCode(match) || "Trận chưa có mã"}</div>
+      <div className="kit-sub">{teamLine(match)}</div>
+    </>
   );
 }
 
-CourtStationCard.propTypes = {
-  station: PropTypes.shape({
-    _id: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
-    name: PropTypes.string,
-    code: PropTypes.string,
-    status: PropTypes.string,
-    clusterName: PropTypes.string,
-    queueCount: PropTypes.number,
-    currentTournament: PropTypes.shape({
-      name: PropTypes.string,
-    }),
-    currentMatch: PropTypes.shape({
-      displayCode: PropTypes.string,
-      code: PropTypes.string,
-      pairA: PropTypes.shape({
-        name: PropTypes.string,
-      }),
-      pairB: PropTypes.shape({
-        name: PropTypes.string,
-      }),
-    }),
-    nextQueuedMatch: PropTypes.shape({
-      displayCode: PropTypes.string,
-      code: PropTypes.string,
-      pairA: PropTypes.shape({
-        name: PropTypes.string,
-      }),
-      pairB: PropTypes.shape({
-        name: PropTypes.string,
-      }),
-    }),
-    presence: PropTypes.shape({
-      screenState: PropTypes.string,
-      lastHeartbeatAt: PropTypes.string,
-      previewReleaseAt: PropTypes.string,
-      occupied: PropTypes.bool,
-    }),
-    management: PropTypes.shape({
-      hasPresenceLock: PropTypes.bool,
-      canForceFree: PropTypes.bool,
-      canReleasePresence: PropTypes.bool,
-    }),
-  }).isRequired,
-  onForceFree: PropTypes.func.isRequired,
-  onReleasePresence: PropTypes.func.isRequired,
-  busy: PropTypes.bool,
-};
-
-CourtStationCard.defaultProps = {
-  busy: false,
-};
-
-function CourtFreeManagerPage() {
-  const [includeInactive, setIncludeInactive] = useState(false);
-  const [onlyBusy, setOnlyBusy] = useState(false);
-  const [onlyLocked, setOnlyLocked] = useState(false);
-  const [search, setSearch] = useState("");
-  const [actionDialog, setActionDialog] = useState({
-    open: false,
-    type: "",
-    station: null,
-  });
-  const deferredSearch = useDeferredValue(search);
-
-  const {
-    data,
-    isFetching,
-    isLoading,
-    refetch,
-  } = useGetCourtFreeManagerQuery(
-    { includeInactive },
-    {
-      pollingInterval: 15000,
-      refetchOnFocus: true,
-      refetchOnReconnect: true,
-    }
+function Station({ station, onFree, onRelease, saving }) {
+  const { currentMatch, nextQueuedMatch, presence } = station;
+  const screen = SCREEN[lower(presence?.screenState)] || "đang mở app";
+  const waiting = Number(station.queueCount || 0);
+  return (
+    <li className="kit-item ct-row" style={{ "--ct": COLUMNS }}>
+      <div>
+        <div className="kit-item-name">{station.name || station.code || "Sân chưa đặt tên"}</div>
+        {station.code && station.name ? <div className="kit-sub">{station.code}</div> : null}
+        <div className="ct-tags">
+          <StatusTag map={STATION_STATUS} value={known(STATION_STATUS, station.status, "idle")} />
+        </div>
+      </div>
+      <div>
+        <div className="cf-label">Trận hiện tại</div>
+        <MatchLine match={currentMatch} empty="Chưa xếp trận" />
+        {station.currentTournament?.name ? (
+          <div className="kit-sub">{station.currentTournament.name}</div>
+        ) : null}
+      </div>
+      <div>
+        <div className="cf-label">Trận kế</div>
+        <MatchLine match={nextQueuedMatch} empty="Không có trận chờ" />
+        {waiting > 1 ? <div className="kit-sub">{fmtNumber(waiting)} trận đang chờ</div> : null}
+      </div>
+      <div>
+        <div className="cf-label">Điện thoại phát trực tiếp</div>
+        {presence ? (
+          <>
+            <div>{isHeld(station) ? `Giữ sân, ${screen}` : `Có máy, ${screen}`}</div>
+            {presence.lastHeartbeatAt ? (
+              <div className="kit-sub" title={fmtDateTime(presence.lastHeartbeatAt)}>
+                Tín hiệu {fmtRelative(presence.lastHeartbeatAt)}
+              </div>
+            ) : null}
+            {presence.previewReleaseAt ? (
+              <div className="kit-sub">
+                Tự nhả sân lúc {fmtDateTime(presence.previewReleaseAt)}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <div className="kit-sub">Không có máy nào giữ sân</div>
+        )}
+      </div>
+      <div className="cf-do">
+        {isBusy(station) ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="error"
+            disabled={saving}
+            onClick={() => onFree(station)}
+          >
+            Giải phóng sân
+          </Button>
+        ) : null}
+        {station.management?.canReleasePresence ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={saving}
+            onClick={() => onRelease(station)}
+          >
+            Gỡ điện thoại
+          </Button>
+        ) : null}
+      </div>
+    </li>
   );
-  const [forceFreeCourtStation, { isLoading: isForceFreeing }] =
-    useForceFreeCourtStationMutation();
-  const [forceReleaseCourtStationPresence, { isLoading: isReleasingPresence }] =
+}
+
+function Tournament({ tournament, filtering, ...rest }) {
+  const status = known(TOURNAMENT_STATUS, tournament.status, "upcoming");
+  const [open, setOpen] = useState(filtering || status === "ongoing");
+  const stations = tournament.clusters.flatMap((c) => c.stations);
+  return (
+    <details className="cf-tour" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <Icon>expand_more</Icon>
+        <span>
+          <strong>{tournament.name}</strong>
+          <small>
+            {[tournament.code, tournament.location].filter(Boolean).join(", ") ||
+              "Chưa có địa điểm"}
+          </small>
+        </span>
+        <span className="cf-side">
+          <small>{counts(stations)}</small>
+          <StatusTag map={TOURNAMENT_STATUS} value={status} />
+        </span>
+      </summary>
+      {open ? (
+        <>
+          {tournament.clusters.map((cluster) => (
+            <div key={sid(cluster._id)}>
+              <div className="cf-cluster">
+                <Icon>place</Icon>
+                <div>
+                  <strong>{cluster.name}</strong>
+                  <span className="kit-sub">
+                    {[cluster.venueName, counts(cluster.stations)].filter(Boolean).join(", ")}
+                  </span>
+                </div>
+                {Number(cluster.sharedTournamentCount || 1) > 1 ? (
+                  <Tag tone="info">{cluster.sharedTournamentCount} giải dùng chung</Tag>
+                ) : null}
+              </div>
+              {cluster.stations.length ? (
+                <ul className="kit-list">
+                  {cluster.stations.map((station) => (
+                    <Station key={sid(station._id)} station={station} {...rest} />
+                  ))}
+                </ul>
+              ) : (
+                <div className="ct-pad kit-sub">Cụm này chưa có sân nào.</div>
+              )}
+            </div>
+          ))}
+          {tournament.clusters.length ? null : (
+            <div className="ct-pad kit-sub">Giải này chưa được gán cụm sân nào.</div>
+          )}
+        </>
+      ) : null}
+    </details>
+  );
+}
+
+export default function CourtFreeManagerPage() {
+  const [includeInactive, setIncludeInactive] = useState(false);
+  const [show, setShow] = useState(""); // "", busy, held
+  const [search, setSearch] = useState("");
+  const term = normalizeText(useDeferredValue(search));
+
+  const { data, error, isFetching, refetch } = useGetCourtFreeManagerQuery(
+    { includeInactive },
+    { pollingInterval: 15000, refetchOnFocus: true, refetchOnReconnect: true }
+  );
+  const [forceFree, { isLoading: freeing }] = useForceFreeCourtStationMutation();
+  const [releasePresence, { isLoading: releasing }] =
     useForceReleaseCourtStationPresenceMutation();
 
-  const items = Array.isArray(data?.items) ? data.items : [];
   const totals = data?.totals || {};
-
-  const filteredTournaments = useMemo(() => {
-    const term = normalizeText(deferredSearch);
-
-    return items
-      .map((tournament) => {
-        const tournamentHit = term
-          ? normalizeText(`${tournament?.name} ${tournament?.code} ${tournament?.location}`).includes(term)
-          : false;
-
-        const clusters = (Array.isArray(tournament?.clusters) ? tournament.clusters : [])
-          .map((cluster) => {
-            const clusterHit = term
-              ? normalizeText(`${cluster?.name} ${cluster?.venueName}`).includes(term)
-              : false;
-
-            const stations = (Array.isArray(cluster?.stations) ? cluster.stations : []).filter((station) => {
-              const busy = Boolean(station?.management?.canForceFree);
-              const locked = Boolean(station?.management?.hasPresenceLock);
-              if (onlyBusy && !busy) return false;
-              if (onlyLocked && !locked) return false;
-              if (!term) return true;
-              if (tournamentHit || clusterHit) return true;
-              return buildStationSearchText(tournament, cluster, station).includes(term);
-            });
-
-            if (!stations.length && !clusterHit && !tournamentHit) return null;
-
-            const busyCount = stations.filter((station) => station?.management?.canForceFree).length;
-            const lockedCount = stations.filter((station) => station?.management?.hasPresenceLock).length;
-
-            return {
-              ...cluster,
-              stations,
-              stationCount: stations.length,
-              busyCount,
-              lockedCount,
-            };
-          })
-          .filter(Boolean);
-
-        if (!clusters.length && !tournamentHit) return null;
-
-        return {
-          ...tournament,
-          clusters,
-          clusterCount: clusters.length,
-          stationCount: clusters.reduce(
-            (total, cluster) => total + Number(cluster?.stationCount || 0),
-            0
-          ),
-          busyCount: clusters.reduce(
-            (total, cluster) => total + Number(cluster?.busyCount || 0),
-            0
-          ),
-          lockedCount: clusters.reduce(
-            (total, cluster) => total + Number(cluster?.lockedCount || 0),
-            0
-          ),
-        };
-      })
-      .filter(Boolean);
-  }, [deferredSearch, items, onlyBusy, onlyLocked]);
-
-  const openActionDialog = (type, station) => {
-    setActionDialog({
-      open: true,
-      type,
-      station,
-    });
+  const list = useMemo(
+    () => filterTournaments(listOf(data?.items), term, show),
+    [data, term, show]
+  );
+  const filtering = Boolean(term || show);
+  const clear = () => {
+    setSearch("");
+    setShow("");
   };
 
-  const closeActionDialog = () => {
-    setActionDialog({
-      open: false,
-      type: "",
-      station: null,
+  const run = async (station, call, dialog, done) => {
+    const match = station.currentMatch;
+    const ok = await confirmDialog({
+      ...dialog,
+      items: match
+        ? [`Trận hiện tại: ${[matchCode(match), teamLine(match)].filter(Boolean).join(", ")}`]
+        : undefined,
+      danger: true,
     });
-  };
-
-  const handleConfirmAction = async () => {
-    const stationId = sid(actionDialog?.station?._id);
-    if (!stationId) {
-      closeActionDialog();
-      return;
-    }
-
+    if (!ok) return;
     try {
-      if (actionDialog.type === "force-free") {
-        await forceFreeCourtStation(stationId).unwrap();
-        toast.success("Đã free sân và gỡ lock app.");
-      } else if (actionDialog.type === "release-presence") {
-        await forceReleaseCourtStationPresence(stationId).unwrap();
-        toast.success("Đã gỡ lock app cho sân.");
-      }
-      closeActionDialog();
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Thao tác thất bại.");
+      await call(sid(station._id)).unwrap();
+      toast.success(done);
+    } catch (e) {
+      toast.error(errorText(e, "Chưa thực hiện được"));
     }
   };
+  const onFree = (station) =>
+    run(
+      station,
+      forceFree,
+      {
+        title: `Giải phóng ${station.name || "sân này"}?`,
+        text: "Trận hiện tại bị gỡ khỏi sân và điện thoại đang giữ sân (nếu có) bị ngắt. Các trận đang chờ vẫn giữ nguyên.",
+        confirm: "Giải phóng sân",
+      },
+      `Đã giải phóng ${station.name || "sân"}`
+    );
+  const onRelease = (station) =>
+    run(
+      station,
+      releasePresence,
+      {
+        title: `Gỡ điện thoại khỏi ${station.name || "sân này"}?`,
+        text: "Chỉ bỏ quyền giữ sân của điện thoại đang phát trực tiếp. Trận đang xếp ở sân không đổi.",
+        confirm: "Gỡ điện thoại",
+      },
+      `Đã gỡ điện thoại khỏi ${station.name || "sân"}`
+    );
 
+  let body;
+  if (error && !data) {
+    body = (
+      <Section flush className="ct-flat">
+        <LoadError what="danh sách sân" error={error} onRetry={refetch} />
+      </Section>
+    );
+  } else if (!data) {
+    body = (
+      <Section flush className="ct-flat">
+        <LoadRows />
+      </Section>
+    );
+  } else if (!list.length) {
+    body = (
+      <Section flush className="ct-flat">
+        <Empty
+          icon="sports_tennis"
+          title={filtering ? "Không có sân nào khớp" : "Chưa có giải nào được gán cụm sân"}
+          text={
+            filtering
+              ? undefined
+              : "Gán cụm sân trong trang sửa giải, hoặc bật hiện cả giải đã kết thúc."
+          }
+          action={
+            filtering ? (
+              <Button variant="outlined" color="inherit" onClick={clear}>
+                Xoá lọc
+              </Button>
+            ) : null
+          }
+        />
+      </Section>
+    );
+  } else {
+    body = list.map((tournament) => (
+      <Tournament
+        key={`${sid(tournament._id)}-${filtering}`}
+        tournament={tournament}
+        filtering={filtering}
+        saving={freeing || releasing}
+        onFree={onFree}
+        onRelease={onRelease}
+      />
+    ));
+  }
+
+  const total = (v) => (data ? fmtNumber(v || 0) : undefined);
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          justifyContent="space-between"
-          alignItems={{ xs: "flex-start", md: "center" }}
-          spacing={2}
-          mb={3}
-        >
-          <Box>
-            <Typography variant="h4" fontWeight={700}>
-              Quản lý sân rảnh
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Super admin quản lý nhanh trạng thái sân theo giải, free sân và gỡ lock app live.
-            </Typography>
-          </Box>
+      <PageTop
+        desc="Gỡ trận kẹt trên sân hoặc điện thoại phát trực tiếp đang giữ sân. Tự cập nhật mỗi 15 giây."
+        actions={
           <Button
             variant="outlined"
-            startIcon={<RefreshRoundedIcon />}
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
             onClick={refetch}
             disabled={isFetching}
           >
             Tải lại
           </Button>
-        </Stack>
-
-        <Grid container spacing={2} mb={3}>
-          <Grid item xs={12} md={3}>
-            <Card sx={{ p: 2.5, borderRadius: 3 }}>
-              <Typography variant="caption" color="text.secondary">
-                Giải có map sân
-              </Typography>
-              <Typography variant="h4" fontWeight={700}>
-                {Number(totals?.tournaments || 0)}
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={12} md={3}>
-            <Card sx={{ p: 2.5, borderRadius: 3 }}>
-              <Typography variant="caption" color="text.secondary">
-                Tổng số sân
-              </Typography>
-              <Typography variant="h4" fontWeight={700}>
-                {Number(totals?.stations || 0)}
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={12} md={3}>
-            <Card sx={{ p: 2.5, borderRadius: 3 }}>
-              <Typography variant="caption" color="text.secondary">
-                Sân đang bận
-              </Typography>
-              <Typography variant="h4" fontWeight={700} color="warning.main">
-                {Number(totals?.busy || 0)}
-              </Typography>
-            </Card>
-          </Grid>
-          <Grid item xs={12} md={3}>
-            <Card sx={{ p: 2.5, borderRadius: 3 }}>
-              <Typography variant="caption" color="text.secondary">
-                Sân đang bị giữ
-              </Typography>
-              <Typography variant="h4" fontWeight={700} color="secondary.main">
-                {Number(totals?.locked || 0)}
-              </Typography>
-            </Card>
-          </Grid>
-        </Grid>
-
-        <Card sx={{ p: 2.5, borderRadius: 3, mb: 3 }}>
-          <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} lg={5}>
-              <TextField
-                fullWidth
-                label="Tìm theo giải / cụm / sân / mã trận"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+        }
+      />
+      <div className="kit-stack">
+        <Stats
+          items={[
+            { label: "Giải đã gán cụm sân", value: total(totals.tournaments) },
+            { label: "Tổng số sân", value: total(totals.stations) },
+            { label: "Sân đang có trận", value: total(totals.busy) },
+            { label: "Sân có điện thoại giữ", value: total(totals.locked) },
+          ]}
+        />
+        <FilterBar
+          onClear={filtering ? clear : undefined}
+          end={
+            <label className="cf-check">
+              <input
+                type="checkbox"
+                checked={includeInactive}
+                onChange={(e) => setIncludeInactive(e.target.checked)}
               />
-            </Grid>
-            <Grid item xs={12} lg={7}>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={1.5}>
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={includeInactive}
-                      onChange={(event) => setIncludeInactive(event.target.checked)}
-                    />
-                  }
-                  label="Hiện cả giải đã kết thúc"
-                />
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={onlyBusy}
-                      onChange={(event) => setOnlyBusy(event.target.checked)}
-                    />
-                  }
-                  label="Chỉ sân đang bận"
-                />
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={onlyLocked}
-                      onChange={(event) => setOnlyLocked(event.target.checked)}
-                    />
-                  }
-                  label="Chỉ sân đang bị giữ"
-                />
-              </Stack>
-            </Grid>
-          </Grid>
-        </Card>
-
-        {isLoading ? (
-          <Alert severity="info">Đang tải dữ liệu sân theo giải...</Alert>
-        ) : filteredTournaments.length ? (
-          <Stack spacing={2}>
-            {filteredTournaments.map((tournament) => {
-              const status = tournamentStatusMeta(tournament?.status);
-              return (
-                <Accordion
-                  key={sid(tournament?._id)}
-                  defaultExpanded={String(tournament?.status || "").trim().toLowerCase() === "ongoing"}
-                  disableGutters
-                  sx={{
-                    borderRadius: 3,
-                    overflow: "hidden",
-                    "&:before": { display: "none" },
-                    border: (theme) => `1px solid ${theme.palette.divider}`,
-                  }}
-                >
-                  <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
-                    <Stack
-                      direction={{ xs: "column", md: "row" }}
-                      justifyContent="space-between"
-                      alignItems={{ xs: "flex-start", md: "center" }}
-                      spacing={1.5}
-                      width="100%"
-                    >
-                      <Box>
-                        <Typography variant="h5" fontWeight={700}>
-                          {tournament?.name}
-                        </Typography>
-                        <Typography variant="body2" color="text.secondary">
-                          {tournament?.code || "—"} · {tournament?.location || "Chưa có địa điểm"}
-                        </Typography>
-                      </Box>
-                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                        <Chip size="small" color={status.color} label={status.label} />
-                        <Chip size="small" variant="outlined" label={`${tournament?.clusterCount || 0} cụm`} />
-                        <Chip size="small" variant="outlined" label={`${tournament?.stationCount || 0} sân`} />
-                        <Chip size="small" color="warning" variant="outlined" label={`Bận ${tournament?.busyCount || 0}`} />
-                        <Chip size="small" color="secondary" variant="outlined" label={`Giữ ${tournament?.lockedCount || 0}`} />
-                      </Stack>
-                    </Stack>
-                  </AccordionSummary>
-                  <AccordionDetails>
-                    {tournament?.clusters?.length ? (
-                      <Stack spacing={2.5}>
-                        {tournament.clusters.map((cluster) => (
-                          <Card
-                            key={sid(cluster?._id)}
-                            sx={{
-                              p: 2.5,
-                              borderRadius: 3,
-                              borderTop: "4px solid",
-                              borderTopColor: cluster?.color || "primary.main",
-                            }}
-                          >
-                            <Stack
-                              direction={{ xs: "column", md: "row" }}
-                              justifyContent="space-between"
-                              alignItems={{ xs: "flex-start", md: "center" }}
-                              spacing={1.5}
-                              mb={2}
-                            >
-                              <Box>
-                                <Typography variant="h6" fontWeight={700}>
-                                  {cluster?.name}
-                                </Typography>
-                                <Typography variant="body2" color="text.secondary">
-                                  {cluster?.venueName || "Chưa có địa điểm cụm"}
-                                </Typography>
-                              </Box>
-                              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                                <Chip size="small" variant="outlined" label={`${cluster?.stationCount || 0} sân`} />
-                                <Chip size="small" color="warning" variant="outlined" label={`Bận ${cluster?.busyCount || 0}`} />
-                                <Chip size="small" color="secondary" variant="outlined" label={`Giữ ${cluster?.lockedCount || 0}`} />
-                                {Number(cluster?.sharedTournamentCount || 1) > 1 ? (
-                                  <Chip
-                                    size="small"
-                                    color="info"
-                                    variant="outlined"
-                                    label={`Shared ${cluster.sharedTournamentCount} giải`}
-                                  />
-                                ) : null}
-                              </Stack>
-                            </Stack>
-
-                            {cluster?.stations?.length ? (
-                              <Grid container spacing={2}>
-                                {cluster.stations.map((station) => (
-                                  <Grid item xs={12} xl={6} key={sid(station?._id)}>
-                                    <CourtStationCard
-                                      station={station}
-                                      busy={Boolean(station?.management?.canForceFree)}
-                                      onForceFree={(item) => openActionDialog("force-free", item)}
-                                      onReleasePresence={(item) =>
-                                        openActionDialog("release-presence", item)
-                                      }
-                                    />
-                                  </Grid>
-                                ))}
-                              </Grid>
-                            ) : (
-                              <Alert severity="info">Cụm này hiện chưa có sân nào phù hợp bộ lọc.</Alert>
-                            )}
-                          </Card>
-                        ))}
-                      </Stack>
-                    ) : (
-                      <Alert severity="info">Giải này chưa được map cụm sân nào.</Alert>
-                    )}
-                  </AccordionDetails>
-                </Accordion>
-              );
-            })}
-          </Stack>
-        ) : (
-          <Alert severity="info">
-            Không có sân nào khớp bộ lọc hiện tại.
-          </Alert>
-        )}
-      </Box>
-
-      <Dialog open={actionDialog.open} onClose={closeActionDialog} maxWidth="xs" fullWidth>
-        <DialogTitle>
-          {actionDialog.type === "force-free" ? "Free sân" : "Gỡ lock app"}
-        </DialogTitle>
-        <DialogContent>
-          <Typography variant="body1">
-            {actionDialog.type === "force-free"
-              ? `Free sân ${actionDialog?.station?.name || ""} sẽ xóa match hiện tại và gỡ lock app nếu có.`
-              : `Gỡ lock app của sân ${actionDialog?.station?.name || ""} sẽ chỉ xóa tình trạng thiết bị đang giữ sân.`}
-          </Typography>
-          {actionDialog?.station?.currentMatch ? (
-            <Alert severity="warning" sx={{ mt: 2 }}>
-              <span>
-                {`Trận hiện tại: ${
-                  actionDialog.station.currentMatch.displayCode ||
-                  actionDialog.station.currentMatch.code ||
-                  ""
-                } · ${teamLine(actionDialog.station.currentMatch)}`}
-              </span>
-              <span style={{ display: "none" }}>
-              Trận hiện tại: {actionDialog.station.currentMatch.displayCode || actionDialog.station.currentMatch.code} ·{" "}
-              {actionDialog.station.currentMatch.pairA?.name || "Đội A"} vs{" "}
-              {actionDialog.station.currentMatch.pairB?.name || "Đội B"}
-              </span>
-            </Alert>
-          ) : null}
-        </DialogContent>
-        <DialogActions sx={{ p: 3 }}>
-          <Button onClick={closeActionDialog}>Hủy</Button>
-          <Button
-            variant="contained"
-            color={actionDialog.type === "force-free" ? "warning" : "secondary"}
-            startIcon={
-              actionDialog.type === "force-free" ? (
-                <DeleteSweepRoundedIcon />
-              ) : (
-                <LockOpenRoundedIcon />
-              )
-            }
-            onClick={handleConfirmAction}
-            disabled={isForceFreeing || isReleasingPresence}
-          >
-            {actionDialog.type === "force-free" ? "Free sân" : "Gỡ lock"}
-          </Button>
-        </DialogActions>
-      </Dialog>
+              Hiện cả giải đã kết thúc
+            </label>
+          }
+        >
+          <SearchBox
+            label="Tìm sân"
+            placeholder="Tìm giải, cụm sân, sân, mã trận, đội"
+            value={search}
+            onChange={setSearch}
+          />
+          <Segments
+            label="Lọc sân"
+            value={show}
+            onChange={setShow}
+            options={[
+              { value: "", label: "Tất cả" },
+              { value: "busy", label: "Đang bận" },
+              { value: "held", label: "Có điện thoại giữ" },
+            ]}
+          />
+        </FilterBar>
+        {body}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }
-
-export default CourtFreeManagerPage;

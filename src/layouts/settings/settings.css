@@ -1,0 +1,85 @@
+/* Trang Cài đặt hệ thống. Lớp bắt đầu bằng st-. */
+.st-layout { display: grid; gap: 16px 24px; grid-template-columns: 236px minmax(0, 1fr); align-items: start; }
+.st-side { position: sticky; top: 76px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: calc(100vh - 96px); overflow-y: auto; padding: 2px; }
+.st-side .kit-search { max-width: none; min-width: 0; flex: none; }
+.st-nav h6 { margin: 12px 0 4px; padding: 0 10px; font-size: 12.5px; font-weight: 600; color: var(--dp-sub); }
+.st-nav h6:first-child { margin-top: 0; }
+.st-nav button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; font-weight: 600; text-align: left; color: var(--dp-text); cursor: pointer; }
+.st-nav button .MuiIcon-root { font-size: 19px !important; color: var(--dp-sub); }
+.st-nav button span:nth-of-type(2) { flex: 1; min-width: 0; }
+.st-nav button:hover { background: var(--dp-muted-bg); }
+.st-nav button[aria-current] { background: var(--dp-hover); color: var(--kit-pri); }
+.st-nav button[aria-current] .MuiIcon-root { color: inherit; }
+.st-nav button b { min-width: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; line-height: 20px; text-align: center; color: var(--kit-warn); background: color-mix(in srgb, var(--kit-warn) 14%, transparent); }
+.kit-pick.st-pick { display: none; }
+.st-main { display: grid; gap: 16px; min-width: 0; }
+.st-main > * { min-width: 0; }
+.st-head h5 { margin: 0; font-size: 18px; font-weight: 700; color: var(--dp-text); }
+.st-head p { margin: 2px 0 0; color: var(--dp-sub); max-width: 78ch; }
+
+.st-run + .st-run, [data-path] + .st-run, .kit-switch + .st-run, .st-run + .dp-alert, .st-run + .alert { margin-top: 16px; }
+.st-switch > div + div { border-top: 1px solid var(--dp-line); }
+.st-switch > div:first-child .kit-switch, .kit-card-body > .kit-switch:first-child { padding-top: 0; }
+.st-switch:last-child > div:last-child .kit-switch, .kit-card-body > .kit-switch:last-child { padding-bottom: 0; }
+.st-input { display: grid; gap: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); align-items: start; }
+.st-input:has(> :nth-child(4):last-child) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
+:where(.st-main) .kit-card-body > .st-input:first-child { margin-top: 0; }
+:where(.st-main) .kit-card-body > :is(.alert, .dp-alert) { margin: 16px 0; }
+:where(.st-main) .kit-card-body > :is(.alert, .dp-alert):first-child { margin-top: 0; }
+:where(.st-main) .kit-card-body > .st-input + .kit-row { margin-top: 16px; }
+:where(.st-main) .kit-card-body > .kit-facts + .st-input { margin-top: 16px; }
+.st-more { margin-top: 16px; }
+/* Chrome bọc nội dung <details> trong khung content-box nên ô nhập bị tràn */
+.st-main .kit-fold > div { box-sizing: border-box; padding-top: 6px; }
+.st-box .kit-fold { margin-top: 14px; }
+.st-box > .dp-field + .st-run, .st-box > .st-run + .kit-switch, .st-box .kit-fold .st-run + .kit-switch { margin-top: 14px; }
+.st-more .kit-fold[open] > div { padding-bottom: 4px; }
+.st-ask { display: grid; gap: 12px; grid-template-columns: minmax(0, 420px) auto; justify-content: start; align-items: start; }
+.st-ask > .btn { margin-top: 27px; }
+
+.st-choice { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+.st-choice label { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 12px 14px; border: 1px solid var(--dp-field-line); border-radius: 8px; cursor: pointer; }
+.st-choice label:hover { border-color: var(--dp-primary); }
+.st-choice label[data-on] { border-color: var(--dp-primary); box-shadow: inset 0 0 0 1px var(--dp-primary); }
+.st-choice label:focus-within:has(:focus-visible) { outline: 2px solid var(--dp-primary); outline-offset: 2px; }
+.st-choice input { flex: none; width: 17px; height: 17px; margin: 3px 0 0; accent-color: var(--dp-primary); }
+.st-choice strong { display: block; font-weight: 600; color: var(--dp-text); }
+.st-choice small { display: block; font-size: 13px; color: var(--dp-sub); }
+
+.st-boxes { display: grid; gap: 14px; }
+.st-box { padding: 14px 16px; border: 1px solid var(--dp-line); border-radius: 8px; }
+.st-box > header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.st-box > header strong { flex: 1; min-width: 0; color: var(--dp-text); overflow-wrap: anywhere; }
+.st-checks .kit-tag { justify-self: start; }
+.st-checks .kit-item { grid-template-columns: 118px minmax(0, 1fr); align-items: start; }
+
+.st-hits { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--dp-line); }
+:where(.st-main) .kit-card-body > .st-hits:first-child { border-top: 0; padding-top: 0; }
+.st-hits strong { font-weight: 600; color: var(--dp-text); }
+
+/* Thanh lưu: nằm cuối nội dung, cuộn tới đâu cũng còn thấy */
+.st-save { position: sticky; bottom: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: -8px; padding: 12px 20px; border: 1px solid var(--dp-line); border-radius: 8px; background: var(--dp-card); box-shadow: 0 -4px 18px rgba(27, 40, 80, 0.1); }
+.st-save[data-dirty] { border-color: var(--kit-warn); }
+.st-save strong { color: var(--dp-text); }
+.st-save p { margin: 0; font-size: 13px; color: var(--dp-sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.st-save > div:first-child { flex: 1 1 260px; min-width: 0; }
+
+.picker-dialog { z-index: 99999 !important; }
+.picker-dialog-bg { z-index: 99998 !important; }
+
+@media (max-width: 1000px) {
+  .st-layout { grid-template-columns: minmax(0, 1fr); }
+  .st-side { position: static; max-height: none; overflow: visible; }
+  .st-nav { display: none; }
+  .kit-pick.st-pick { display: flex; width: 100%; }
+  .st-pick select { flex: 1; max-width: none; }
+}
+@media (max-width: 640px) {
+  .st-ask { grid-template-columns: minmax(0, 1fr); }
+  .st-ask > .btn { margin-top: 0; }
+  .st-checks .kit-tag { justify-self: start; }
+.st-checks .kit-item { grid-template-columns: minmax(0, 1fr); }
+  .st-save { padding: 10px 14px; }
+  .st-save .kit-row { flex: 1 1 100%; }
+  .st-save .kit-row > .btn { flex: 1; }
+}

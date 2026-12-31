@@ -1,37 +1,29 @@
 /* eslint-disable react/prop-types */
+// src/layouts/mailbox/MailboxSettingsPage.jsx — Các địa chỉ email dùng ở trang Hộp thư
 import { useState } from "react";
+import Icon from "@mui/material/Icon";
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
-  Grid,
-  IconButton,
-  Stack,
-  Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   TextField,
-  Tooltip,
-  Typography,
 } from "dreamspos/ui";
-import { Add, Delete, Edit, Wifi as TestIcon, Refresh } from "@mui/icons-material";
-
+import { toast } from "react-toastify";
+import {
+  Empty,
+  MoreMenu,
+  PageTop,
+  Section,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
-
 import {
   useGetMailboxAccountsQuery,
   useCreateMailboxAccountMutation,
@@ -39,6 +31,7 @@ import {
   useDeleteMailboxAccountMutation,
   useTestMailboxAccountMutation,
 } from "slices/mailboxApiSlice";
+import { LoadError, LoadRows } from "../noidung/parts";
 
 const EMPTY = {
   email: "",
@@ -54,68 +47,58 @@ const EMPTY = {
   smtpSecure: true,
   enabled: true,
 };
+const toForm = (acc) => ({
+  email: acc.email || "",
+  label: acc.label || "",
+  fromName: acc.fromName || "",
+  username: acc.username || "",
+  password: "", // để trống = giữ mật khẩu cũ
+  imapHost: acc.imapHost || EMPTY.imapHost,
+  imapPort: acc.imapPort || 993,
+  imapSecure: acc.imapSecure !== false,
+  smtpHost: acc.smtpHost || EMPTY.smtpHost,
+  smtpPort: acc.smtpPort || 465,
+  smtpSecure: acc.smtpSecure !== false,
+  enabled: acc.enabled !== false,
+});
+const mailError = (e, fallback) => e?.data?.error || e?.data?.message || e?.error || fallback;
 
-function MailboxSettingsPage() {
-  const { data, isLoading, refetch } = useGetMailboxAccountsQuery();
-  const accounts = data?.data || [];
+function TestResult({ result }) {
+  const line = (name, r) => (
+    <div>
+      {name}: {r?.ok ? "kết nối được" : `chưa kết nối được. ${r?.error || ""}`}
+    </div>
+  );
+  return (
+    <Alert severity={result.ok ? "success" : "warning"}>
+      {line("Nhận thư", result.imap)}
+      {line("Gửi thư", result.smtp)}
+    </Alert>
+  );
+}
 
+function AccountDialog({ account, onClose, onSaved }) {
+  const editId = account?.id || null;
+  const [form, setForm] = useState(() => (account ? toForm(account) : EMPTY));
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
   const [createAccount, { isLoading: creating }] = useCreateMailboxAccountMutation();
   const [updateAccount, { isLoading: updating }] = useUpdateMailboxAccountMutation();
-  const [deleteAccount] = useDeleteMailboxAccountMutation();
   const [testAccount, { isLoading: testing }] = useTestMailboxAccountMutation();
+  const saving = creating || updating;
 
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(EMPTY);
-  const [editId, setEditId] = useState(null);
-  const [testResult, setTestResult] = useState(null);
-  const [error, setError] = useState("");
-
-  const onChange = (k) => (e) => {
-    const v = e?.target?.type === "checkbox" ? e.target.checked : e.target.value;
-    setForm((f) => ({ ...f, [k]: v }));
-  };
-
-  const openNew = () => {
-    setForm(EMPTY);
-    setEditId(null);
-    setTestResult(null);
-    setError("");
-    setOpen(true);
-  };
-
-  const openEdit = (acc) => {
-    setForm({
-      email: acc.email || "",
-      label: acc.label || "",
-      fromName: acc.fromName || "",
-      username: acc.username || "",
-      password: "", // để trống = giữ mật khẩu cũ
-      imapHost: acc.imapHost || "imap.hostinger.com",
-      imapPort: acc.imapPort || 993,
-      imapSecure: acc.imapSecure !== false,
-      smtpHost: acc.smtpHost || "smtp.hostinger.com",
-      smtpPort: acc.smtpPort || 465,
-      smtpSecure: acc.smtpSecure !== false,
-      enabled: acc.enabled !== false,
-    });
-    setEditId(acc.id);
-    setTestResult(null);
-    setError("");
-    setOpen(true);
-  };
+  const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  const text = (key) => (e) => set(key, e.target.value);
 
   const doTest = async () => {
     setError("");
-    setTestResult(null);
+    setResult(null);
     try {
-      const body = { ...form, id: editId || "new" };
-      const r = await testAccount(body).unwrap();
-      setTestResult(r);
+      setResult(await testAccount({ ...form, id: editId || "new" }).unwrap());
     } catch (e) {
-      setError(e?.data?.error || e?.error || "Không kiểm tra được kết nối");
+      setError(mailError(e, "Chưa kiểm tra được kết nối."));
     }
   };
-
   const save = async () => {
     setError("");
     try {
@@ -123,229 +106,259 @@ function MailboxSettingsPage() {
       if (editId && !body.password) delete body.password; // giữ mật khẩu cũ
       if (editId) await updateAccount({ id: editId, ...body }).unwrap();
       else await createAccount(body).unwrap();
-      setOpen(false);
-      refetch();
+      toast.success(editId ? "Đã lưu hộp thư" : "Đã thêm hộp thư");
+      onSaved();
     } catch (e) {
-      setError(e?.data?.error || e?.error || "Lưu thất bại");
+      setError(mailError(e, "Chưa lưu được hộp thư."));
     }
   };
 
+  const server = (kind, title, desc) => (
+    <>
+      <div>
+        <h6 className="ct-legend">{title}</h6>
+        <div className="kit-sub">{desc}</div>
+      </div>
+      <TextField
+        className="ct-8"
+        label="Địa chỉ máy chủ"
+        value={form[`${kind}Host`]}
+        onChange={text(`${kind}Host`)}
+        fullWidth
+      />
+      <TextField
+        className="ct-4"
+        label="Cổng"
+        type="number"
+        value={form[`${kind}Port`]}
+        onChange={text(`${kind}Port`)}
+        fullWidth
+      />
+      <SwitchRow
+        label="Kết nối mã hoá (SSL)"
+        checked={form[`${kind}Secure`]}
+        onChange={(v) => set(`${kind}Secure`, v)}
+      />
+    </>
+  );
+
+  return (
+    <Dialog open onClose={saving ? undefined : onClose} maxWidth="md" fullWidth>
+      <DialogTitle>{editId ? `Sửa hộp thư ${account.email}` : "Thêm hộp thư"}</DialogTitle>
+      <DialogContent dividers>
+        <div className="ct-form">
+          {error ? <Alert severity="error">{error}</Alert> : null}
+          {result ? <TestResult result={result} /> : null}
+          <TextField
+            className="ct-6"
+            label="Địa chỉ email"
+            required
+            placeholder="support@pickletour.vn"
+            value={form.email}
+            onChange={text("email")}
+            fullWidth
+          />
+          <TextField
+            className="ct-6"
+            label={editId ? "Mật khẩu mới" : "Mật khẩu"}
+            type="password"
+            autoComplete="new-password"
+            helperText={editId ? "Để trống thì giữ mật khẩu đang dùng." : undefined}
+            value={form.password}
+            onChange={text("password")}
+            fullWidth
+          />
+          <TextField
+            className="ct-6"
+            label="Tên người gửi"
+            placeholder="PickleTour"
+            helperText="Người nhận thấy tên này."
+            value={form.fromName}
+            onChange={text("fromName")}
+            fullWidth
+          />
+          <TextField
+            className="ct-6"
+            label="Tên gọi trong trang quản trị"
+            placeholder="Hỗ trợ"
+            helperText="Để trống thì hiện địa chỉ email."
+            value={form.label}
+            onChange={text("label")}
+            fullWidth
+          />
+          <TextField
+            className="ct-6"
+            label="Tên đăng nhập"
+            helperText="Để trống nếu giống địa chỉ email."
+            value={form.username}
+            onChange={text("username")}
+            fullWidth
+          />
+          <SwitchRow
+            label="Dùng hộp thư này"
+            hint="Tắt thì hộp thư không hiện ở trang Hộp thư"
+            checked={form.enabled}
+            onChange={(v) => set("enabled", v)}
+          />
+          {server("imap", "Máy chủ nhận thư (IMAP)", "Lấy ở trang hướng dẫn của nơi bạn mua email.")}
+          {server("smtp", "Máy chủ gửi thư (SMTP)", "Thường cùng nhà cung cấp với máy chủ nhận thư.")}
+        </div>
+      </DialogContent>
+      <DialogActions>
+        <Button
+          variant="outlined"
+          color="inherit"
+          onClick={doTest}
+          disabled={testing || saving}
+          sx={{ mr: "auto" }}
+        >
+          {testing ? "Đang kiểm tra…" : "Kiểm tra kết nối"}
+        </Button>
+        <Button variant="outlined" color="inherit" onClick={onClose} disabled={saving}>
+          Huỷ
+        </Button>
+        <Button variant="contained" onClick={save} disabled={saving || !form.email.trim()}>
+          {editId ? "Lưu" : "Thêm hộp thư"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+export default function MailboxSettingsPage() {
+  const { data, error, isFetching, refetch } = useGetMailboxAccountsQuery();
+  const accounts = data?.data || [];
+  const [deleteAccount] = useDeleteMailboxAccountMutation();
+  const [dialog, setDialog] = useState(null); // { account } khi mở
+
   const remove = async (acc) => {
-    if (!window.confirm(`Xoá hộp thư ${acc.email}?`)) return;
-    await deleteAccount(acc.id).unwrap();
-    refetch();
+    const ok = await confirmDialog({
+      title: `Xoá hộp thư ${acc.email}?`,
+      text: "Chỉ bỏ hộp thư khỏi trang quản trị, thư trên máy chủ email vẫn còn nguyên.",
+      confirm: "Xoá hộp thư",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteAccount(acc.id).unwrap();
+      toast.success("Đã xoá hộp thư");
+      refetch();
+    } catch (e) {
+      toast.error(mailError(e, "Chưa xoá được hộp thư"));
+    }
   };
+
+  let body;
+  if (error && !data) {
+    body = (
+      <LoadError
+        what="danh sách hộp thư"
+        error={{ error: mailError(error, "") }}
+        onRetry={refetch}
+      />
+    );
+  } else if (!data) body = <LoadRows rows={3} />;
+  else if (!accounts.length) {
+    body = (
+      <Empty
+        icon="mail"
+        title="Chưa có hộp thư nào"
+        text="Thêm địa chỉ email của PickleTour để đọc và trả lời thư ở trang Hộp thư."
+        action={
+          <Button variant="outlined" onClick={() => setDialog({})}>
+            Thêm hộp thư
+          </Button>
+        }
+      />
+    );
+  } else {
+    body = (
+      <ul className="kit-list">
+        {accounts.map((a) => (
+          <li
+            key={a.id}
+            className="kit-item ct-row"
+            style={{ "--ct": "minmax(0, 1.2fr) minmax(0, 1.3fr) 190px auto", alignItems: "center" }}
+          >
+            <div>
+              <div className="kit-item-name">{a.email}</div>
+              <div className="kit-sub">{a.label || a.fromName || ""}</div>
+            </div>
+            <div className="kit-sub">
+              <div>
+                Nhận thư: {a.imapHost}, cổng {a.imapPort}
+              </div>
+              <div>
+                Gửi thư: {a.smtpHost}, cổng {a.smtpPort}
+              </div>
+            </div>
+            <div className="ct-tags" style={{ marginTop: 0 }}>
+              <Tag tone={a.enabled ? "good" : "default"}>{a.enabled ? "Đang dùng" : "Đã tắt"}</Tag>
+              {a.hasPassword ? null : <Tag tone="warn">Chưa có mật khẩu</Tag>}
+            </div>
+            <div className="ct-do">
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => setDialog({ account: a })}
+              >
+                Sửa
+              </Button>
+              <MoreMenu
+                items={[
+                  { label: "Xoá hộp thư", icon: "delete", danger: true, onClick: () => remove(a) },
+                ]}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Card sx={{ p: 3 }}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-            <Typography variant="h5" fontWeight="bold">
-              Cấu hình hộp thư
-            </Typography>
-            <Stack direction="row" spacing={1}>
-              <Button startIcon={<Refresh />} onClick={() => refetch()}>
-                Tải lại
-              </Button>
-              <Button variant="contained" startIcon={<Add />} onClick={openNew}>
-                Thêm hộp thư
-              </Button>
-            </Stack>
-          </Stack>
-
-          {isLoading ? (
-            <Box textAlign="center" py={4}>
-              <CircularProgress />
-            </Box>
-          ) : (
-            <Table>
-              <TableHead sx={{ display: "table-header-group" }}>
-                <TableRow>
-                  <TableCell>Email</TableCell>
-                  <TableCell>Tên hiển thị</TableCell>
-                  <TableCell>IMAP</TableCell>
-                  <TableCell>SMTP</TableCell>
-                  <TableCell>Mật khẩu</TableCell>
-                  <TableCell>Trạng thái</TableCell>
-                  <TableCell align="right">Thao tác</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {accounts.map((a) => (
-                  <TableRow key={a.id}>
-                    <TableCell>{a.email}</TableCell>
-                    <TableCell>{a.label || a.fromName || "-"}</TableCell>
-                    <TableCell>
-                      {a.imapHost}:{a.imapPort}
-                    </TableCell>
-                    <TableCell>
-                      {a.smtpHost}:{a.smtpPort}
-                    </TableCell>
-                    <TableCell>
-                      {a.hasPassword ? (
-                        <Chip size="small" color="success" label="Đã lưu" />
-                      ) : (
-                        <Chip size="small" color="warning" label="Chưa có" />
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {a.enabled ? (
-                        <Chip size="small" color="info" label="Bật" />
-                      ) : (
-                        <Chip size="small" label="Tắt" />
-                      )}
-                    </TableCell>
-                    <TableCell align="right">
-                      <Tooltip title="Sửa">
-                        <IconButton onClick={() => openEdit(a)}>
-                          <Edit />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="Xoá">
-                        <IconButton color="error" onClick={() => remove(a)}>
-                          <Delete />
-                        </IconButton>
-                      </Tooltip>
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {accounts.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={7} align="center">
-                      <Typography color="text.secondary" py={2}>
-                        Chưa có hộp thư nào. Bấm “Thêm hộp thư”.
-                      </Typography>
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
-      </MDBox>
+      <PageTop
+        desc="Các địa chỉ email của PickleTour được đọc và gửi thư ngay trong trang quản trị."
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              disabled={isFetching}
+              onClick={refetch}
+            >
+              Tải lại
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<Icon>add</Icon>}
+              onClick={() => setDialog({})}
+            >
+              Thêm hộp thư
+            </Button>
+          </>
+        }
+      />
+      <div>
+        <Section flush className="ct-flat">
+          {body}
+        </Section>
+      </div>
+      {dialog ? (
+        <AccountDialog
+          account={dialog.account}
+          onClose={() => setDialog(null)}
+          onSaved={() => {
+            setDialog(null);
+            refetch();
+          }}
+        />
+      ) : null}
       <Footer />
-
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
-        <DialogTitle>{editId ? "Sửa hộp thư" : "Thêm hộp thư"}</DialogTitle>
-        <DialogContent dividers>
-          {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {error}
-            </Alert>
-          )}
-          {testResult && (
-            <Alert severity={testResult.ok ? "success" : "warning"} sx={{ mb: 2 }}>
-              IMAP: {testResult.imap?.ok ? "OK" : `Lỗi — ${testResult.imap?.error}`} · SMTP:{" "}
-              {testResult.smtp?.ok ? "OK" : `Lỗi — ${testResult.smtp?.error}`}
-            </Alert>
-          )}
-          <Grid container spacing={2}>
-            <Grid item xs={12} sm={6}>
-              <TextField
-                label="Email"
-                fullWidth
-                value={form.email}
-                onChange={onChange("email")}
-                placeholder="support@pickletour.vn"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField
-                label="Tên hiển thị (khi gửi)"
-                fullWidth
-                value={form.fromName}
-                onChange={onChange("fromName")}
-                placeholder="PickleTour Support"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField
-                label="Nhãn (sidebar)"
-                fullWidth
-                value={form.label}
-                onChange={onChange("label")}
-                placeholder="Hỗ trợ"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField
-                label="Username (mặc định = email)"
-                fullWidth
-                value={form.username}
-                onChange={onChange("username")}
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField
-                label={editId ? "Mật khẩu (để trống nếu giữ nguyên)" : "Mật khẩu"}
-                type="password"
-                fullWidth
-                value={form.password}
-                onChange={onChange("password")}
-                autoComplete="new-password"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <FormControlLabel
-                control={
-                  <Switch checked={form.enabled} onChange={onChange("enabled")} />
-                }
-                label="Bật hộp thư"
-              />
-            </Grid>
-
-            <Grid item xs={12}>
-              <Typography variant="subtitle2" mt={1}>
-                IMAP (đọc thư)
-              </Typography>
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField label="IMAP host" fullWidth value={form.imapHost} onChange={onChange("imapHost")} />
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <TextField label="IMAP port" type="number" fullWidth value={form.imapPort} onChange={onChange("imapPort")} />
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <FormControlLabel
-                control={<Switch checked={form.imapSecure} onChange={onChange("imapSecure")} />}
-                label="SSL"
-              />
-            </Grid>
-
-            <Grid item xs={12}>
-              <Typography variant="subtitle2" mt={1}>
-                SMTP (gửi thư)
-              </Typography>
-            </Grid>
-            <Grid item xs={12} sm={6}>
-              <TextField label="SMTP host" fullWidth value={form.smtpHost} onChange={onChange("smtpHost")} />
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <TextField label="SMTP port" type="number" fullWidth value={form.smtpPort} onChange={onChange("smtpPort")} />
-            </Grid>
-            <Grid item xs={6} sm={3}>
-              <FormControlLabel
-                control={<Switch checked={form.smtpSecure} onChange={onChange("smtpSecure")} />}
-                label="SSL"
-              />
-            </Grid>
-          </Grid>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={doTest} startIcon={testing ? <CircularProgress size={16} /> : <TestIcon />} disabled={testing}>
-            Kiểm tra kết nối
-          </Button>
-          <Box flex={1} />
-          <Button onClick={() => setOpen(false)}>Huỷ</Button>
-          <Button variant="contained" onClick={save} disabled={creating || updating}>
-            {editId ? "Lưu" : "Thêm"}
-          </Button>
-        </DialogActions>
-      </Dialog>
     </DashboardLayout>
   );
 }
-
-export default MailboxSettingsPage;

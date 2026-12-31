@@ -1,37 +1,39 @@
 /* eslint-disable react/prop-types */
 // layouts/FanpageReviewPage.jsx — Duyệt Fanpage (yêu cầu tạo trang của CLB / BTC / sân / thương hiệu)
 import { useState } from "react";
-import {
-  Avatar,
-  Box,
-  Button,
-  Card,
-  Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Stack,
-  Switch,
-  Tab,
-  Tabs,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
+import Icon from "@mui/material/Icon";
 import { toast } from "react-toastify";
-
+import { Avatar, Button } from "dreamspos/ui";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  PageTop,
+  Section,
+  Segments,
+  StatusTag,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  promptDialog,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import { useAdminListFanpagesQuery, useAdminReviewFanpageMutation } from "slices/fanpageAdminApiSlice";
+import Footer from "examples/Footer";
+import {
+  useAdminListFanpagesQuery,
+  useAdminReviewFanpageMutation,
+} from "slices/fanpageAdminApiSlice";
+import { LoadError, LoadRows, errorText } from "./noidung/parts";
 
-const STATUS_TABS = [
-  ["pending", "Chờ duyệt"],
-  ["approved", "Đã duyệt"],
-  ["rejected", "Từ chối"],
-  ["suspended", "Tạm khoá"],
-];
-
+const PAGE_STATUS = {
+  pending: { label: "Chờ duyệt", tone: "warn" },
+  approved: { label: "Đã duyệt", tone: "good" },
+  rejected: { label: "Từ chối", tone: "bad" },
+  suspended: { label: "Tạm khoá", tone: "default" },
+};
 const KIND_LABEL = {
   club: "Câu lạc bộ",
   organizer: "Ban tổ chức",
@@ -40,131 +42,138 @@ const KIND_LABEL = {
   community: "Cộng đồng",
   official: "Chính thức",
 };
-
-const STATUS_CHIP = {
-  pending: { label: "Chờ duyệt", color: "warning" },
-  approved: { label: "Đã duyệt", color: "success" },
-  rejected: { label: "Từ chối", color: "error" },
-  suspended: { label: "Tạm khoá", color: "default" },
+const EMPTY_TITLE = {
+  pending: "Không còn Fanpage nào chờ duyệt",
+  approved: "Chưa có Fanpage nào được duyệt",
+  rejected: "Chưa từ chối Fanpage nào",
+  suspended: "Không có Fanpage nào đang bị khoá",
 };
-
-const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString("vi-VN") : "");
-const userName = (u) => u?.nickname || u?.name || "—";
-const errMsg = (e) => e?.data?.message || e?.error || "Có lỗi xảy ra";
+const userName = (u) => u?.nickname || u?.name || "Không rõ";
 
 function FanpageCard({ p, onAction, busy }) {
-  const st = STATUS_CHIP[p.status] || STATUS_CHIP.pending;
   return (
-    <Card sx={{ p: 0, overflow: "hidden" }}>
+    <Section className="fp-card" flush>
       {p.cover ? (
-        <Box
-          component="a"
+        <a
+          className="fp-cover"
           href={p.cover}
           target="_blank"
           rel="noopener noreferrer"
-          sx={{ display: "block", height: 110, backgroundImage: `url("${p.cover}")`, backgroundSize: "cover", backgroundPosition: "center" }}
+          aria-label={`Mở ảnh bìa của ${p.name}`}
+          style={{ backgroundImage: `url("${p.cover}")` }}
         />
-      ) : (
-        <Box sx={{ height: 44, background: "linear-gradient(90deg, rgba(255,159,67,.18), rgba(255,159,67,.04))" }} />
-      )}
-      <Box sx={{ p: 2 }}>
-        <Stack direction="row" spacing={2} alignItems="flex-start">
-          <Avatar src={p.avatar || undefined} alt={p.name} sx={{ width: 64, height: 64, mt: p.cover ? -5 : 0, border: "3px solid #fff" }}>
+      ) : null}
+      <div className="fp-body">
+        <div className="fp-head">
+          <Avatar src={p.avatar || undefined} alt="" sx={{ width: 56, height: 56 }}>
             {(p.name || "?").slice(0, 1)}
           </Avatar>
-          <Box flex={1} minWidth={0}>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-              <Typography variant="h6" fontWeight={800} sx={{ mr: 0.5 }}>
-                {p.name}
-              </Typography>
-              {p.verified && <Chip size="small" color="info" label="✔ Dấu tích xanh" />}
-              <Chip size="small" color={st.color} label={st.label} />
-              <Chip size="small" variant="outlined" label={KIND_LABEL[p.kind] || p.kind} />
-            </Stack>
-            <Typography variant="caption" color="text.secondary">
-              @{p.slug}
-              {p.province ? ` · ${p.province}` : ""}
-              {` · tạo ${fmtTime(p.createdAt)}`}
-              {p.reviewedAt ? ` · xử lý ${fmtTime(p.reviewedAt)}` : ""}
-            </Typography>
-            {p.description ? (
-              <Typography variant="body2" sx={{ mt: 1, whiteSpace: "pre-wrap" }}>
-                {p.description}
-              </Typography>
-            ) : (
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                (Chưa có mô tả)
-              </Typography>
-            )}
-            <Stack direction="row" spacing={2} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-              <Typography variant="body2">
-                Người tạo: <b>{userName(p.createdBy)}</b>
-              </Typography>
-              {p.phone ? <Typography variant="body2">SĐT: {p.phone}</Typography> : null}
-              {p.website ? (
-                <Typography variant="body2">
-                  Website:{" "}
-                  <a href={p.website} target="_blank" rel="noopener noreferrer">
-                    {p.website}
-                  </a>
-                </Typography>
-              ) : null}
-              <Typography variant="body2">
-                {p.followerCount || 0} người theo dõi · {p.postCount || 0} bài
-              </Typography>
-            </Stack>
-            {p.verifyDocs?.length > 0 && (
-              <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-                <Typography variant="body2">Giấy tờ xác minh:</Typography>
+          <div>
+            <h5>{p.name}</h5>
+            <div className="ct-tags">
+              <StatusTag map={PAGE_STATUS} value={p.status} />
+              <Tag>{KIND_LABEL[p.kind] || p.kind}</Tag>
+              {p.verified ? <Tag tone="info">Dấu tích xanh</Tag> : null}
+              <span className="kit-sub">@{p.slug}</span>
+            </div>
+          </div>
+          <div className="ct-do">
+            {p.status === "approved" && !p.isOfficial ? (
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={busy}
+                onClick={() => onAction(p, "suspend")}
+              >
+                Tạm khoá
+              </Button>
+            ) : null}
+            {p.status === "pending" ? (
+              <Button
+                variant="outlined"
+                color="error"
+                disabled={busy}
+                onClick={() => onAction(p, "reject")}
+              >
+                Từ chối
+              </Button>
+            ) : null}
+            {p.status !== "approved" ? (
+              <Button
+                variant="outlined"
+                color="success"
+                startIcon={<Icon>check</Icon>}
+                disabled={busy}
+                onClick={() => onAction(p, "approve")}
+              >
+                {p.status === "suspended" ? "Mở lại" : "Duyệt"}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        <p className="ct-text">
+          {p.description || <span className="kit-sub">Chưa có mô tả</span>}
+        </p>
+        {p.reviewNote ? (
+          <p className="ct-text fd-quote">
+            <strong>Lý do đã gửi chủ trang:</strong> {p.reviewNote}
+          </p>
+        ) : null}
+        <Facts
+          rows={[
+            ["Người tạo", userName(p.createdBy)],
+            p.phone && ["Số điện thoại", p.phone],
+            p.province && ["Tỉnh, thành", p.province],
+            p.website && [
+              "Trang web",
+              <a
+                key="w"
+                className="ct-link"
+                href={p.website}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {p.website}
+              </a>,
+            ],
+            [
+              "Hoạt động",
+              `${fmtNumber(p.followerCount)} người theo dõi, ${fmtNumber(p.postCount)} bài`,
+            ],
+            ["Gửi yêu cầu", fmtDateTime(p.createdAt)],
+            p.reviewedAt && ["Xử lý lần cuối", fmtDateTime(p.reviewedAt)],
+            p.verifyDocs?.length > 0 && [
+              "Giấy tờ xác minh",
+              <span key="d" className="kit-row">
                 {p.verifyDocs.map((u, i) => (
-                  <a key={u} href={u} target="_blank" rel="noopener noreferrer">
-                    Tệp {i + 1}
+                  <a key={u} className="ct-link" href={u} target="_blank" rel="noopener noreferrer">
+                    Mở tệp {i + 1}
                   </a>
                 ))}
-              </Stack>
-            )}
-            {p.reviewNote ? (
-              <Typography variant="body2" color="error" sx={{ mt: 1 }}>
-                Ghi chú duyệt: {p.reviewNote}
-              </Typography>
-            ) : null}
-          </Box>
-        </Stack>
-
-        <Stack direction="row" spacing={1} sx={{ mt: 2 }} alignItems="center" flexWrap="wrap" useFlexGap>
-          {p.status !== "approved" && (
-            <Button size="small" variant="contained" color="success" disabled={busy} onClick={() => onAction(p, "approve")}>
-              {p.status === "suspended" ? "Mở lại" : "Duyệt"}
-            </Button>
-          )}
-          {p.status === "pending" && (
-            <Button size="small" variant="outlined" color="error" disabled={busy} onClick={() => onAction(p, "reject")}>
-              Từ chối
-            </Button>
-          )}
-          {p.status === "approved" && !p.isOfficial && (
-            <Button size="small" variant="outlined" color="warning" disabled={busy} onClick={() => onAction(p, "suspend")}>
-              Tạm khoá
-            </Button>
-          )}
-          <Box sx={{ flex: 1 }} />
-          <Stack direction="row" alignItems="center" spacing={0.5}>
-            <Switch checked={Boolean(p.verified)} disabled={busy || p.isOfficial} onChange={() => onAction(p, "verify")} />
-            <Typography variant="body2">Dấu tích xanh</Typography>
-          </Stack>
-        </Stack>
-      </Box>
-    </Card>
+              </span>,
+            ],
+          ]}
+        />
+        <SwitchRow
+          label="Dấu tích xanh"
+          hint={
+            p.isOfficial
+              ? "Trang chính thức luôn có dấu tích xanh"
+              : "Cho người dùng biết trang đã được xác minh"
+          }
+          checked={p.verified}
+          disabled={busy || p.isOfficial}
+          onChange={() => onAction(p, "verify")}
+        />
+      </div>
+    </Section>
   );
 }
 
 export default function FanpageReviewPage() {
   const [status, setStatus] = useState("pending");
-  const { data, isFetching, refetch } = useAdminListFanpagesQuery({ status });
+  const { data, isFetching, error, refetch } = useAdminListFanpagesQuery({ status });
   const [review, { isLoading: busy }] = useAdminReviewFanpageMutation();
-  const [rejecting, setRejecting] = useState(null); // { page, mode: "reject" | "suspend" }
-  const [note, setNote] = useState("");
-
   const items = data?.items || [];
   const counts = data?.counts || {};
 
@@ -173,85 +182,108 @@ export default function FanpageReviewPage() {
       await review(body).unwrap();
       toast.success(okMsg);
     } catch (e) {
-      toast.error(errMsg(e));
+      toast.error(errorText(e, "Chưa lưu được. Thử lại sau ít phút."));
     }
   };
 
-  const onAction = (p, action) => {
-    if (action === "approve") return run({ id: p._id, status: "approved" }, `Đã duyệt Fanpage ${p.name}`);
-    if (action === "verify") return run({ id: p._id, verified: !p.verified }, p.verified ? "Đã bỏ dấu tích xanh" : "Đã gắn dấu tích xanh");
-    setNote("");
-    setRejecting({ page: p, mode: action });
-    return null;
-  };
-
-  const confirmReject = async () => {
-    const text = note.trim();
-    if (!text) {
-      toast.error("Nhập lý do để chủ trang biết cần sửa gì");
+  const onAction = async (p, action) => {
+    if (action === "approve") {
+      const ok = await confirmDialog({
+        title: p.status === "suspended" ? "Mở lại Fanpage này?" : "Duyệt Fanpage này?",
+        text: `"${p.name}" sẽ hiện công khai, được đăng bài và story.`,
+        confirm: p.status === "suspended" ? "Mở lại" : "Duyệt",
+      });
+      if (ok) await run({ id: p._id, status: "approved" }, `Đã duyệt Fanpage ${p.name}`);
       return;
     }
-    const { page, mode } = rejecting;
+    if (action === "verify") {
+      await run(
+        { id: p._id, verified: !p.verified },
+        p.verified ? "Đã bỏ dấu tích xanh" : "Đã gắn dấu tích xanh"
+      );
+      return;
+    }
+    const suspend = action === "suspend";
+    const note = await promptDialog({
+      title: suspend ? `Tạm khoá ${p.name}?` : `Từ chối ${p.name}?`,
+      text: suspend
+        ? "Trang ngừng hiện và không đăng bài được cho tới khi bạn mở lại."
+        : "Chủ trang sẽ nhận lý do để sửa rồi gửi lại.",
+      label: "Lý do gửi cho chủ trang",
+      placeholder: "Ví dụ: Ảnh đại diện chưa rõ, vui lòng bổ sung giấy tờ xác minh câu lạc bộ",
+      multiline: true,
+      required: true,
+      confirm: suspend ? "Tạm khoá" : "Từ chối",
+      danger: true,
+    });
+    if (note === null) return;
     await run(
-      { id: page._id, status: mode === "suspend" ? "suspended" : "rejected", note: text },
-      mode === "suspend" ? `Đã tạm khoá ${page.name}` : `Đã từ chối ${page.name}`
+      { id: p._id, status: suspend ? "suspended" : "rejected", note: note.trim() },
+      suspend ? `Đã tạm khoá ${p.name}` : `Đã từ chối ${p.name}`
     );
-    setRejecting(null);
   };
+
+  let body;
+  if (error && !data) {
+    body = (
+      <Section flush className="ct-flat">
+        <LoadError what="danh sách Fanpage" error={error} onRetry={refetch} />
+      </Section>
+    );
+  } else if (!data) {
+    body = (
+      <Section flush className="ct-flat">
+        <LoadRows rows={3} height={120} />
+      </Section>
+    );
+  } else if (!items.length && !isFetching) {
+    body = (
+      <Section flush className="ct-flat">
+        <Empty icon="verified" title={EMPTY_TITLE[status]} />
+      </Section>
+    );
+  } else {
+    body = (
+      <div className="kit-stack" aria-busy={isFetching} style={{ opacity: isFetching ? 0.6 : 1 }}>
+        {items.map((p) => (
+          <FanpageCard key={p._id} p={p} onAction={onAction} busy={busy} />
+        ))}
+      </div>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: 3 }}>
-        <Stack direction="row" alignItems="center" sx={{ mb: 2 }} spacing={2}>
-          <Typography variant="h4" fontWeight={700}>
-            Duyệt Fanpage
-          </Typography>
-          <Box sx={{ flex: 1 }} />
-          <Button size="small" onClick={() => refetch()}>
-            Làm mới
+      <PageTop
+        desc="Câu lạc bộ, ban tổ chức, sân và thương hiệu gửi yêu cầu từ app. Trang chỉ hiện và đăng bài được sau khi duyệt."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            onClick={refetch}
+          >
+            Tải lại
           </Button>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          CLB, ban tổ chức, sân, thương hiệu gửi yêu cầu tạo Fanpage từ app. Trang chỉ hiện và được đăng bài / story sau khi được duyệt.
-        </Typography>
-        <Tabs value={status} onChange={(e, v) => setStatus(v)} sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}>
-          {STATUS_TABS.map(([key, label]) => (
-            <Tab key={key} value={key} label={`${label} (${counts[key] || 0})`} />
-          ))}
-        </Tabs>
-        {isFetching && !data && <CircularProgress />}
-        {!isFetching && items.length === 0 && <Typography color="text.secondary">Không có Fanpage nào.</Typography>}
-        <Stack spacing={2}>
-          {items.map((p) => (
-            <FanpageCard key={p._id} p={p} onAction={onAction} busy={busy} />
-          ))}
-        </Stack>
-      </Box>
-
-      <Dialog open={Boolean(rejecting)} onClose={() => setRejecting(null)} fullWidth maxWidth="sm">
-        <DialogTitle>
-          {rejecting?.mode === "suspend" ? "Tạm khoá" : "Từ chối"} Fanpage {rejecting?.page?.name}
-        </DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            multiline
-            minRows={3}
-            label="Lý do (gửi cho chủ trang)"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Ví dụ: Ảnh đại diện chưa rõ, vui lòng bổ sung giấy tờ xác minh CLB…"
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar>
+          <Segments
+            label="Lọc theo trạng thái"
+            value={status}
+            onChange={setStatus}
+            options={Object.entries(PAGE_STATUS).map(([value, s]) => ({
+              value,
+              label: s.label,
+              count: counts[value] || 0,
+            }))}
           />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRejecting(null)}>Huỷ</Button>
-          <Button variant="contained" color="error" disabled={busy} onClick={confirmReject}>
-            {rejecting?.mode === "suspend" ? "Tạm khoá" : "Từ chối"}
-          </Button>
-        </DialogActions>
-      </Dialog>
+        </FilterBar>
+        {body}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

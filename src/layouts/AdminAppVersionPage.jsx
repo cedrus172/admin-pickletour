@@ -1,68 +1,64 @@
-// src/pages/AdminAppVersionPage.jsx
-import { useEffect, useMemo, useState } from "react";
+// Phiên bản app: bản mới nhất, chặn bản cũ, và ai đang dùng bản nào
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "react-toastify";
+
 import {
-  Container,
-  Paper,
-  Tabs,
-  Tab,
-  Stack,
-  TextField,
-  InputAdornment,
-  Select,
-  MenuItem,
-  FormControl,
-  InputLabel,
-  Button,
-  Typography,
-  Divider,
   Alert,
-  Chip,
-  Box,
-  IconButton,
-  Tooltip,
-  Switch,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemIcon,
-  Drawer,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  MenuItem,
+  TextField,
 } from "dreamspos/ui";
-import SaveIcon from "@mui/icons-material/Save";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SecurityIcon from "@mui/icons-material/Security";
-import BoltIcon from "@mui/icons-material/Bolt";
-import LinkIcon from "@mui/icons-material/Link";
-import NotesIcon from "@mui/icons-material/Notes";
-import PercentIcon from "@mui/icons-material/Percent";
-import SearchIcon from "@mui/icons-material/Search";
-import DevicesIcon from "@mui/icons-material/Devices";
-import PeopleIcon from "@mui/icons-material/People";
-import ReportProblemIcon from "@mui/icons-material/ReportProblem";
-import BlockIcon from "@mui/icons-material/Block";
-import UpdateIcon from "@mui/icons-material/SystemUpdateAlt";
-import PhoneIphoneIcon from "@mui/icons-material/PhoneIphone";
-import AndroidIcon from "@mui/icons-material/Android";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import UsbIcon from "@mui/icons-material/Usb";
-import MemoryIcon from "@mui/icons-material/Memory";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import PropTypes from "prop-types";
-
-// DataGrid
-import { DataGrid, GridToolbar } from "dreamspos/ui/DataGrid";
-
-import { useGetAppVersionQuery, useUpsertAppVersionMutation } from "slices/versionApiSlice";
-import { useGetVersionStatsQuery, useGetUsersVersionQuery } from "slices/adminVersionsApiSlice";
-
+import { DataGrid } from "dreamspos/ui/DataGrid";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import { useGetAppVersionQuery, useUpsertAppVersionMutation } from "slices/versionApiSlice";
+import { useGetVersionStatsQuery, useGetUsersVersionQuery } from "slices/adminVersionsApiSlice";
+import { Lb, Bars, LoadError, errText } from "./settings/parts";
 
-// Toastify
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-
-const PLATFORMS = ["all", "ios", "android"];
+const PLATFORMS = [
+  { value: "all", label: "Dùng chung" },
+  { value: "ios", label: "iPhone, iPad" },
+  { value: "android", label: "Android" },
+];
+const OS = { ios: "iOS", android: "Android" };
+const STATUS = {
+  blocked: { label: "Bản bị khoá", tone: "bad" },
+  force: { label: "Bị chặn", tone: "bad" },
+  soft: { label: "Bản cũ", tone: "warn" },
+  ok: { label: "Mới nhất", tone: "good" },
+};
+const EMPTY_FORM = {
+  latestVersion: "",
+  latestBuild: "",
+  minSupportedBuild: "",
+  storeUrl: "",
+  percentage: 100,
+  cohortKey: "deviceId",
+  blocked: "",
+  changelog: "",
+};
 
 function parseBlocked(s) {
   if (!s) return [];
@@ -72,700 +68,592 @@ function parseBlocked(s) {
     .filter((n) => Number.isFinite(n));
 }
 
-function formatTime(ts) {
-  if (!ts) return "—";
-  const d = new Date(ts);
-  return d.toLocaleString();
-}
-
-function StatusPill({ status, newestBuild, cfg, behindBy }) {
-  if (status === "blocked")
-    return <Chip icon={<BlockIcon />} color="error" label="Blocked" size="small" />;
-  if (status === "force")
-    return <Chip icon={<BlockIcon />} color="error" label="Bị chặn" size="small" />;
-  if (status === "soft")
-    return (
-      <Chip
-        icon={<UpdateIcon />}
-        color="warning"
-        label={typeof behindBy === "number" && behindBy > 0 ? `Chậm (${behindBy})` : "Chậm"}
-        size="small"
-      />
-    );
-  return <Chip color="success" label="OK" size="small" />;
-}
-StatusPill.propTypes = {
-  status: PropTypes.string,
-  newestBuild: PropTypes.number,
-  cfg: PropTypes.shape({
-    latestBuild: PropTypes.number,
-    minSupportedBuild: PropTypes.number,
-  }),
-  behindBy: PropTypes.number,
-};
-
-function KeyValue({ k, v, mono = false }) {
-  return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-      <Typography variant="body2" sx={{ minWidth: 130, color: "text.secondary" }}>
-        {k}
-      </Typography>
-      <Typography variant="body2" sx={{ fontFamily: mono ? "monospace" : undefined }}>
-        {v ?? "—"}
-      </Typography>
-    </Stack>
-  );
-}
+const digits = (s) => s.replace(/\D+/g, "");
 
 export default function AdminAppVersionPage() {
   const [tab, setTab] = useState("all"); // all | ios | android
 
-  // fetch 3 cấu hình hiển thị form
   const allQ = useGetAppVersionQuery(undefined);
   const iosQ = useGetAppVersionQuery("ios");
   const androidQ = useGetAppVersionQuery("android");
-  const byTab = { all: allQ, ios: iosQ, android: androidQ };
-  const q = byTab[tab];
-
-  // form state
-  const [latestVersion, setLatestVersion] = useState("");
-  const [latestBuild, setLatestBuild] = useState("");
-  const [minSupportedBuild, setMinSupportedBuild] = useState("");
-  const [storeUrl, setStoreUrl] = useState("");
-  const [rolloutPct, setRolloutPct] = useState(100);
-  const [rolloutCohort, setRolloutCohort] = useState("deviceId");
-  const [blocked, setBlocked] = useState("");
-  const [changelog, setChangelog] = useState("");
-
-  // nạp dữ liệu form từ API
-  useEffect(() => {
-    const d = q?.data;
-    if (!d) return;
-    setLatestVersion(d.latestVersion ?? "");
-    setLatestBuild(String(d.latestBuild ?? ""));
-    setMinSupportedBuild(String(d.minSupportedBuild ?? ""));
-    setStoreUrl(d.storeUrl ?? "");
-    setRolloutPct(d.rollout?.percentage ?? 100);
-    setRolloutCohort(d.rollout?.cohortKey ?? "deviceId");
-    setBlocked((d.blockedBuilds || []).join(", "));
-    setChangelog(d.changelog ?? "");
-  }, [q?.data]);
-
+  const q = { all: allQ, ios: iosQ, android: androidQ }[tab];
   const [save, saveState] = useUpsertAppVersionMutation();
 
-  const onSave = async () => {
-    const body = {
-      platform: tab,
-      latestVersion: (latestVersion || "").trim(),
-      latestBuild: Number(latestBuild),
-      minSupportedBuild: Number(minSupportedBuild),
-      storeUrl: (storeUrl || "").trim(),
-      rollout: { percentage: Number(rolloutPct), cohortKey: rolloutCohort },
-      blockedBuilds: parseBlocked(blocked),
-      changelog,
-    };
-
-    if (!body.latestVersion) return toast.error("latestVersion không được trống");
-    if (!Number.isFinite(body.latestBuild)) return toast.error("latestBuild phải là số");
-    if (!Number.isFinite(body.minSupportedBuild))
-      return toast.error("minSupportedBuild phải là số");
-    if (body.rollout.percentage < 0 || body.rollout.percentage > 100)
-      return toast.error("rollout % phải nằm trong khoảng 0..100");
-
-    try {
-      await save(body).unwrap();
-      toast.success(`Đã lưu cấu hình cho ${tab.toUpperCase()}!`);
-      q?.refetch && q.refetch();
-      statsQ?.refetch && statsQ.refetch();
-      usersQ?.refetch && usersQ.refetch();
-    } catch (e) {
-      const msg = e?.data?.message || e?.error || "Lưu thất bại! Vui lòng kiểm tra dữ liệu.";
-      toast.error(msg);
-    }
-  };
-
-  const behindHint = useMemo(() => {
-    const lb = Number(latestBuild);
-    const mb = Number(minSupportedBuild);
-    if (!Number.isFinite(lb) || !Number.isFinite(mb)) return null;
-    if (mb > lb) {
-      return { type: "warning", text: "minSupportedBuild > latestBuild — cân nhắc chỉnh lại." };
-    }
-    return null;
-  }, [latestBuild, minSupportedBuild]);
-
-  const handleReload = async () => {
-    try {
-      await q?.refetch?.();
-      toast.info("Đã tải lại cấu hình");
-    } catch {
-      toast.error("Tải lại thất bại");
-    }
-  };
-
-  // ====== KHỐI THỐNG KÊ & DANH SÁCH USER ======
+  /* ── Người dùng theo phiên bản ── */
   const [filterType, setFilterType] = useState("all"); // all | soft | force
+  const [typing, setTyping] = useState("");
   const [searchText, setSearchText] = useState("");
   const [limit, setLimit] = useState(50);
   const [includeDevices, setIncludeDevices] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setSearchText(typing), 300);
+    return () => clearTimeout(t);
+  }, [typing]);
 
-  const statsQ = useGetVersionStatsQuery({ platform: tab === "all" ? "" : tab });
+  const platform = tab === "all" ? "" : tab;
+  const statsQ = useGetVersionStatsQuery({ platform });
   const usersQ = useGetUsersVersionQuery({
-    platform: tab === "all" ? "" : tab,
+    platform,
     type: filterType,
     q: searchText,
     limit,
     includeDevices,
   });
+  const users = usersQ.currentData?.rows ?? [];
+  const running = usersQ.currentData?.config;
 
-  const users = usersQ.data?.rows ?? [];
-  const usersCfg = usersQ.data?.config || { latestBuild: 0, minSupportedBuild: 0 };
-
-  // Drawer xem danh sách devices theo user
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerUser, setDrawerUser] = useState(null);
-
-  const openDevices = (row) => {
-    setDrawerUser(row);
-    setDrawerOpen(true);
+  /* ── Biểu mẫu ── */
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [dirty, setDirty] = useState(false);
+  const touched = useRef(false); // đã sửa phần trăm hoặc danh sách khoá
+  const set = (key, value) => {
+    if (["percentage", "cohortKey", "blocked"].includes(key)) touched.current = true;
+    setDirty(true);
+    setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  const closeDevices = () => {
-    setDrawerOpen(false);
-    setDrawerUser(null);
+  useEffect(() => {
+    const d = q?.data;
+    touched.current = false;
+    setDirty(false);
+    if (!d) {
+      setForm(EMPTY_FORM);
+      return;
+    }
+    setForm({
+      latestVersion: d.latestVersion ?? "",
+      latestBuild: String(d.latestBuild ?? ""),
+      minSupportedBuild: String(d.minSupportedBuild ?? ""),
+      storeUrl: d.storeUrl ?? "",
+      percentage: d.rollout?.percentage ?? 100,
+      cohortKey: d.rollout?.cohortKey ?? "deviceId",
+      blocked: (d.blockedBuilds || []).join(", "),
+      changelog: d.changelog ?? "",
+    });
+  }, [q?.data]);
+
+  // Máy chủ không trả phần trăm và danh sách bản bị khoá ở /app/version, chỉ trả kèm danh sách
+  // người dùng. Lấy từ đó, nếu không lần lưu sau sẽ xoá mất hai giá trị đang chạy.
+  const hidden = Boolean(q?.data) && !q.data.rollout && !q.data.blockedBuilds;
+  const runningKey = running ? JSON.stringify([running.rollout, running.blockedBuilds]) : "";
+  useEffect(() => {
+    if (!hidden || !runningKey || touched.current) return;
+    const [rollout, builds] = JSON.parse(runningKey);
+    setForm((prev) => ({
+      ...prev,
+      percentage: rollout?.percentage ?? 100,
+      cohortKey: rollout?.cohortKey ?? "deviceId",
+      blocked: (builds || []).join(", "),
+    }));
+  }, [hidden, runningKey, q?.data]);
+
+  const latest = Number(form.latestBuild);
+  const min = Number(form.minSupportedBuild);
+  const minTooHigh = Number.isFinite(latest) && Number.isFinite(min) && min > latest;
+  const platformName = PLATFORMS.find((p) => p.value === tab).label;
+
+  const saveName = tab === "all" ? "dùng chung" : platformName;
+
+  const changeTab = async (next) => {
+    if (next === tab) return;
+    if (
+      dirty &&
+      !(await confirmDialog({
+        title: "Bỏ thay đổi chưa lưu?",
+        text: `Cấu hình ${saveName} đang sửa dở sẽ mất.`,
+        confirm: "Bỏ thay đổi",
+        danger: true,
+      }))
+    )
+      return;
+    setTab(next);
   };
 
-  // DataGrid columns (mới, tận dụng dữ liệu API mới)
+  const onSave = async () => {
+    const body = {
+      platform: tab,
+      latestVersion: (form.latestVersion || "").trim(),
+      latestBuild: Number(form.latestBuild),
+      minSupportedBuild: Number(form.minSupportedBuild),
+      storeUrl: (form.storeUrl || "").trim(),
+      rollout: { percentage: Number(form.percentage), cohortKey: form.cohortKey },
+      blockedBuilds: parseBlocked(form.blocked),
+      changelog: form.changelog,
+    };
+    if (!body.latestVersion) return toast.error("Chưa nhập phiên bản mới nhất.");
+    if (!Number.isFinite(body.latestBuild)) return toast.error("Số bản dựng phải là số.");
+    if (!Number.isFinite(body.minSupportedBuild))
+      return toast.error("Số bản dựng thấp nhất phải là số.");
+    if (body.rollout.percentage < 0 || body.rollout.percentage > 100)
+      return toast.error("Phần trăm áp dụng phải từ 0 đến 100.");
+
+    const before = Number(q?.data?.minSupportedBuild) || 0;
+    const newlyLocked = body.blockedBuilds.filter(
+      (b) => !(running?.blockedBuilds || q?.data?.blockedBuilds || []).includes(b)
+    );
+    if (body.minSupportedBuild > before || newlyLocked.length) {
+      const items = [];
+      if (body.minSupportedBuild > before)
+        items.push(`App có số bản dựng dưới ${body.minSupportedBuild} phải cập nhật mới dùng tiếp.`);
+      if (newlyLocked.length) items.push(`Khoá hẳn bản dựng ${newlyLocked.join(", ")}.`);
+      const yes = await confirmDialog({
+        title: "Chặn thêm bản app cũ?",
+        text: "Người đang dùng các bản này sẽ thấy màn hình yêu cầu cập nhật ngay. Bỏ chặn được bằng cách sửa lại và lưu.",
+        items,
+        confirm: "Lưu và chặn",
+        danger: true,
+      });
+      if (!yes) return undefined;
+    }
+
+    try {
+      await save(body).unwrap();
+      toast.success(`Đã lưu cấu hình ${saveName}.`);
+      setDirty(false);
+      touched.current = false;
+      q?.refetch?.();
+      statsQ.refetch?.();
+      usersQ.refetch?.();
+    } catch (e) {
+      toast.error(errText(e, "Chưa lưu được. Kiểm tra lại các ô rồi thử lại."));
+    }
+    return undefined;
+  };
+
+  const reload = async () => {
+    if (
+      dirty &&
+      !(await confirmDialog({
+        title: "Tải lại và bỏ thay đổi chưa lưu?",
+        confirm: "Bỏ thay đổi",
+        danger: true,
+      }))
+    )
+      return;
+    const d = await q.refetch();
+    if (d.error && d.error.status !== 404) toast.error("Chưa tải lại được cấu hình.");
+    else if (d.data) {
+      touched.current = false;
+      setDirty(false);
+      setForm((prev) => ({
+        ...prev,
+        latestVersion: d.data.latestVersion ?? "",
+        latestBuild: String(d.data.latestBuild ?? ""),
+        minSupportedBuild: String(d.data.minSupportedBuild ?? ""),
+        storeUrl: d.data.storeUrl ?? "",
+        percentage: running?.rollout?.percentage ?? d.data.rollout?.percentage ?? 100,
+        cohortKey: running?.rollout?.cohortKey ?? d.data.rollout?.cohortKey ?? "deviceId",
+        blocked: (running?.blockedBuilds ?? d.data.blockedBuilds ?? []).join(", "),
+        changelog: d.data.changelog ?? "",
+      }));
+      toast.info("Đã tải lại cấu hình.");
+    }
+  };
+
+  const [viewing, setViewing] = useState(null);
   const columns = useMemo(
     () => [
       {
         field: "userName",
-        headerName: "User",
-        flex: 1.3,
-        minWidth: 170,
-        renderCell: (p) => (
-          <Stack>
-            <Typography fontWeight={700}>{p.value || "—"}</Typography>
-            <Typography variant="caption" color="text.secondary">
-              {p.row.userEmail || "—"}
-            </Typography>
-          </Stack>
+        headerName: "Người dùng",
+        flex: 1.4,
+        minWidth: 180,
+        renderCell: ({ row }) => (
+          <span className="ht-two">
+            <strong>{row.userName || "Tài khoản đã xoá"}</strong>
+            <small>{row.userEmail || "Không có email"}</small>
+          </span>
         ),
       },
       {
-        field: "platforms",
-        headerName: "Platforms",
-        width: 120,
-        align: "center",
-        headerAlign: "center",
-        renderCell: (p) => {
-          const arr = p.row.platforms || [];
+        field: "status",
+        headerName: "Trạng thái",
+        width: 140,
+        renderCell: ({ row }) => {
+          const s = STATUS[row.status] || STATUS.ok;
           return (
-            <Stack direction="row" spacing={0.5}>
-              {arr.includes("ios") && (
-                <Tooltip title="iOS">
-                  <PhoneIphoneIcon fontSize="small" />
-                </Tooltip>
-              )}
-              {arr.includes("android") && (
-                <Tooltip title="Android">
-                  <AndroidIcon fontSize="small" />
-                </Tooltip>
-              )}
-            </Stack>
+            <Tag
+              tone={s.tone}
+              title={row.behindBy > 0 ? `Kém bản mới nhất ${row.behindBy} số` : undefined}
+            >
+              {row.status === "soft" && row.behindBy > 0 ? `Bản cũ, kém ${row.behindBy}` : s.label}
+            </Tag>
           );
         },
       },
       {
-        field: "iosCount",
-        headerName: "iOS",
-        type: "number",
-        width: 80,
-        align: "center",
-        headerAlign: "center",
-      },
-      {
-        field: "androidCount",
-        headerName: "Android",
-        type: "number",
-        width: 100,
-        align: "center",
-        headerAlign: "center",
-      },
-      {
-        field: "deviceCount",
-        headerName: "Thiết bị",
-        type: "number",
-        width: 100,
-        align: "center",
-        headerAlign: "center",
-      },
-      {
         field: "newestBuild",
-        headerName: "Newest build",
-        type: "number",
-        width: 140,
-        align: "center",
-        headerAlign: "center",
-      },
-      {
-        field: "newestAppVersion",
-        headerName: "Newest version",
-        width: 150,
-        align: "center",
-        headerAlign: "center",
-      },
-      {
-        field: "newestPlatform",
-        headerName: "On",
-        width: 90,
-        align: "center",
-        headerAlign: "center",
-        renderCell: (p) =>
-          p.value ? (
-            p.value === "ios" ? (
-              <PhoneIphoneIcon fontSize="small" />
-            ) : (
-              <AndroidIcon fontSize="small" />
-            )
-          ) : (
-            "—"
-          ),
+        headerName: "Bản đang dùng",
+        width: 135,
+        renderCell: ({ row }) => (
+          <span className="ht-two">
+            <strong className="kit-num">
+              {row.newestAppVersion || "Chưa rõ"} ({row.newestBuild ?? 0})
+            </strong>
+            <small>{OS[row.newestPlatform] || "Chưa rõ hệ máy"}</small>
+          </span>
+        ),
       },
       {
         field: "newestModelName",
-        headerName: "Model",
-        flex: 1.3,
-        minWidth: 180,
-        renderCell: (p) => (
-          <Stack sx={{ overflow: "hidden" }}>
-            <Typography noWrap>{p.value || "—"}</Typography>
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {p.row.newestBrand || "—"} / {p.row.newestModelId || "—"}
-            </Typography>
-          </Stack>
+        headerName: "Máy",
+        flex: 1.1,
+        minWidth: 160,
+        renderCell: ({ row }) => (
+          <span className="ht-two">
+            <strong>{row.newestModelName || "Chưa rõ"}</strong>
+            <small>{[row.newestBrand, row.newestModelId].filter(Boolean).join(", ")}</small>
+          </span>
+        ),
+      },
+      {
+        field: "deviceCount",
+        headerName: "Số máy",
+        width: 125,
+        renderCell: ({ row }) => (
+          <span className="ht-two">
+            <strong className="kit-num">
+              <Lb>Số máy</Lb>
+              {row.deviceCount ?? 0}
+            </strong>
+            <small>
+              {[row.iosCount && `${row.iosCount} iOS`, row.androidCount && `${row.androidCount} Android`]
+                .filter(Boolean)
+                .join(", ")}
+            </small>
+          </span>
         ),
       },
       {
         field: "hasPush",
-        headerName: "Push Notification",
-        width: 90,
-        align: "center",
-        headerAlign: "center",
-        renderCell: (p) => (
-          <Chip
-            size="small"
-            label={p.value ? "Yes" : "No"}
-            color={p.value ? "success" : "default"}
-          />
+        headerName: "Nhận thông báo",
+        width: 125,
+        renderCell: ({ value }) => (
+          <span>
+            <Lb>Nhận thông báo</Lb>
+            {value ? "Có" : "Không"}
+          </span>
         ),
       },
       {
-        field: "behindBy",
-        headerName: "Behind",
-        width: 90,
-        type: "number",
-        align: "center",
-        headerAlign: "center",
-      },
-      {
         field: "lastSeenAt",
-        headerName: "Last seen",
-        flex: 1,
-        minWidth: 180,
-        valueGetter: (p) => p.row.lastSeenAt,
-        renderCell: (p) => <Typography>{formatTime(p.value)}</Typography>,
-      },
-      {
-        field: "status",
-        headerName: "Status",
+        headerName: "Mở app lần cuối",
         width: 140,
-        align: "center",
-        headerAlign: "center",
-        sortable: true,
-        renderCell: (p) => (
-          <StatusPill
-            status={p.row.status}
-            newestBuild={Number(p.row.newestBuild || 0)}
-            cfg={usersCfg}
-            behindBy={p.row.behindBy}
-          />
+        renderCell: ({ value }) => (
+          <span title={fmtDateTime(value)}>
+            <Lb>Mở app</Lb>
+            {fmtRelative(value)}
+          </span>
         ),
       },
       {
         field: "actions",
         headerName: "",
-        width: 64,
-        align: "center",
-        headerAlign: "center",
+        width: 100,
+        align: "right",
         sortable: false,
-        filterable: false,
-        renderCell: (p) => (
-          <Tooltip title="Xem thiết bị">
-            <IconButton size="small" onClick={() => openDevices(p.row)}>
-              <VisibilityIcon fontSize="inherit" />
-            </IconButton>
-          </Tooltip>
+        renderCell: ({ row }) => (
+          <button type="button" className="kit-link" onClick={() => setViewing(row)}>
+            Xem máy
+          </button>
         ),
       },
     ],
-    [usersCfg]
+    []
   );
+
+  const sum = statsQ.data?.summary || {};
+  const num = (v) => (statsQ.isLoading ? "…" : fmtNumber(v));
+  const notSet = q?.error?.status === 404;
+  const filtering = filterType !== "all" || typing !== "";
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <ToastContainer position="top-right" autoClose={2200} theme="colored" newestOnTop />
-
-      <Container maxWidth="lg" sx={{ py: 3 }}>
-        <Typography variant="h5" fontWeight={800} gutterBottom>
-          Quản trị phiên bản ứng dụng
-        </Typography>
-
-        {/* Tabs platform */}
-        <Paper variant="outlined" sx={{ mb: 2 }}>
-          <Tabs
-            value={tab}
-            onChange={(_, v) => setTab(v)}
-            aria-label="platform tabs"
-            variant="fullWidth"
+      <PageTop
+        desc="Báo người dùng có bản mới và chặn các bản quá cũ. App kiểm tra mỗi lần mở."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => {
+              statsQ.refetch();
+              usersQ.refetch();
+              reload();
+            }}
+            disabled={q.isFetching}
           >
-            {PLATFORMS.map((p) => (
-              <Tab key={p} value={p} label={p.toUpperCase()} />
-            ))}
-          </Tabs>
-        </Paper>
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack ht">
+        <Segments label="Hệ máy" value={tab} onChange={changeTab} options={PLATFORMS} />
 
-        {/* Cấu hình phiên bản */}
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <Stack spacing={2}>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+        <Section
+          title={tab === "all" ? "Cấu hình dùng chung" : `Cấu hình ${platformName}`}
+          desc={
+            tab === "all"
+              ? "Áp dụng cho hệ máy chưa có cấu hình riêng."
+              : "Chưa lưu riêng cho hệ máy này thì các ô đang hiện số của cấu hình dùng chung."
+          }
+          actions={dirty ? <Tag tone="warn">Chưa lưu</Tag> : null}
+        >
+          {q.error && !notSet ? (
+            <Alert severity="error">
+              Không tải được cấu hình đang chạy. {errText(q.error)} Đừng lưu khi các ô còn trống.
+            </Alert>
+          ) : null}
+          {notSet ? (
+            <Alert severity="info">
+              Chưa có cấu hình nào nên app chưa kiểm tra phiên bản. Điền các ô dưới đây rồi lưu.
+            </Alert>
+          ) : null}
+          {minTooHigh ? (
+            <Alert severity="warning">
+              Bản thấp nhất được dùng đang cao hơn bản mới nhất. Lưu như vậy thì cả bản mới nhất cũng
+              bị chặn.
+            </Alert>
+          ) : null}
+          {hidden && usersQ.isError ? (
+            <Alert severity="warning">
+              Không đọc được phần trăm áp dụng và các bản đang bị khoá. Lưu lúc này sẽ thay bằng giá trị
+              trong hai ô đó.
+            </Alert>
+          ) : null}
+          <div className="ht-form">
+            <TextField
+              fullWidth
+              label="Phiên bản mới nhất"
+              value={form.latestVersion}
+              placeholder="1.1.24"
+              onChange={(e) => set("latestVersion", e.target.value)}
+              helperText="Số người dùng nhìn thấy."
+            />
+            <TextField
+              fullWidth
+              label="Số bản dựng mới nhất"
+              value={form.latestBuild}
+              inputProps={{ inputMode: "numeric" }}
+              onChange={(e) => set("latestBuild", digits(e.target.value))}
+              helperText="App có số nhỏ hơn được mời cập nhật nhưng vẫn dùng được."
+            />
+            <TextField
+              fullWidth
+              label="Số bản dựng thấp nhất được dùng"
+              value={form.minSupportedBuild}
+              error={minTooHigh}
+              inputProps={{ inputMode: "numeric" }}
+              onChange={(e) => set("minSupportedBuild", digits(e.target.value))}
+              helperText="App có số nhỏ hơn bị chặn, phải cập nhật mới vào được."
+            />
+            <TextField
+              fullWidth
+              label="Đường dẫn tải app"
+              value={form.storeUrl}
+              placeholder="https://apps.apple.com/…"
+              onChange={(e) => set("storeUrl", e.target.value)}
+              helperText="Nút Cập nhật trong app mở trang này."
+            />
+            <TextField
+              fullWidth
+              label="Khoá riêng các bản dựng"
+              value={form.blocked}
+              placeholder="101, 102, 103"
+              onChange={(e) => set("blocked", e.target.value)}
+              helperText="Dùng khi một bản bị lỗi nặng. Ngăn bằng dấu phẩy."
+            />
+            <div className="ht-form">
               <TextField
-                label="latestVersion"
-                value={latestVersion}
-                onChange={(e) => setLatestVersion(e.target.value)}
-                fullWidth
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <BoltIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                }}
-                helperText="Version hiển thị (vd: 1.0.3)"
-              />
-              <TextField
-                label="latestBuild"
-                value={latestBuild}
-                onChange={(e) => setLatestBuild(e.target.value.replace(/\D+/g, ""))}
                 fullWidth
                 type="number"
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <BoltIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                }}
-                helperText="Build khuyến nghị (iOS buildNumber, Android versionCode)"
-              />
-            </Stack>
-
-            <TextField
-              label="minSupportedBuild (force < giá trị này)"
-              value={minSupportedBuild}
-              onChange={(e) => setMinSupportedBuild(e.target.value.replace(/\D+/g, ""))}
-              type="number"
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SecurityIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-              helperText="Bản thấp hơn sẽ bị chặn (HTTP 426)"
-            />
-
-            <TextField
-              label="storeUrl"
-              value={storeUrl}
-              onChange={(e) => setStoreUrl(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <LinkIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-              helperText="Link App Store / Play Store"
-            />
-
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <TextField
-                label="rollout percentage"
-                value={rolloutPct}
+                label="Chặn bản cũ ở"
+                value={form.percentage}
+                inputProps={{ min: 0, max: 100 }}
+                InputProps={{ endAdornment: "%" }}
                 onChange={(e) => {
                   const n = Number(e.target.value);
-                  if (Number.isFinite(n)) setRolloutPct(n);
+                  if (Number.isFinite(n)) set("percentage", n);
                 }}
-                type="number"
-                InputProps={{
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <PercentIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                }}
-                helperText="Áp lực force theo % cohort (giảm rủi ro rollout)"
-                fullWidth
+                helperText="Để dưới 100 để chặn dần, tránh dồn người cùng lúc."
               />
-              <FormControl fullWidth>
-                <InputLabel id="cohort-label">cohortKey</InputLabel>
-                <Select
-                  labelId="cohort-label"
-                  label="cohortKey"
-                  value={rolloutCohort}
-                  onChange={(e) => setRolloutCohort(e.target.value)}
-                >
-                  <MenuItem value="deviceId">deviceId</MenuItem>
-                  <MenuItem value="userId">userId</MenuItem>
-                </Select>
-              </FormControl>
-            </Stack>
-
-            <TextField
-              label="blockedBuilds (comma-separated)"
-              value={blocked}
-              onChange={(e) => setBlocked(e.target.value)}
-              helperText="Kill-switch build lỗi, ví dụ: 101, 102, 103"
-            />
-
-            <TextField
-              label="changelog"
-              value={changelog}
-              onChange={(e) => setChangelog(e.target.value)}
-              multiline
-              minRows={3}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <NotesIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-            />
-
-            {behindHint ? <Alert severity={behindHint.type}>{behindHint.text}</Alert> : null}
-
-            <Divider />
-
-            <Stack direction="row" spacing={1} justifyContent="flex-end">
-              <Button
-                variant="outlined"
-                startIcon={<RefreshIcon />}
-                onClick={handleReload}
-                disabled={q.isFetching}
+              <TextField
+                select
+                fullWidth
+                label="Tính theo"
+                value={form.cohortKey}
+                onChange={(e) => set("cohortKey", e.target.value)}
               >
-                Tải lại
-              </Button>
-              <Button
-                variant="contained"
-                startIcon={<SaveIcon />}
-                onClick={onSave}
-                disabled={saveState.isLoading}
-              >
-                Lưu cấu hình ({tab.toUpperCase()})
-              </Button>
-            </Stack>
+                <MenuItem value="deviceId">Máy</MenuItem>
+                <MenuItem value="userId">Tài khoản</MenuItem>
+              </TextField>
+            </div>
+            <div className="ht-wide">
+              <TextField
+                fullWidth
+                multiline
+                minRows={3}
+                label="Có gì mới"
+                value={form.changelog}
+                onChange={(e) => set("changelog", e.target.value)}
+                helperText="Hiện trong lời mời cập nhật."
+              />
+            </div>
+          </div>
+          <div className="kit-row ht-end">
+            <Button variant="contained" onClick={onSave} disabled={saveState.isLoading}>
+              {saveState.isLoading ? "Đang lưu…" : `Lưu cấu hình ${saveName}`}
+            </Button>
+          </div>
+          <Fold title="Số bản dựng lấy ở đâu">
+            <p className="kit-sub">
+              iOS: <code>ios.buildNumber</code>. Android: <code>android.versionCode</code>. App gửi số này
+              kèm mỗi yêu cầu (<code>X-Build</code>), máy chủ so với số thấp nhất và trả mã 426 khi chặn.
+            </p>
+          </Fold>
+        </Section>
 
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
-              Tip: iOS dùng <b>ios.buildNumber</b> (chuỗi số), Android dùng{" "}
-              <b>android.versionCode</b> (số). App client gửi <code>X-Build</code> để server so với{" "}
-              <code>minSupportedBuild</code>.
-            </Typography>
-          </Stack>
-        </Paper>
+        {statsQ.isError ? (
+          <Section title="Thống kê phiên bản">
+            <LoadError title="Chưa tải được thống kê" error={statsQ.error} onRetry={statsQ.refetch} />
+          </Section>
+        ) : (
+          <>
+            <Stats
+              items={[
+                {
+                  label: "Người dùng",
+                  value: num(sum.uniqueUsersCount),
+                  note: `${num(sum.totalDevices)} máy`,
+                  onClick: () => setFilterType("all"),
+                  active: filterType === "all",
+                },
+                {
+                  label: "Máy dùng bản cũ",
+                  value: num(sum.behind),
+                  tone: sum.behind > 0 ? "warn" : undefined,
+                  note: "Vẫn dùng được",
+                  onClick: () => setFilterType("soft"),
+                  active: filterType === "soft",
+                },
+                {
+                  label: "Máy bị chặn",
+                  value: num(sum.force),
+                  tone: sum.force > 0 ? "bad" : undefined,
+                  note: "Phải cập nhật",
+                  onClick: () => setFilterType("force"),
+                  active: filterType === "force",
+                },
+                {
+                  label: "Theo hệ máy",
+                  value: `${num(statsQ.data?.platformBreakdown?.ios)} / ${num(
+                    statsQ.data?.platformBreakdown?.android
+                  )}`,
+                  note: "iOS / Android",
+                },
+              ]}
+            />
+            <div className="kit-cols">
+              <Section title="Phiên bản đang dùng nhiều">
+                <Bars
+                  items={(statsQ.data?.topAppVersions ?? []).map((v) => ({
+                    label: v.appVersion,
+                    value: v.count,
+                    text: `${fmtNumber(v.count)} máy`,
+                  }))}
+                />
+              </Section>
+              <Section title="Bản dựng đang dùng nhiều">
+                <Bars
+                  items={(statsQ.data?.topBuilds ?? []).map((b) => ({
+                    label: `Bản dựng ${b.buildNumber}`,
+                    value: b.count,
+                    text: `${fmtNumber(b.count)} máy`,
+                  }))}
+                />
+              </Section>
+            </div>
+          </>
+        )}
 
-        {/* ==== THỐNG KÊ & DANH SÁCH USER ==== */}
-        <Paper variant="outlined" sx={{ p: 2, mt: 3 }}>
-          <Typography variant="h6" fontWeight={800} gutterBottom>
-            Thống kê & người dùng theo phiên bản
-          </Typography>
-
-          {/* Bộ lọc */}
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ mb: 2 }}>
-            <FormControl fullWidth>
-              <InputLabel id="flt-type-label">Loại</InputLabel>
-              <Select
-                labelId="flt-type-label"
-                label="Loại"
+        <Section title="Người dùng theo phiên bản" flush>
+          <div className="ht-bar">
+            <FilterBar
+              onClear={
+                filtering
+                  ? () => {
+                      setFilterType("all");
+                      setTyping("");
+                    }
+                  : null
+              }
+              end={
+                <label className="ht-tick" htmlFor="av-devices">
+                  <input
+                    id="av-devices"
+                    type="checkbox"
+                    checked={includeDevices}
+                    onChange={(e) => setIncludeDevices(e.target.checked)}
+                  />
+                  Kèm danh sách máy
+                </label>
+              }
+            >
+              <SearchBox
+                value={typing}
+                onChange={setTyping}
+                placeholder="Tên, email, máy hoặc phiên bản"
+              />
+              <Pick
+                label="Trạng thái"
                 value={filterType}
-                onChange={(e) => setFilterType(e.target.value)}
-              >
-                <MenuItem value="all">Tất cả</MenuItem>
-                <MenuItem value="soft">Chậm (soft)</MenuItem>
-                <MenuItem value="force">Bị chặn (force)</MenuItem>
-              </Select>
-            </FormControl>
-
-            <TextField
-              label="Tìm theo tên/email / model / build / version"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              }}
-              fullWidth
+                onChange={setFilterType}
+                options={[
+                  { value: "all", label: "Tất cả" },
+                  { value: "soft", label: "Bản cũ" },
+                  { value: "force", label: "Bị chặn" },
+                ]}
+              />
+              <Pick
+                label="Lấy"
+                value={limit}
+                onChange={setLimit}
+                options={[50, 100, 200, 500, 1000, 5000].map((n) => ({
+                  value: n,
+                  label: `${n.toLocaleString("vi-VN")} người`,
+                }))}
+              />
+            </FilterBar>
+          </div>
+          {usersQ.isError && usersQ.error?.status === 404 ? (
+            <Empty
+              icon="phonelink_setup"
+              title="Chưa có cấu hình phiên bản"
+              text="Lưu cấu hình ở trên thì hệ thống mới so được ai đang dùng bản cũ."
             />
-            <TextField
-              label="Giới hạn"
-              type="number"
-              value={limit}
-              onChange={(e) => setLimit(Math.max(1, Number(e.target.value || 50)))}
-              sx={{ maxWidth: 160 }}
+          ) : usersQ.isError ? (
+            <LoadError
+              title="Chưa tải được danh sách người dùng"
+              error={usersQ.error}
+              onRetry={usersQ.refetch}
+              busy={usersQ.isFetching}
             />
-
-            <Box sx={{ display: "flex", gap: 1 }}>
-              <Button
-                variant="outlined"
-                startIcon={<RefreshIcon />}
-                onClick={() => {
-                  statsQ.refetch && statsQ.refetch();
-                  usersQ.refetch && usersQ.refetch();
-                }}
-              >
-                Làm mới
-              </Button>
-            </Box>
-          </Stack>
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Switch
-              checked={includeDevices}
-              onChange={(e) => setIncludeDevices(e.target.checked)}
+          ) : !users.length && !usersQ.isFetching ? (
+            <Empty
+              title={filtering ? "Không có ai khớp bộ lọc" : "Chưa có ai mở app"}
+              text={filtering ? "Đổi trạng thái hoặc xoá chữ đang tìm." : undefined}
             />
-            <Typography variant="body2">Tải kèm danh sách thiết bị</Typography>
-          </Stack>
-
-          {/* Cards thống kê */}
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ mb: 2 }}>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="body2" color="text.secondary">
-                Thiết bị
-              </Typography>
-              <Stack direction="row" alignItems="center" gap={1}>
-                <DevicesIcon fontSize="small" />
-                <Typography variant="h6">
-                  {statsQ.data?.summary?.totalDevices ?? (statsQ.isFetching ? "…" : "0")}
-                </Typography>
-              </Stack>
-            </Paper>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="body2" color="text.secondary">
-                Người dùng
-              </Typography>
-              <Stack direction="row" alignItems="center" gap={1}>
-                <PeopleIcon fontSize="small" />
-                <Typography variant="h6">
-                  {statsQ.data?.summary?.uniqueUsersCount ?? (statsQ.isFetching ? "…" : "0")}
-                </Typography>
-              </Stack>
-            </Paper>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="body2" color="text.secondary">
-                Chậm (soft)
-              </Typography>
-              <Stack direction="row" alignItems="center" gap={1}>
-                <ReportProblemIcon fontSize="small" />
-                <Typography variant="h6">
-                  {statsQ.data?.summary?.behind ?? (statsQ.isFetching ? "…" : "0")}
-                </Typography>
-              </Stack>
-            </Paper>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="body2" color="text.secondary">
-                Bị chặn (force)
-              </Typography>
-              <Stack direction="row" alignItems="center" gap={1}>
-                <BlockIcon fontSize="small" />
-                <Typography variant="h6">
-                  {statsQ.data?.summary?.force ?? (statsQ.isFetching ? "…" : "0")}
-                </Typography>
-              </Stack>
-            </Paper>
-          </Stack>
-
-          {/* Breakdown theo platform + top lists */}
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ mb: 2 }}>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="subtitle2" gutterBottom>
-                Phân bổ nền tảng
-              </Typography>
-              <Stack direction="row" spacing={2} alignItems="center">
-                <Chip
-                  icon={<PhoneIphoneIcon />}
-                  label={`iOS: ${statsQ.data?.platformBreakdown?.ios ?? 0}`}
-                  variant="outlined"
-                  size="small"
-                />
-                <Chip
-                  icon={<AndroidIcon />}
-                  label={`Android: ${statsQ.data?.platformBreakdown?.android ?? 0}`}
-                  variant="outlined"
-                  size="small"
-                />
-              </Stack>
-            </Paper>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="subtitle2" gutterBottom>
-                Top Builds
-              </Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap">
-                {(statsQ.data?.topBuilds ?? []).map((b) => (
-                  <Chip
-                    key={b.buildNumber}
-                    icon={<MemoryIcon />}
-                    label={`${b.buildNumber} (${b.count})`}
-                    size="small"
-                    sx={{ mb: 1 }}
-                  />
-                ))}
-              </Stack>
-            </Paper>
-            <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-              <Typography variant="subtitle2" gutterBottom>
-                Top App Versions
-              </Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap">
-                {(statsQ.data?.topAppVersions ?? []).map((v) => (
-                  <Chip
-                    key={v.appVersion}
-                    icon={<InfoOutlinedIcon />}
-                    label={`${v.appVersion} (${v.count})`}
-                    size="small"
-                    sx={{ mb: 1 }}
-                  />
-                ))}
-              </Stack>
-            </Paper>
-          </Stack>
-
-          {/* DataGrid danh sách user */}
-          <div style={{ width: "100%" }}>
+          ) : (
             <DataGrid
+              className="ht-grid"
               autoHeight
               rows={users}
               getRowId={(r) => r.userId || r.userEmail || `${r.userName}-${r.lastSeenAt}`}
               columns={columns}
               loading={usersQ.isFetching}
-              disableRowSelectionOnClick
               pageSizeOptions={[10, 25, 50, 100]}
               initialState={{
-                pagination: { paginationModel: { pageSize: Math.min(limit, 100), page: 0 } },
-                density: "compact",
+                pagination: { paginationModel: { pageSize: 25, page: 0 } },
                 sorting: {
                   sortModel: [
                     { field: "status", sort: "asc" },
@@ -773,98 +661,53 @@ export default function AdminAppVersionPage() {
                   ],
                 },
               }}
-              slots={{ toolbar: GridToolbar }}
-              slotProps={{
-                toolbar: { showQuickFilter: true, quickFilterProps: { debounceMs: 300 } },
-              }}
             />
-          </div>
-
-          <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 1 }}>
-            Config hiện tại: latestBuild = <b>{usersCfg.latestBuild ?? 0}</b>, minSupportedBuild ={" "}
-            <b>{usersCfg.minSupportedBuild ?? 0}</b>. Trạng thái dựa trên <i>newestBuild</i> & logic
-            server (<i>blocked/force/soft/ok</i>).
-          </Typography>
-        </Paper>
-      </Container>
-
-      {/* Drawer hiển thị danh sách thiết bị */}
-      <Drawer
-        anchor="right"
-        open={drawerOpen}
-        onClose={closeDevices}
-        PaperProps={{ sx: { width: 420 } }}
-      >
-        <Box sx={{ p: 2 }}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-            <Typography variant="h6" fontWeight={800}>
-              Thiết bị của {drawerUser?.userName || "—"}
-            </Typography>
-            <Tooltip title="Mở hồ sơ (nếu có)">
-              <span>
-                <IconButton size="small" disabled>
-                  <OpenInNewIcon fontSize="inherit" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-          <Divider sx={{ mb: 2 }} />
-          {drawerUser?.devices?.length ? (
-            <List dense>
-              {drawerUser.devices.map((d, idx) => (
-                <ListItem key={`${d.deviceId}-${idx}`} alignItems="flex-start" sx={{ mb: 1 }}>
-                  <ListItemIcon>
-                    {d.platform === "ios" ? <PhoneIphoneIcon /> : <AndroidIcon />}
-                  </ListItemIcon>
-                  <ListItemText
-                    primary={
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Typography fontWeight={700}>
-                          {d.deviceModelName || d.deviceModel || "—"}
-                        </Typography>
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          icon={<UsbIcon />}
-                          label={d.deviceId || "—"}
-                        />
-                      </Stack>
-                    }
-                    secondary={
-                      <Stack spacing={0.2} sx={{ mt: 0.5 }}>
-                        <KeyValue k="Brand" v={d.deviceBrand || "—"} />
-                        <KeyValue k="Model ID" v={d.deviceModelId || "—"} />
-                        <KeyValue
-                          k="App Version"
-                          v={`${d.appVersion || "0.0.0"} (${d.buildNumber ?? 0})`}
-                        />
-                        <KeyValue k="First seen" v={formatTime(d.firstSeenAt)} />
-                        <KeyValue k="Last seen" v={formatTime(d.lastSeenAt)} />
-                        <KeyValue k="Push token" v={d.pushToken ? "Yes" : "No"} />
-                      </Stack>
-                    }
-                  />
-                </ListItem>
-              ))}
-            </List>
-          ) : (
-            <Alert severity="info" icon={<InfoOutlinedIcon />}>
-              Không có dữ liệu thiết bị. Hãy bật “Tải kèm danh sách thiết bị” hoặc chọn user khác.
-            </Alert>
           )}
-        </Box>
-      </Drawer>
+        </Section>
+      </div>
+
+      <Dialog open={Boolean(viewing)} onClose={() => setViewing(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Máy của {viewing?.userName || "người dùng"}</DialogTitle>
+        <DialogContent className="ht">
+          {viewing?.devices?.length ? (
+            <div className="ht-boxes">
+              {viewing.devices.map((d) => (
+                <div className="ht-box" key={`${d.deviceId}-${d.platform}`}>
+                  <header>
+                    <strong>{d.deviceModelName || d.deviceModel || "Máy chưa rõ tên"}</strong>
+                    <Tag>{OS[d.platform] || d.platform}</Tag>
+                  </header>
+                  <Facts
+                    rows={[
+                      ["Phiên bản", `${d.appVersion || "0.0.0"} (${d.buildNumber ?? 0})`],
+                      ["Hãng", d.deviceBrand || "Chưa rõ"],
+                      ["Nhận thông báo", d.pushToken ? "Có" : "Không"],
+                      ["Mở app lần đầu", fmtDateTime(d.firstSeenAt)],
+                      ["Mở app lần cuối", fmtDateTime(d.lastSeenAt)],
+                    ]}
+                  />
+                  <Fold title="Mã máy">
+                    <p className="ht-mono">{d.deviceId || "Không có"}</p>
+                    <p className="kit-sub">Mã kiểu máy: {d.deviceModelId || "không có"}</p>
+                  </Fold>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Empty
+              icon="phonelink_off"
+              title="Chưa tải danh sách máy"
+              text="Đánh dấu “Kèm danh sách máy” ở thanh lọc rồi mở lại."
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" color="inherit" onClick={() => setViewing(null)}>
+            Đóng
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Footer />
     </DashboardLayout>
   );
 }
-
-KeyValue.propTypes = {
-  k: PropTypes.node.isRequired, // nhãn bên trái
-  v: PropTypes.node, // giá trị bên phải (string/number/element đều OK)
-  mono: PropTypes.bool, // hiển thị font monospace cho v
-};
-
-KeyValue.defaultProps = {
-  v: "—",
-  mono: false,
-};

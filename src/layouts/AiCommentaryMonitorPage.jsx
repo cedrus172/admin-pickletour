@@ -1,35 +1,30 @@
 /* eslint-disable react/prop-types */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Divider,
-  Grid,
-  LinearProgress,
-  Link,
-  MenuItem,
-  Stack,
-  Switch,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
-import { DataGrid } from "dreamspos/ui/DataGrid";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SearchIcon from "@mui/icons-material/Search";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
-import { Link as RouterLink } from "react-router-dom";
-
+import Icon from "@mui/material/Icon";
+import { Alert, Button, LinearProgress, MenuItem, Skeleton, TextField } from "dreamspos/ui";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  StatusTag,
+  SwitchRow,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useSocket } from "context/SocketContext";
 import useInfinitePagedQuery from "hooks/useInfinitePagedQuery";
 import useInfiniteScrollSentinel from "hooks/useInfiniteScrollSentinel";
@@ -43,29 +38,42 @@ import {
   useGetSystemSettingsQuery,
   useUpdateSystemSettingsMutation,
 } from "slices/settingsApiSlice";
-
-dayjs.extend(relativeTime);
+import { Bar, LiveMark, Verdict } from "./giamsat/parts";
+import {
+  COMMENTARY_STATUS,
+  JobRow,
+  LANGUAGES,
+  MatchName,
+  OpenLink,
+  REC_STATUS,
+  TONES,
+  VOICES,
+  commentaryKey,
+  errorVi,
+  gatewayPart,
+  gatewayText,
+  openUrl,
+  pairText,
+  stepText,
+} from "./giamsat/ghi";
 
 const PAGE_SIZE = 0;
+const DRIVE_PAGE = "/admin/live-recording-drive-monitor";
 
 const FILTER_OPTIONS = [
   { value: "all", label: "Tất cả" },
-  { value: "processing", label: "Đang chạy / chờ" },
-  { value: "ready", label: "Đã xong" },
-  { value: "failed", label: "Lỗi" },
-  { value: "missing", label: "Ready nhưng chưa có BLV" },
+  { value: "processing", label: "Đang chạy, đang chờ" },
+  { value: "ready", label: "Đã có bình luận" },
+  { value: "failed", label: "Bị lỗi" },
+  { value: "missing", label: "Chưa có bình luận" },
 ];
-
-const RECORDING_STATUS_META = {
-  pending_export_window: { color: "secondary", label: "Chờ khung giờ đêm" },
-  exporting: { color: "info", label: "Đang xuất" },
-  ready: { color: "success", label: "Drive đã sẵn sàng" },
-  failed: { color: "error", label: "Export lỗi" },
-};
-
-const AI_COMMENTARY_LANGUAGE_OPTIONS = [
-  { value: "vi", label: "Tiếng Việt" },
-  { value: "en", label: "English" },
+const SORT_OPTIONS = [
+  { value: "newest", label: "Mới cập nhật" },
+  { value: "oldest", label: "Cập nhật lâu nhất" },
+];
+const TABS = [
+  { value: "monitor", label: "Theo dõi" },
+  { value: "settings", label: "Cài đặt" },
 ];
 
 function normalizeAiGatewayBaseUrl(value = "") {
@@ -117,85 +125,106 @@ function hydrateAiSettings(source) {
   };
 }
 
-function formatRelative(ts) {
-  if (!ts) return "-";
-  return dayjs(ts).fromNow();
+function getSourcePlaybackUrl(row) {
+  return row?.playbackUrl || row?.drivePreviewUrl || row?.driveRawUrl || row?.rawStreamUrl || null;
 }
 
-function formatDateTime(ts) {
-  if (!ts) return "-";
-  return dayjs(ts).format("DD/MM HH:mm:ss");
-}
-
-function formatDuration(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
-}
-
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
+/* ── Một video và bản bình luận của nó ── */
+function CommentaryText({ row, auto }) {
+  const commentary = row.aiCommentary || {};
+  const key = commentary.ready ? "completed" : commentaryKey(commentary);
+  const job = row.commentaryJob;
+  const working = job && ["queued", "running"].includes(commentaryKey(job));
+  const error = commentary.error || job?.lastError;
+  let note = auto ? "Hệ thống sẽ tự lồng tiếng." : "Tự chạy đang tắt, cần bấm Lồng tiếng.";
+  if (row.status !== "ready") note = "Chạy được khi video đã lên Drive.";
+  if (commentary.renderedAt) note = `Xong ${fmtRelative(commentary.renderedAt)}.`;
   return (
-    <Card sx={{ borderRadius: 3, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={0.6}>
-          <Typography variant="body2" sx={{ opacity: 0.7 }}>
-            {title}
-          </Typography>
-          <Typography variant="h4" sx={{ fontWeight: 800, color }}>
-            {value}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.65 }}>
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
+    <div className="gh-prog">
+      <div>
+        <StatusTag map={COMMENTARY_STATUS} value={key} />
+      </div>
+      {working ? <Bar value={Number(job.progressPercent) || 0} /> : null}
+      {working ? (
+        <div className="kit-sub">
+          {stepText(job)}, xong {Number(job.progressPercent) || 0}%. Cập nhật{" "}
+          {fmtRelative(job.updatedAt)}.
+        </div>
+      ) : null}
+      {error ? <div className="gs-bad">{errorVi(error)}</div> : null}
+      {!working && !error ? <div className="kit-sub">{note}</div> : null}
+    </div>
   );
 }
 
-function RecordingStatusChip({ row }) {
-  const meta = RECORDING_STATUS_META[row?.status] || {
-    color: "default",
-    label: row?.status || "Không rõ",
-  };
-  return <Chip size="small" color={meta.color} label={meta.label} />;
-}
-
-function CommentaryStatusChip({ commentary }) {
-  const status = String(commentary?.status || "idle").toLowerCase();
-  const meta =
-    status === "completed" || commentary?.ready
-      ? { color: "success", label: "BLV AI sẵn sàng" }
-      : status === "running"
-      ? { color: "info", label: "BLV AI đang render" }
-      : status === "queued"
-      ? { color: "secondary", label: "BLV AI đang chờ" }
-      : status === "failed"
-      ? { color: "error", label: "BLV AI lỗi" }
-      : { color: "default", label: "BLV AI chưa có" };
-  return <Chip size="small" color={meta.color} label={meta.label} />;
-}
-
-function matchesCommentaryFilter(row, filter) {
-  if (filter === "all") return true;
-
-  const status = String(row?.aiCommentary?.status || "").toLowerCase();
-  const ready = Boolean(row?.aiCommentary?.ready);
-
-  if (filter === "processing") return ["queued", "running"].includes(status);
-  if (filter === "ready") return ready || status === "completed";
-  if (filter === "failed") return status === "failed";
-  if (filter === "missing") {
-    return row?.status === "ready" && !ready && !["queued", "running"].includes(status);
+function VideoRow({ row, enabled, auto, busy, queueing, rerendering, onRun }) {
+  const commentary = row.aiCommentary || {};
+  const ready = row.status === "ready";
+  const running = ["queued", "running"].includes(String(commentary.status || "").toLowerCase());
+  const canQueue = enabled && ready && !running;
+  const canRerender = enabled && ready;
+  const dubbed = commentary.ready ? commentary.dubbedPlaybackUrl : null;
+  const source = getSourcePlaybackUrl(row);
+  let main;
+  if (queueing || rerendering) {
+    main = (
+      <Button size="small" variant="outlined" color="inherit" disabled>
+        Đang xếp hàng…
+      </Button>
+    );
+  } else if (dubbed) {
+    main = <OpenLink href={dubbed}>Xem bản có bình luận</OpenLink>;
+  } else {
+    main = (
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        disabled={!canQueue || busy}
+        onClick={() => onRun(row.recordingId, false)}
+      >
+        Lồng tiếng
+      </Button>
+    );
   }
-
-  return true;
-}
-
-function getSourcePlaybackUrl(row) {
-  return row?.playbackUrl || row?.drivePreviewUrl || row?.driveRawUrl || row?.rawStreamUrl || null;
+  return (
+    <li className="kit-item gh-row gh-ai">
+      <div>
+        <MatchName row={row} code={row.matchCode} />
+        {ready ? null : <StatusTag map={REC_STATUS} value={row.status} />}
+      </div>
+      <CommentaryText row={row} auto={auto} />
+      <div className="kit-sub kit-num" title={fmtDateTime(row.updatedAt)}>
+        {fmtRelative(row.updatedAt)}
+      </div>
+      <div className="gh-do">
+        {main}
+        <MoreMenu
+          label={`Thao tác khác với ${pairText(row)}`}
+          items={[
+            source
+              ? { label: "Xem video gốc", icon: "play_circle", onClick: () => openUrl(source) }
+              : null,
+            dubbed
+              ? {
+                  label: "Lồng tiếng thêm bản nữa",
+                  icon: "mic",
+                  disabled: !canQueue || busy,
+                  onClick: () => onRun(row.recordingId, false),
+                }
+              : null,
+            {
+              label: "Lồng tiếng lại từ đầu",
+              hint: canRerender ? "" : "Cần bật bình luận AI và có video trên Drive",
+              icon: "replay",
+              disabled: !canRerender || busy,
+              onClick: () => onRun(row.recordingId, true),
+            },
+          ]}
+        />
+      </div>
+    </li>
+  );
 }
 
 export default function AiCommentaryMonitorPage() {
@@ -203,6 +232,8 @@ export default function AiCommentaryMonitorPage() {
   const [socketOn, setSocketOn] = useState(Boolean(socket?.connected));
   const [search, setSearch] = useState("");
   const [commentaryFilter, setCommentaryFilter] = useState("all");
+  const [tab, setTab] = useState("monitor");
+  const [sort, setSort] = useState("newest");
   const [aiSettings, setAiSettings] = useState(null);
   const [queueingCommentaryId, setQueueingCommentaryId] = useState(null);
   const [rerenderingCommentaryId, setRerenderingCommentaryId] = useState(null);
@@ -211,7 +242,11 @@ export default function AiCommentaryMonitorPage() {
   const lastRealtimeRefetchAtRef = useRef(0);
   const [triggerMonitorQuery] = useLazyGetLiveRecordingMonitorQuery();
 
-  const { data: systemSettingsData } = useGetSystemSettingsQuery();
+  const {
+    data: systemSettingsData,
+    isError: isSettingsError,
+    refetch: refetchSettings,
+  } = useGetSystemSettingsQuery();
   const [updateSystemSettings, { isLoading: isSavingSettings }] = useUpdateSystemSettingsMutation();
 
   const queryArgs = useMemo(
@@ -325,7 +360,9 @@ export default function AiCommentaryMonitorPage() {
     };
   }, [refreshRecordingMonitor, refetchCommentaryMonitor, scheduleRealtimeRefetch, socket]);
 
-  const recentJobs = Array.isArray(commentaryMonitor?.recentJobs) ? commentaryMonitor.recentJobs : [];
+  const recentJobs = Array.isArray(commentaryMonitor?.recentJobs)
+    ? commentaryMonitor.recentJobs
+    : [];
   const activeJob = commentaryMonitor?.activeJob || null;
   const latestJobByRecordingId = useMemo(() => {
     const map = new Map();
@@ -361,10 +398,6 @@ export default function AiCommentaryMonitorPage() {
   const commentaryScriptGateway = gateway?.script || {};
   const commentaryTtsGateway = gateway?.tts || {};
   const gatewayOnline = gateway?.overallStatus === "online";
-  const gatewayMessage =
-    gateway?.overallStatus === "online"
-      ? `${gateway?.script?.message || "Script OK"} • ${gateway?.tts?.message || "TTS OK"}`
-      : gateway?.script?.message || gateway?.tts?.message || "Gateway chưa sẵn sàng";
   const commentaryScriptModels = Array.isArray(commentaryScriptGateway?.availableModels)
     ? commentaryScriptGateway.availableModels
     : [];
@@ -397,9 +430,7 @@ export default function AiCommentaryMonitorPage() {
     });
   };
 
-  const onAiToggle = (path) => (event) => {
-    updateAiSettingsField(path, event.target.checked);
-  };
+  const onAiToggle = (path) => (checked) => updateAiSettingsField(path, checked);
 
   const onAiChange = (path) => (event) => {
     updateAiSettingsField(path, event.target.value);
@@ -426,10 +457,10 @@ export default function AiCommentaryMonitorPage() {
         },
       }).unwrap();
       setAiSettings(hydrateAiSettings(updated));
-      toast.success("Đã lưu cấu hình BLV AI.");
+      toast.success("Đã lưu cài đặt bình luận viên AI");
       await refetchCommentaryMonitor();
     } catch (error) {
-      toast.error(error?.data?.message || error?.message || "Không thể lưu cấu hình BLV AI.");
+      toast.error(error?.data?.message || error?.message || "Chưa lưu được cài đặt, thử lại sau.");
     }
   };
 
@@ -440,7 +471,7 @@ export default function AiCommentaryMonitorPage() {
       ttsBaseUrl: localBaseUrl || prev?.ttsBaseUrl || "",
       ttsModel: "edge-tts-free",
     }));
-    toast.success("Đã điền sẵn preset Edge TTS miễn phí. Nhớ bấm Lưu cấu hình.");
+    toast.success("Đã điền giọng đọc miễn phí, bấm Lưu cài đặt để áp dụng");
   };
 
   const handleQueueCommentary = async (recordingId, forceRerender = false) => {
@@ -448,11 +479,11 @@ export default function AiCommentaryMonitorPage() {
       if (forceRerender) {
         setRerenderingCommentaryId(recordingId);
         await rerenderAiCommentary(recordingId).unwrap();
-        toast.success("Đã đưa job render lại BLV AI vào hàng đợi.");
+        toast.success("Đã xếp hàng để lồng tiếng lại");
       } else {
         setQueueingCommentaryId(recordingId);
         await queueAiCommentary(recordingId).unwrap();
-        toast.success("Đã đưa job BLV AI vào hàng đợi.");
+        toast.success("Đã xếp hàng để lồng tiếng AI");
       }
       refreshAll();
     } catch (error) {
@@ -460,8 +491,8 @@ export default function AiCommentaryMonitorPage() {
         error?.data?.message ||
           error?.error ||
           (forceRerender
-            ? "Không thể render lại BLV AI."
-            : "Không thể đưa job BLV AI vào hàng đợi.")
+            ? "Chưa lồng tiếng lại được, thử lại sau."
+            : "Chưa xếp hàng lồng tiếng được, thử lại sau.")
       );
     } finally {
       setQueueingCommentaryId(null);
@@ -469,812 +500,509 @@ export default function AiCommentaryMonitorPage() {
     }
   };
 
-  const columns = useMemo(
-    () => [
-      {
-        field: "match",
-        headerName: "Trận đấu",
-        minWidth: 320,
-        flex: 1.25,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.35} sx={{ py: 0.8 }}>
-            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-              {row.matchCode ? (
-                <Typography variant="body2" fontWeight={800}>
-                  {row.matchCode}
-                </Typography>
-              ) : null}
-              <RecordingStatusChip row={row} />
-            </Stack>
-            <Typography variant="body2" sx={{ whiteSpace: "normal" }}>
-              {row.participantsLabel || "Chưa rõ trận đấu"}
-            </Typography>
-            <Typography variant="caption" sx={{ opacity: 0.72 }}>
-              {row.competitionLabel || "-"}
-            </Typography>
-          </Stack>
-        ),
-      },
-      {
-        field: "commentary",
-        headerName: "BLV AI",
-        minWidth: 320,
-        sortable: false,
-        renderCell: ({ row }) => {
-          const commentary = row.aiCommentary || {};
-          const sourcePlaybackUrl = getSourcePlaybackUrl(row);
+  const summaryJobs = commentaryMonitor?.summary || {};
+  const visibleRows = useMemo(() => {
+    const time = (row) => new Date(row?.updatedAt || 0).getTime();
+    return [...rows].sort((a, b) => (sort === "oldest" ? time(a) - time(b) : time(b) - time(a)));
+  }, [rows, sort]);
+  const savedSettings = useMemo(
+    () => (systemSettingsData ? hydrateAiSettings(systemSettingsData) : null),
+    [systemSettingsData]
+  );
+  const dirty = Boolean(
+    aiSettings && savedSettings && JSON.stringify(aiSettings) !== JSON.stringify(savedSettings)
+  );
+  const showOnly = (value) => {
+    setTab("monitor");
+    setSearch("");
+    setCommentaryFilter(value);
+  };
 
-          return (
-            <Stack spacing={0.6} sx={{ py: 0.8 }}>
-              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                <CommentaryStatusChip commentary={commentary} />
-                {commentary?.ready && commentary?.dubbedPlaybackUrl ? (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    component={Link}
-                    href={commentary.dubbedPlaybackUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    startIcon={<PlayCircleOutlineIcon />}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    Mở BLV
-                  </Button>
-                ) : null}
-                {sourcePlaybackUrl ? (
+  const failed = Number(summaryJobs.failed || 0);
+  const working = Number(summaryJobs.queued || 0) + Number(summaryJobs.running || 0);
+  const issues = [];
+  if (commentaryMonitor && !gatewayOnline) {
+    issues.push({
+      tone: commentaryGlobalEnabled ? "bad" : "warn",
+      text: gatewayText(gateway),
+      action: "Mở cài đặt",
+      onClick: () => setTab("settings"),
+    });
+  }
+  if (recordingError) {
+    issues.push({ tone: "bad", text: "Chưa tải được danh sách video." });
+  }
+  if (failed) {
+    issues.push({
+      tone: "warn",
+      text: `${fmtNumber(failed)} lần lồng tiếng bị lỗi.`,
+      action: "Xem video bị lỗi",
+      onClick: () => showOnly("failed"),
+    });
+  }
+  const nowText = working
+    ? `${fmtNumber(working)} video đang được lồng tiếng hoặc chờ tới lượt.`
+    : "Không có video nào đang được lồng tiếng.";
+
+  let verdict = <Verdict tone="good" title="Bình luận viên AI đang chạy tốt" text={nowText} />;
+  if (isCommentaryError && !commentaryMonitor) {
+    verdict = (
+      <Verdict
+        tone="bad"
+        title="Chưa tải được tình trạng bình luận viên AI"
+        text="Máy chủ chưa trả lời. Bấm Tải lại, nếu vẫn lỗi thì xem trang Tình trạng máy chủ."
+        end={
+          <Button variant="outlined" color="inherit" onClick={refreshAll}>
+            Tải lại
+          </Button>
+        }
+      />
+    );
+  } else if (!commentaryMonitor) {
+    verdict = <Skeleton variant="rounded" height={84} />;
+  } else if (!commentaryGlobalEnabled) {
+    verdict = (
+      <Verdict
+        tone="warn"
+        title="Bình luận viên AI đang tắt"
+        text="Không video nào được lồng tiếng, kể cả khi bấm tay."
+        issues={issues}
+        end={
+          tab === "settings" ? null : (
+            <Button variant="outlined" color="inherit" onClick={() => setTab("settings")}>
+              Bật trong cài đặt
+            </Button>
+          )
+        }
+      />
+    );
+  } else if (issues.length) {
+    verdict = (
+      <Verdict
+        tone={issues.some((it) => it.tone === "bad") ? "bad" : "warn"}
+        title={issues.length === 1 ? "Có một việc cần xem" : `Có ${issues.length} việc cần xem`}
+        text={nowText}
+        issues={issues}
+      />
+    );
+  }
+
+  const stat = (label, filter, value, note, tone, loaded = commentaryMonitor) => ({
+    label,
+    value: loaded ? fmtNumber(value) : "—",
+    note,
+    tone,
+    active: commentaryFilter === filter,
+    onClick: () => setCommentaryFilter(commentaryFilter === filter ? "all" : filter),
+  });
+
+  const filtering = Boolean(search || commentaryFilter !== "all");
+  let list;
+  if (recordingError && !recordingRows.length) {
+    list = (
+      <Empty
+        icon="cloud_off"
+        title="Chưa tải được danh sách video"
+        action={
+          <Button variant="outlined" color="inherit" onClick={refreshAll}>
+            Tải lại
+          </Button>
+        }
+      />
+    );
+  } else if (isInitialLoading && !rows.length) {
+    list = (
+      <div className="kit-card-body" aria-busy="true">
+        <Skeleton variant="rounded" height={220} />
+      </div>
+    );
+  } else if (!rows.length) {
+    list = (
+      <Empty
+        icon={filtering ? "search_off" : "record_voice_over"}
+        title={filtering ? "Không có video nào khớp" : "Chưa có video nào"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc."
+            : "Video trận đã lên Drive sẽ hiện ở đây để lồng tiếng."
+        }
+      />
+    );
+  } else {
+    list = (
+      <>
+        <ul className="kit-list">
+          {visibleRows.map((row) => (
+            <VideoRow
+              key={row.id}
+              row={row}
+              enabled={commentaryGlobalEnabled}
+              auto={commentaryAutoEnabled}
+              busy={Boolean(queueingCommentaryId || rerenderingCommentaryId)}
+              queueing={queueingCommentaryId === row.recordingId}
+              rerendering={rerenderingCommentaryId === row.recordingId}
+              onRun={handleQueueCommentary}
+            />
+          ))}
+        </ul>
+        <div className="kit-pager">
+          <span>
+            {rows.length === Number(count)
+              ? `${fmtNumber(count)} video`
+              : `Đang hiện ${fmtNumber(rows.length)} trên ${fmtNumber(count)} video`}
+          </span>
+          {hasMore ? <span>Kéo xuống để xem thêm</span> : null}
+        </div>
+      </>
+    );
+  }
+
+  const text = (path, label, props = {}) => (
+    <TextField
+      size="small"
+      label={label}
+      value={aiSettings?.[path] ?? ""}
+      onChange={onAiChange(path)}
+      fullWidth
+      // eslint-disable-next-line react/jsx-props-no-spreading
+      {...props}
+    />
+  );
+  // Giữ giá trị đang lưu trong danh sách kể cả khi máy chủ chưa trả danh sách về
+  const withCurrent = (list_, current) =>
+    current && !list_.includes(current) ? [current, ...list_] : list_;
+  const presetIds = (options, names) =>
+    options.length ? options.map((o) => o.id) : Object.keys(names);
+  const presetLabel = (options, names, id) =>
+    names[id] || options.find((o) => o.id === id)?.label || id;
+  const selectField = (path, label, ids, labelOf, props = {}) =>
+    text(path, label, {
+      select: true,
+      ...props,
+      children: withCurrent(ids, aiSettings?.[path]).map((id) => (
+        <MenuItem key={id || "auto"} value={id}>
+          {labelOf(id)}
+        </MenuItem>
+      )),
+    });
+
+  let settingsBody = <Skeleton variant="rounded" height={320} />;
+  if (isSettingsError && !aiSettings) {
+    settingsBody = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={() => refetchSettings()}>
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được cài đặt.
+      </Alert>
+    );
+  } else if (aiSettings) {
+    settingsBody = (
+      <>
+        <Section title="Khi nào lồng tiếng">
+          <SwitchRow
+            label="Bật bình luận viên AI"
+            hint="Tắt thì không tự chạy và cũng không bấm tay được."
+            checked={Boolean(aiSettings.enabled)}
+            onChange={onAiToggle("enabled")}
+          />
+          <SwitchRow
+            label="Tự lồng tiếng sau khi video lên Drive"
+            hint="Chỉ chạy khi trận đã kết thúc và video đã sẵn sàng."
+            checked={Boolean(aiSettings.autoGenerateAfterDriveUpload)}
+            onChange={onAiToggle("autoGenerateAfterDriveUpload")}
+          />
+        </Section>
+        <Section title="Giọng và âm thanh">
+          <div className="gh-form">
+            {selectField(
+              "defaultLanguage",
+              "Ngôn ngữ",
+              Object.keys(LANGUAGES),
+              (id) => LANGUAGES[id] || id
+            )}
+            {selectField("defaultVoicePreset", "Giọng", presetIds(voiceOptions, VOICES), (id) =>
+              presetLabel(voiceOptions, VOICES, id)
+            )}
+            {selectField("defaultTonePreset", "Tông giọng", presetIds(toneOptions, TONES), (id) =>
+              presetLabel(toneOptions, TONES, id)
+            )}
+          </div>
+          <SwitchRow
+            label="Giữ tiếng sân làm nền"
+            hint="Tiếng cổ vũ vẫn còn, tự nhỏ xuống khi bình luận viên nói."
+            checked={Boolean(aiSettings.keepOriginalAudioBed)}
+            onChange={onAiToggle("keepOriginalAudioBed")}
+          />
+          <div className="gh-form">
+            <TextField
+              size="small"
+              type="number"
+              label="Tiếng sân lúc bình thường (dB)"
+              inputProps={{ min: -40, max: 0 }}
+              value={aiSettings.audioBedLevelDb ?? -18}
+              onChange={onAiNumber("audioBedLevelDb", { min: -40, max: 0 })}
+              helperText="Từ -40 đến 0, số càng nhỏ càng khẽ. Mặc định -18."
+              fullWidth
+            />
+            <TextField
+              size="small"
+              type="number"
+              label="Giảm thêm khi bình luận viên nói (dB)"
+              inputProps={{ min: -30, max: 0 }}
+              value={aiSettings.duckAmountDb ?? -12}
+              onChange={onAiNumber("duckAmountDb", { min: -30, max: 0 })}
+              helperText="Từ -30 đến 0. Mặc định -12."
+              fullWidth
+            />
+          </div>
+        </Section>
+        <Section
+          title="Dịch vụ AI"
+          desc="Một dịch vụ viết lời bình luận, một dịch vụ đọc thành tiếng."
+        >
+          <div className="gs-gap gs-facts">
+            <Facts
+              rows={[
+                [
+                  "Dịch vụ viết lời",
+                  isCommentaryFetching && !commentaryMonitor
+                    ? "Đang kiểm tra"
+                    : gatewayPart(commentaryScriptGateway),
+                ],
+                [
+                  "Dịch vụ đọc",
+                  isCommentaryFetching && !commentaryMonitor
+                    ? "Đang kiểm tra"
+                    : gatewayPart(commentaryTtsGateway),
+                ],
+              ]}
+            />
+            <Fold title="Địa chỉ và mô hình">
+              <div className="gs-gap">
+                <h6 className="gs-h">Dịch vụ viết lời</h6>
+                <div className="gh-form">
+                  {text("scriptBaseUrl", "Địa chỉ", {
+                    placeholder: "http://localhost:8080/v1",
+                  })}
+                  {selectField(
+                    "scriptModel",
+                    "Mô hình",
+                    ["", ...commentaryScriptModels],
+                    (id) => id || "Tự động",
+                    {
+                      helperText: `Đang dùng: ${
+                        commentaryScriptGateway?.effectiveModel || "chưa có"
+                      }`,
+                    }
+                  )}
+                </div>
+                <h6 className="gs-h">Dịch vụ đọc</h6>
+                <div className="gh-form">
+                  {text("ttsBaseUrl", "Địa chỉ", {
+                    placeholder: "http://localhost:5000/api/ai-tts/v1",
+                  })}
+                  {selectField(
+                    "ttsModel",
+                    "Mô hình",
+                    ["", ...commentaryTtsModels],
+                    (id) => (id === "edge-tts-free" ? "Edge TTS (miễn phí)" : id || "Tự động"),
+                    {
+                      helperText: `Đang dùng: ${commentaryTtsGateway?.effectiveModel || "chưa có"}`,
+                    }
+                  )}
+                </div>
+                <div className="kit-row">
                   <Button
                     size="small"
                     variant="outlined"
                     color="inherit"
-                    component={Link}
-                    href={sourcePlaybackUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    startIcon={<OpenInNewIcon />}
-                    onClick={(event) => event.stopPropagation()}
+                    onClick={applyFreeTtsPreset}
                   >
-                    Video gốc
+                    Dùng giọng đọc miễn phí Edge TTS
                   </Button>
+                  <span className="kit-sub">
+                    Điền sẵn địa chỉ và mô hình. Máy chủ cần cài gói Python{" "}
+                    <span className="gs-code">edge-tts</span>.
+                  </span>
+                </div>
+                <h6 className="gs-h">Địa chỉ hệ thống sẽ gọi</h6>
+                <Facts
+                  rows={[
+                    ["Viết lời", buildAiGatewayResponsesUrl(aiSettings.scriptBaseUrl) || "—"],
+                    ["Mô hình viết lời", buildAiGatewayModelsUrl(aiSettings.scriptBaseUrl) || "—"],
+                    ["Đọc", buildAiGatewaySpeechUrl(aiSettings.ttsBaseUrl) || "—"],
+                    ["Mô hình đọc", buildAiGatewayModelsUrl(aiSettings.ttsBaseUrl) || "—"],
+                    [
+                      "Nhịp kiểm tra hàng chờ",
+                      `${fmtNumber(
+                        Math.round((commentaryMonitor?.meta?.tickMs || 0) / 1000)
+                      )} giây`,
+                    ],
+                  ]}
+                />
+                {[commentaryScriptGateway?.message, commentaryTtsGateway?.message].some(Boolean) ? (
+                  <pre className="gs-pre">
+                    {[commentaryScriptGateway?.message, commentaryTtsGateway?.message]
+                      .filter(Boolean)
+                      .join("\n")}
+                  </pre>
                 ) : null}
-              </Stack>
-              <Typography variant="caption" sx={{ opacity: 0.75, whiteSpace: "normal" }}>
-                {commentary?.error
-                  ? commentary.error
-                  : commentary?.renderedAt
-                  ? `Xong ${formatRelative(commentary.renderedAt)}`
-                  : row?.status !== "ready"
-                  ? "Chỉ chạy khi recording đã sẵn sàng trên Drive."
-                  : commentaryAutoEnabled
-                  ? "Auto đang bật, hệ thống sẽ tự xếp hàng sau khi export xong."
-                  : "Auto đang tắt, có thể chạy tay từ tab này."}
-              </Typography>
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "job",
-        headerName: "Job realtime",
-        minWidth: 300,
-        sortable: false,
-        renderCell: ({ row }) => {
-          const job = row.commentaryJob || null;
-          return (
-            <Stack spacing={0.55} sx={{ py: 0.8 }}>
-              {job ? (
-                <>
-                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={job.currentStepLabel || job.status || "Đang xử lý"}
-                    />
-                    <Chip size="small" variant="outlined" label={`${job.progressPercent || 0}%`} />
-                  </Stack>
-                  <Typography variant="caption" sx={{ opacity: 0.78, whiteSpace: "normal" }}>
-                    {job.lastError
-                      ? job.lastError
-                      : `${formatDateTime(job.createdAt)} • ${formatRelative(job.updatedAt)}`}
-                  </Typography>
-                </>
-              ) : (
-                <Typography variant="caption" sx={{ opacity: 0.72 }}>
-                  Chưa có job gần đây cho recording này.
-                </Typography>
-              )}
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "actions",
-        headerName: "Tác vụ",
-        minWidth: 260,
-        sortable: false,
-        renderCell: ({ row }) => {
-          const commentary = row.aiCommentary || {};
-          const status = String(commentary?.status || "").toLowerCase();
-          const rowReady = row?.status === "ready";
-          const busy = Boolean(queueingCommentaryId || rerenderingCommentaryId);
-          const queueingThisRow = queueingCommentaryId === row.recordingId;
-          const rerenderingThisRow = rerenderingCommentaryId === row.recordingId;
-          const canQueue =
-            commentaryGlobalEnabled && rowReady && !["queued", "running"].includes(status);
-          const canRerender = commentaryGlobalEnabled && rowReady;
-
-          return (
-            <Stack direction="row" spacing={0.75} flexWrap="wrap" sx={{ py: 0.8 }}>
+              </div>
+            </Fold>
+          </div>
+        </Section>
+        <div className="gh-save">
+          <span className="kit-sub">
+            {dirty ? "Có thay đổi chưa lưu." : "Chưa có thay đổi nào."}
+          </span>
+          <div className="kit-row">
+            {dirty ? (
               <Button
-                size="small"
                 variant="outlined"
-                disabled={!canQueue || busy}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handleQueueCommentary(row.recordingId, false);
-                }}
-                startIcon={queueingThisRow ? <CircularProgress size={14} color="inherit" /> : null}
+                color="inherit"
+                onClick={() => setAiSettings(savedSettings)}
               >
-                {queueingThisRow ? "Đang xếp..." : "Lồng tiếng AI"}
+                Bỏ thay đổi
               </Button>
-              <Button
-                size="small"
-                variant="outlined"
-                color="secondary"
-                disabled={!canRerender || busy}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handleQueueCommentary(row.recordingId, true);
-                }}
-                startIcon={
-                  rerenderingThisRow ? <CircularProgress size={14} color="inherit" /> : null
-                }
-              >
-                {rerenderingThisRow ? "Đang render..." : "Render lại"}
-              </Button>
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "updatedAt",
-        headerName: "Cập nhật",
-        minWidth: 160,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.3} sx={{ py: 0.8 }}>
-            <Typography variant="body2">{formatRelative(row.updatedAt)}</Typography>
-            <Typography variant="caption" sx={{ opacity: 0.7 }}>
-              {formatDateTime(row.updatedAt)}
-            </Typography>
-          </Stack>
-        ),
-      },
-    ],
-    [
-      commentaryAutoEnabled,
-      commentaryGlobalEnabled,
-      queueingCommentaryId,
-      rerenderingCommentaryId,
-    ]
-  );
+            ) : null}
+            <Button
+              variant="contained"
+              onClick={handleSaveAiSettings}
+              disabled={!dirty || isSavingSettings}
+            >
+              {isSavingSettings ? "Đang lưu…" : "Lưu cài đặt"}
+            </Button>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            justifyContent="space-between"
-            alignItems={{ xs: "stretch", md: "center" }}
-          >
-            <Box>
-              <Typography variant="h4" fontWeight={800}>
-                AI bình luận viên realtime
-              </Typography>
-              <Typography variant="body2" sx={{ opacity: 0.75 }}>
-                Tab riêng để theo dõi hàng đợi BLV AI, job đang render và thao tác thủ công theo
-                từng recording.
-              </Typography>
-            </Box>
-
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-              <Button
-                component={RouterLink}
-                to="/admin/live-recording-drive-monitor"
-                variant="outlined"
-                startIcon={<OpenInNewIcon />}
-              >
-                Drive Export
-              </Button>
-              <Button
-                variant="outlined"
-                startIcon={<RefreshIcon />}
-                onClick={refreshAll}
-                disabled={isInitialLoading || isLoadingMore || isRefreshing || isCommentaryFetching}
-              >
-                Làm mới
-              </Button>
-            </Stack>
-          </Stack>
-
-          <Stack direction="row" spacing={1} flexWrap="wrap">
-            <Chip
-              color={socketOn ? "success" : "default"}
-              label={socketOn ? "Socket recording realtime OK" : "Socket recording mất kết nối"}
-            />
-            <Chip color="info" variant="outlined" label="Job monitor làm mới mỗi 5 giây" />
-            <Chip
-              size="small"
-              color={commentaryGlobalEnabled ? "success" : "default"}
-              label={commentaryGlobalEnabled ? "Global ON" : "Global OFF"}
-            />
-            <Chip
-              size="small"
-              color={commentaryAutoEnabled ? "info" : "default"}
-              label={commentaryAutoEnabled ? "Auto sau Drive: ON" : "Auto sau Drive: OFF"}
-            />
-            <Chip
-              size="small"
-              color={gatewayOnline ? "success" : "warning"}
-              label={gatewayMessage}
-            />
-          </Stack>
-
-          {recordingError ? (
-            <Alert severity="error">Không tải được dữ liệu recording để ghép với BLV AI.</Alert>
-          ) : null}
-          {isCommentaryError ? (
-            <Alert severity="error">Không tải được monitor BLV AI realtime.</Alert>
-          ) : null}
-          {!gatewayOnline ? (
-            <Alert severity="warning">
-              Gateway BLV AI chưa sẵn sàng. Tab này vẫn cập nhật realtime, nhưng job mới có thể
-              không render được cho tới khi gateway ổn định.
-            </Alert>
-          ) : null}
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Đang chờ"
-                value={commentaryMonitor?.summary?.queued ?? 0}
-                hint="Job trong hàng đợi BLV AI"
-                color="secondary.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Đang chạy"
-                value={commentaryMonitor?.summary?.running ?? 0}
-                hint="Job đang render realtime"
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Đã xong"
-                value={commentaryMonitor?.summary?.completed ?? 0}
-                hint="Tổng job hoàn tất"
-                color="success.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Thất bại"
-                value={commentaryMonitor?.summary?.failed ?? 0}
-                hint="Job BLV AI lỗi"
-                color="error.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Recording ready"
-                value={summary.ready || 0}
-                hint="Nguồn đã sẵn sàng trên Drive"
-                color="text.primary"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Chưa có BLV"
-                value={summary.commentaryMissing || 0}
-                hint="Ready nhưng chưa render"
-                color="warning.main"
-              />
-            </Grid>
-          </Grid>
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                >
-                  <Box>
-                    <Typography variant="h6" fontWeight={800}>
-                      Cấu hình BLV AI
-                    </Typography>
-                    <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                      Chỉnh nhanh ngay tại tab realtime, không cần qua Cài đặt hệ thống.
-                    </Typography>
-                  </Box>
-                  <Button
-                    variant="contained"
-                    onClick={handleSaveAiSettings}
-                    disabled={!aiSettings || isSavingSettings}
-                  >
-                    {isSavingSettings ? "Đang lưu..." : "Lưu cấu hình"}
-                  </Button>
-                </Stack>
-
-                <Alert severity={gatewayOnline ? "success" : "info"}>
-                  {isCommentaryFetching
-                    ? "Đang tải trạng thái gateway/model..."
-                    : `Script: ${commentaryScriptGateway?.message || "-"} | TTS: ${
-                        commentaryTtsGateway?.message || "-"
-                      }`}
-                </Alert>
-
-                <Stack direction="row" alignItems="center" justifyContent="space-between">
-                  <Box>
-                    <Typography fontWeight={700}>Bật AI lồng tiếng BLV</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Khi tắt, hệ thống sẽ khóa cả auto queue và thao tác render tay.
-                    </Typography>
-                  </Box>
-                  <Switch
-                    checked={!!aiSettings?.enabled}
-                    onChange={onAiToggle("enabled")}
-                    disabled={!aiSettings}
-                  />
-                </Stack>
-
-                <Stack direction="row" alignItems="center" justifyContent="space-between">
-                  <Box>
-                    <Typography fontWeight={700}>Tự động chạy sau khi video lên Drive</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Chỉ xếp hàng khi recording đã sẵn sàng và trận đấu đã kết thúc.
-                    </Typography>
-                  </Box>
-                  <Switch
-                    checked={!!aiSettings?.autoGenerateAfterDriveUpload}
-                    onChange={onAiToggle("autoGenerateAfterDriveUpload")}
-                    disabled={!aiSettings}
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    select
-                    label="Ngôn ngữ mặc định"
-                    value={aiSettings?.defaultLanguage ?? "vi"}
-                    onChange={onAiChange("defaultLanguage")}
-                    fullWidth
-                  >
-                    {AI_COMMENTARY_LANGUAGE_OPTIONS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
-                    label="Giọng BLV mặc định"
-                    value={aiSettings?.defaultVoicePreset ?? "vi_male_pro"}
-                    onChange={onAiChange("defaultVoicePreset")}
-                    fullWidth
-                  >
-                    {voiceOptions.map((option) => (
-                      <MenuItem key={option.id} value={option.id}>
-                        {option.label || option.id}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    select
-                    label="Tông giọng mặc định"
-                    value={aiSettings?.defaultTonePreset ?? "professional"}
-                    onChange={onAiChange("defaultTonePreset")}
-                    fullWidth
-                  >
-                    {toneOptions.map((option) => (
-                      <MenuItem key={option.id} value={option.id}>
-                        {option.label || option.id}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    label="Script base URL"
-                    value={aiSettings?.scriptBaseUrl ?? ""}
-                    onChange={onAiChange("scriptBaseUrl")}
-                    placeholder="http://localhost:8080/v1"
-                    helperText="Danh sách model sẽ được lấy từ `/models`."
-                    fullWidth
-                  />
-                  <TextField
-                    label="Script responses URL"
-                    value={buildAiGatewayResponsesUrl(aiSettings?.scriptBaseUrl)}
-                    InputProps={{ readOnly: true }}
-                    fullWidth
-                  />
-                  <TextField
-                    label="Script models URL"
-                    value={buildAiGatewayModelsUrl(aiSettings?.scriptBaseUrl)}
-                    InputProps={{ readOnly: true }}
-                    fullWidth
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    select
-                    label="Script model"
-                    value={aiSettings?.scriptModel ?? ""}
-                    onChange={onAiChange("scriptModel")}
-                    helperText={`Effective: ${commentaryScriptGateway?.effectiveModel || "-"}`}
-                    fullWidth
-                  >
-                    <MenuItem value="">Tự động</MenuItem>
-                    {commentaryScriptModels.map((modelId) => (
-                      <MenuItem key={modelId} value={modelId}>
-                        {modelId}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <Stack spacing={1.25} sx={{ width: "100%" }}>
-                    <Alert severity="info">
-                      Nếu chưa có model TTS trả phí, bạn có thể dùng preset miễn phí `Edge TTS`.
-                      Máy chạy backend cần có Python package `edge-tts`.
-                    </Alert>
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                      <Button variant="outlined" onClick={applyFreeTtsPreset}>
-                        Điền nhanh Edge TTS miễn phí
-                      </Button>
-                      <Typography variant="caption" sx={{ alignSelf: "center", opacity: 0.72 }}>
-                        Preset sẽ điền `TTS model = edge-tts-free` và URL local adapter.
-                      </Typography>
-                    </Stack>
-                    <TextField
-                      label="TTS base URL"
-                      value={aiSettings?.ttsBaseUrl ?? ""}
-                      onChange={onAiChange("ttsBaseUrl")}
-                      placeholder="http://localhost:5000/api/ai-tts/v1"
-                      helperText="Nếu dùng adapter free local, trỏ vào `/api/ai-tts/v1`. Hệ thống sẽ tự suy ra `/audio/speech` và `/models`."
-                      fullWidth
-                    />
-                  </Stack>
-                  <TextField
-                    label="TTS speech URL"
-                    value={buildAiGatewaySpeechUrl(aiSettings?.ttsBaseUrl)}
-                    InputProps={{ readOnly: true }}
-                    fullWidth
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    label="TTS models URL"
-                    value={buildAiGatewayModelsUrl(aiSettings?.ttsBaseUrl)}
-                    InputProps={{ readOnly: true }}
-                    fullWidth
-                  />
-                  <TextField
-                    select
-                    label="TTS model"
-                    value={aiSettings?.ttsModel ?? ""}
-                    onChange={onAiChange("ttsModel")}
-                    helperText={`Effective: ${commentaryTtsGateway?.effectiveModel || "-"}${commentaryTtsModels.includes("edge-tts-free") ? " • Có sẵn Edge TTS miễn phí" : ""}`}
-                    fullWidth
-                  >
-                    <MenuItem value="">Tự động</MenuItem>
-                    {commentaryTtsModels.map((modelId) => (
-                      <MenuItem key={modelId} value={modelId}>
-                        {modelId}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Stack>
-
-                <Stack direction="row" alignItems="center" justifyContent="space-between">
-                  <Box>
-                    <Typography fontWeight={700}>Giữ tiếng sân làm nền</Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Giữ ambience/cổ động ở nền và tự duck xuống khi BLV AI bắt đầu nói.
-                    </Typography>
-                  </Box>
-                  <Switch
-                    checked={!!aiSettings?.keepOriginalAudioBed}
-                    onChange={onAiToggle("keepOriginalAudioBed")}
-                    disabled={!aiSettings}
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    label="Mức nền gốc (dB)"
-                    type="number"
-                    inputProps={{ min: -40, max: 0 }}
-                    value={aiSettings?.audioBedLevelDb ?? -18}
-                    onChange={onAiNumber("audioBedLevelDb", { min: -40, max: 0 })}
-                    helperText="Mặc định -18 dB."
-                    fullWidth
-                  />
-                  <TextField
-                    label="Mức duck khi BLV nói (dB)"
-                    type="number"
-                    inputProps={{ min: -30, max: 0 }}
-                    value={aiSettings?.duckAmountDb ?? -12}
-                    onChange={onAiNumber("duckAmountDb", { min: -30, max: 0 })}
-                    helperText="Mặc định -12 dB."
-                    fullWidth
-                  />
-                  <TextField
-                    label="Tick worker"
-                    value={formatDuration((commentaryMonitor?.meta?.tickMs || 0) / 1000)}
-                    InputProps={{ readOnly: true }}
-                    fullWidth
-                  />
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} lg={7}>
-              <Card sx={{ borderRadius: 3, height: "100%" }}>
-                <CardContent>
-                  <Stack spacing={1.5}>
-                    <Typography variant="h6" fontWeight={800}>
-                      Job đang hoạt động
-                    </Typography>
-                    {activeJob ? (
-                      <Stack spacing={1.1}>
-                        <Stack
-                          direction={{ xs: "column", md: "row" }}
-                          spacing={1}
-                          justifyContent="space-between"
-                          alignItems={{ xs: "flex-start", md: "center" }}
-                        >
-                          <Stack spacing={0.35}>
-                            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                              <CommentaryStatusChip commentary={{ status: activeJob.status }} />
-                              {activeJob.matchCode ? (
-                                <Typography variant="body2" fontWeight={800}>
-                                  {activeJob.matchCode}
-                                </Typography>
-                              ) : null}
-                            </Stack>
-                            <Typography variant="body2">
-                              {activeJob.participantsLabel || "Chưa rõ trận đấu"}
-                            </Typography>
-                            <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                              {activeJob.tournamentName || "-"}
-                            </Typography>
-                          </Stack>
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            label={activeJob.currentStepLabel || activeJob.status || "Đang xử lý"}
-                          />
-                        </Stack>
-
-                        <LinearProgress
-                          variant="determinate"
-                          value={Math.max(0, Math.min(100, Number(activeJob.progressPercent) || 0))}
-                          sx={{ height: 8, borderRadius: 999 }}
-                        />
-
-                        <Grid container spacing={1.2}>
-                          <Grid item xs={12} md={4}>
-                            <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                              Bắt đầu
-                            </Typography>
-                            <Typography variant="body2" fontWeight={700}>
-                              {formatDateTime(activeJob.startedAt)}
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={12} md={4}>
-                            <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                              Cập nhật
-                            </Typography>
-                            <Typography variant="body2" fontWeight={700}>
-                              {formatRelative(activeJob.updatedAt)}
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={12} md={4}>
-                            <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                              Worker
-                            </Typography>
-                            <Typography variant="body2" fontWeight={700}>
-                              {activeJob?.worker?.hostname
-                                ? `${activeJob.worker.hostname} / ${activeJob.worker.pid || "-"}`
-                                : "-"}
-                            </Typography>
-                          </Grid>
-                        </Grid>
-
-                        {activeJob.lastError ? <Alert severity="error">{activeJob.lastError}</Alert> : null}
-                        {activeJob.artifacts?.dubbedPlaybackUrl ? (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            component={Link}
-                            href={activeJob.artifacts.dubbedPlaybackUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            startIcon={<PlayCircleOutlineIcon />}
-                          >
-                            Mở bản BLV AI
-                          </Button>
-                        ) : null}
-                      </Stack>
-                    ) : (
-                      <Alert severity="info">
-                        Chưa có job BLV AI đang chạy hoặc chờ trong hàng đợi.
-                      </Alert>
-                    )}
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} lg={5}>
-              <Card sx={{ borderRadius: 3, height: "100%" }}>
-                <CardContent>
-                  <Stack spacing={1.5}>
-                    <Typography variant="h6" fontWeight={800}>
-                      Job gần đây
-                    </Typography>
-                    <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                      Nhìn nhanh những recording vừa chạy BLV AI để kiểm tra tiến độ và lỗi.
-                    </Typography>
-                    <Divider />
-                    {recentJobs.length ? (
-                      <Stack spacing={1}>
-                        {recentJobs.slice(0, 6).map((job) => (
-                          <Card key={job.id} variant="outlined" sx={{ borderRadius: 2.5 }}>
-                            <CardContent sx={{ p: 1.2, "&:last-child": { pb: 1.2 } }}>
-                              <Stack spacing={0.55}>
-                                <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                                  <CommentaryStatusChip commentary={{ status: job.status }} />
-                                  {job.matchCode ? (
-                                    <Typography variant="body2" fontWeight={700}>
-                                      {job.matchCode}
-                                    </Typography>
-                                  ) : null}
-                                  <Chip
-                                    size="small"
-                                    variant="outlined"
-                                    label={`${job.progressPercent || 0}%`}
-                                  />
-                                </Stack>
-                                <Typography variant="caption" sx={{ opacity: 0.78 }}>
-                                  {job.participantsLabel || "-"}
-                                </Typography>
-                                <Typography variant="caption" sx={{ opacity: 0.72 }}>
-                                  {formatDateTime(job.createdAt)} •{" "}
-                                  {job.currentStepLabel || job.status || "Đang xử lý"}
-                                </Typography>
-                                {job.lastError ? (
-                                  <Typography variant="caption" color="error">
-                                    {job.lastError}
-                                  </Typography>
-                                ) : null}
-                              </Stack>
-                            </CardContent>
-                          </Card>
-                        ))}
-                      </Stack>
-                    ) : (
-                      <Alert severity="info">Chưa có lịch sử job BLV AI gần đây.</Alert>
-                    )}
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.5}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "stretch", md: "center" }}
-                >
-                  <TextField
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Tìm theo trận đấu, recording, trạng thái BLV, bước đang chạy..."
-                    InputProps={{
-                      startAdornment: <SearchIcon sx={{ mr: 1, opacity: 0.5 }} />,
-                    }}
-                    fullWidth
-                  />
-
-                  <TextField
-                    select
-                    value={commentaryFilter}
-                    onChange={(event) => setCommentaryFilter(event.target.value)}
-                    sx={{ width: { xs: "100%", md: 260 } }}
-                  >
-                    {FILTER_OPTIONS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                </Stack>
-
-                <DataGrid
-                  getRowHeight={() => "auto"}
-                  autoHeight
-                  rows={rows}
-                  columns={columns}
-                  loading={isInitialLoading && rows.length === 0}
-                  disableRowSelectionOnClick
-                  hideFooter
-                  initialState={{
-                    sorting: { sortModel: [{ field: "updatedAt", sort: "desc" }] },
-                  }}
-                  sx={{
-                    border: "none",
-                    "& .MuiDataGrid-cell": {
-                      alignItems: "stretch",
-                      py: 1,
-                    },
-                    "& .MuiDataGrid-columnHeaders": {
-                      borderRadius: 2,
-                    },
-                  }}
-                />
-
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.25}
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  justifyContent="space-between"
-                >
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    Hiển thị {rows.length}/{count} recording
-                  </Typography>
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    {hasMore ? "Kéo xuống để tải thêm" : "Đã tải hết dữ liệu"}
-                  </Typography>
-                </Stack>
-
-                <Box
-                  ref={sentinelRef}
-                  sx={{
-                    minHeight: 28,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {isLoadingMore ? (
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <CircularProgress size={16} />
-                      <Typography variant="caption" sx={{ opacity: 0.72 }}>
-                        Đang tải thêm dữ liệu...
-                      </Typography>
-                    </Stack>
+      <PageTop
+        desc="Tự viết lời và lồng tiếng bình luận cho video trận đã lên Drive."
+        actions={
+          <>
+            <LiveMark on={socketOn}>
+              {socketOn
+                ? "Đang cập nhật trực tiếp"
+                : "Mất kết nối trực tiếp, tự tải lại mỗi 5 giây"}
+            </LiveMark>
+            <Button variant="outlined" color="inherit" component={Link} to={DRIVE_PAGE}>
+              Xuất video lên Drive
+            </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={refreshAll}
+              disabled={isInitialLoading || isLoadingMore || isRefreshing || isCommentaryFetching}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {verdict}
+        <FilterBar>
+          <Segments label="Mục đang xem" value={tab} onChange={setTab} options={TABS} />
+        </FilterBar>
+        {tab === "settings" ? settingsBody : null}
+        <div className="kit-stack" hidden={tab !== "monitor"}>
+          <Stats
+            items={[
+              stat(
+                "Đang chạy, đang chờ",
+                "processing",
+                working,
+                `${fmtNumber(summaryJobs.running)} đang chạy, ${fmtNumber(
+                  summaryJobs.queued
+                )} đang chờ`
+              ),
+              stat("Đã xong", "ready", summaryJobs.completed, "Tính theo số lần lồng tiếng"),
+              stat(
+                "Bị lỗi",
+                "failed",
+                failed,
+                failed ? "Bấm để xem" : "Không có lỗi",
+                failed ? "bad" : undefined
+              ),
+              stat(
+                "Chưa có bình luận",
+                "missing",
+                summary.commentaryMissing,
+                `Trong ${fmtNumber(summary.ready)} video đã lên Drive`,
+                undefined,
+                !isInitialLoading && !recordingError
+              ),
+            ]}
+          />
+          <div className="kit-cols">
+            <Section title="Đang chạy">
+              {activeJob ? (
+                <div className="gs-gap gs-facts">
+                  <JobRow job={activeJob} detailed />
+                  {activeJob.worker?.hostname ? (
+                    <Fold>
+                      <Facts
+                        rows={[
+                          ["Máy", activeJob.worker.hostname],
+                          ["Số tiến trình", activeJob.worker.pid || "—"],
+                          ["Mã lượt", activeJob.id || "—"],
+                        ]}
+                      />
+                    </Fold>
                   ) : null}
-                </Box>
-              </Stack>
-            </CardContent>
-          </Card>
-        </Stack>
-      </Box>
+                </div>
+              ) : (
+                <p className="kit-sub">Không có video nào đang chạy hay chờ tới lượt.</p>
+              )}
+            </Section>
+            <Section title="Lần chạy gần đây">
+              {recentJobs.length ? (
+                <ul className="gh-segs">
+                  {recentJobs.slice(0, 6).map((job) => (
+                    <li key={job.id}>
+                      <JobRow job={job} />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="kit-sub">Chưa có lần chạy nào.</p>
+              )}
+            </Section>
+          </div>
+          <FilterBar
+            onClear={filtering ? () => showOnly("all") : undefined}
+            end={<Pick label="Xếp theo" value={sort} onChange={setSort} options={SORT_OPTIONS} />}
+          >
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              placeholder="Tìm trận, giải, trạng thái"
+            />
+            <Pick
+              label="Bình luận"
+              value={commentaryFilter}
+              onChange={setCommentaryFilter}
+              options={FILTER_OPTIONS}
+            />
+          </FilterBar>
+          <Section flush>{list}</Section>
+          <div ref={sentinelRef} className="gh-more">
+            {isLoadingMore ? <LinearProgress /> : null}
+          </div>
+        </div>
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

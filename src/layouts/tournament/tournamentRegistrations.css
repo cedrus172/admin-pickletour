@@ -1,0 +1,55 @@
+/* Danh sách đăng ký của một giải. Tiền tố rg- */
+.rg-item { grid-template-columns: 22px 34px minmax(0, 2.4fr) minmax(130px, 0.9fr) minmax(130px, 0.8fr) auto; }
+.rg-item[data-single] { grid-template-columns: 22px 34px minmax(0, 1.4fr) minmax(130px, 0.9fr) minmax(130px, 0.8fr) auto; }
+.rg-item[data-on] { background: var(--dp-hover); }
+.rg-check { width: 18px; height: 18px; margin: 0; accent-color: var(--dp-primary); cursor: pointer; }
+.rg-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; min-width: 0; }
+.rg-item[data-single] .rg-players { grid-template-columns: minmax(0, 1fr); }
+.rg-player { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rg-player > img, .rg-player > i { flex: none; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--dp-muted-bg); color: var(--dp-sub); display: inline-flex; align-items: center; justify-content: center; font-style: normal; font-weight: 700; font-size: 14px; }
+.rg-player > div { min-width: 0; }
+.rg-player strong { display: block; font-weight: 700; color: var(--dp-text); overflow-wrap: anywhere; }
+.rg-note { grid-column: 1 / -1; color: var(--dp-sub); font-size: 13px; overflow-wrap: anywhere; }
+.rg-state { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.rg-do { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+@media (min-width: 1241px) { .rg-item[data-fee] .rg-do { min-width: 134px; } }
+.rg-log .kit-fold { border-top: 0; margin-top: 4px; }
+.rg-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--dp-line); font-size: 14px; color: var(--dp-sub); }
+.rg-head label { display: flex; align-items: center; gap: 12px; margin: 0; cursor: pointer; }
+.rg-card > .kit-card-flush { padding: 0; }
+.rg-bulk { position: sticky; bottom: 12px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 20px; border: 1px solid var(--dp-primary); border-radius: 8px; background: var(--dp-card); color: var(--dp-text); box-shadow: 0 6px 20px rgba(27, 40, 80, 0.16); }
+.rg-manager { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.rg-add { display: grid; grid-template-columns: minmax(0, 420px) auto; gap: 10px; align-items: end; justify-content: start; }
+.rg-log { border-top: 1px solid var(--dp-line); padding: 14px 0; }
+.rg-log:first-child { border-top: 0; padding-top: 4px; }
+.rg-log ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; color: var(--dp-text); }
+.rg-log li { overflow-wrap: anywhere; }
+.rg-log li span { color: var(--dp-sub); }
+.rg-steps { display: grid; gap: 20px; }
+.rg-step > h6 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 15px; font-weight: 700; color: var(--dp-text); }
+.rg-step > h6 b { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: var(--dp-muted-bg); color: var(--dp-sub); }
+.rg-step[data-done] > h6 b { background: var(--dp-success); color: #fff; }
+.rg-map { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.rg-map .dp-field { margin: 0; width: 100%; }
+.rg-scroll { overflow-x: auto; }
+
+@media (max-width: 1240px) {
+  .kit-item.rg-item, .kit-item.rg-item[data-single] { grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; }
+  .rg-item > .rg-no { display: none; }
+  .rg-item > .rg-check { margin-top: 9px; }
+  .rg-item > .rg-players { grid-column: 2; }
+  .rg-item > .rg-state, .rg-item > .rg-when { grid-column: 2; }
+  .rg-item > .rg-state { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .rg-item > .rg-do { grid-column: 3; grid-row: 1; }
+}
+@media (max-width: 640px) {
+  .rg-players, .rg-map { grid-template-columns: minmax(0, 1fr); }
+  .rg-head { padding: 12px 16px; }
+  .rg-item > .rg-do { flex-direction: row; }
+  .rg-item .rg-pay { display: none; }
+  .rg-manager { grid-template-columns: minmax(0, 1fr) auto; }
+  .rg-manager > .kit-sub { grid-column: 1; }
+  .rg-manager > button, .rg-manager > .kit-icon { grid-column: 2; grid-row: 1; }
+  .rg-add { grid-template-columns: minmax(0, 1fr); }
+  .rg-bulk { padding: 10px 14px; }
+}

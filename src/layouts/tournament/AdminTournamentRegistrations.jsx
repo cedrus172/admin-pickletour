@@ -1,50 +1,43 @@
+// src/layouts/tournament/AdminTournamentRegistrations.jsx
 /* eslint-disable react/prop-types */
 import { useEffect, useMemo, useState } from "react";
+import Autocomplete from "@mui/material/Autocomplete";
+import Icon from "@mui/material/Icon";
+import { useParams } from "react-router-dom";
+import { toast } from "react-toastify";
+
 import {
   Alert,
-  Autocomplete,
-  Avatar,
-  Box,
   Button,
-  Card,
-  Checkbox,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  IconButton,
   Pagination,
-  Paper,
-  Snackbar,
-  Stack,
+  Skeleton,
   TextField,
-  Tooltip,
-  Typography,
-  useMediaQuery,
-  useTheme,
 } from "dreamspos/ui";
 import {
-  Add as AddIcon,
-  ArrowBack,
-  Delete as DeleteIcon,
-  Edit as EditIcon,
-  History as HistoryIcon,
-  MoneyOff,
-  Paid,
-  UploadFile as UploadFileIcon,
-} from "@mui/icons-material";
-import SmartToyIcon from "@mui/icons-material/SmartToy";
-import { useNavigate, useParams } from "react-router-dom";
-
+  Empty,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Stats,
+  StatusTag,
+  Tag,
+  confirmDialog,
+  fmtDateRange,
+  fmtDateTime,
+  fmtNumber,
+  fmtRating,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import DataTable from "examples/Tables/DataTable";
-import MDBox from "components/MDBox";
-import MDTypography from "components/MDTypography";
 import {
   useAddTournamentManagerMutation,
   useAdminCreateRegistrationMutation,
@@ -58,12 +51,31 @@ import {
   useUpdatePaymentMutation,
 } from "slices/tournamentsApiSlice";
 import { useGetUsersQuery } from "slices/adminApiSlice";
-import RosterImportDialog from "./RosterImportDialog";
-import ABPairDrawDialog from "./ABPairDrawDialog";
-import CasinoIcon from "@mui/icons-material/Casino";
 import { getTournamentNameDisplayMode, getTournamentPlayerName } from "utils/tournamentName";
+import ABPairDrawDialog from "./ABPairDrawDialog";
+import RosterImportDialog from "./RosterImportDialog";
+import TournamentTabs from "./TournamentTabs";
+import {
+  ACTIONS,
+  PAYMENT_STATUS,
+  REGISTRATION_STATUS,
+  actorName,
+  fieldLabel,
+  fieldValue,
+  readableNote,
+} from "./registrationHistory";
+import "./tournamentRegistrations.css";
 
-const PLACE = "";
+const PER_PAGE = 20;
+const errorText = (e, fallback) => e?.data?.message || e?.error || fallback;
+const plain = (s) =>
+  String(s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
+const statusOfReg = (reg) => reg.status || "approved"; // bản ghi cũ không có trạng thái: đã chính thức
+const isPaid = (reg) => reg.payment?.status === "Paid";
 
 function normType(eventType) {
   const s = String(eventType || "")
@@ -83,7 +95,7 @@ function toUserOption(userLike) {
   const phone = userLike.phone || "";
   return {
     id,
-    label: `${nickname || name || id}${phone ? ` • ${phone}` : ""}`,
+    label: [nickname || name || "Người dùng chưa đặt tên", phone].filter(Boolean).join(", "),
     name,
     nickname,
     phone,
@@ -92,1009 +104,937 @@ function toUserOption(userLike) {
   };
 }
 
-function formatAuditValue(value) {
-  if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) return value.map(formatAuditValue).join(", ");
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-function getActorLabel(item) {
-  const actor = item?.actor?.id;
-  if (actor?.nickname) return actor.nickname;
-  if (actor?.name) return actor.name;
-  if (actor?.phone) return actor.phone;
-  return item?.actor?.kind || "system";
-}
-
-export default function AdminTournamentRegistrations() {
-  const { id } = useParams();
-  const nav = useNavigate();
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-
-  const { data: tournament, error: tournamentError } = useGetTournamentQuery(id);
-  const {
-    data: registrations = [],
-    isLoading: registrationsLoading,
-    error: registrationsError,
-    refetch,
-  } = useGetRegistrationsQuery(id);
-  const {
-    data: managers = [],
-    isFetching: managersLoading,
-    refetch: refetchManagers,
-  } = useListTournamentManagersQuery(id);
-
-  const [createRegistration, { isLoading: createLoading }] = useAdminCreateRegistrationMutation();
-  const [updateRegistration, { isLoading: updateLoading }] = useAdminUpdateRegistrationMutation();
-  const [updatePayment] = useUpdatePaymentMutation();
-  const [deleteRegistration] = useDeleteRegistrationMutation();
-  const [addManager] = useAddTournamentManagerMutation();
-  const [removeManager] = useRemoveTournamentManagerMutation();
-
-  const eventType = normType(tournament?.eventType);
-  const isSingles = eventType === "single";
-  const [importOpen, setImportOpen] = useState(false);
-  const [abOpen, setAbOpen] = useState(false);
-  const displayMode = getTournamentNameDisplayMode(tournament);
-  const isFreeTournament = tournament?.isFreeRegistration === true;
-
-  const [snack, setSnack] = useState({ open: false, type: "success", msg: "" });
-  const showSnack = (type, msg) => setSnack({ open: true, type, msg });
-
-  const [page, setPage] = useState(1);
-  const perPage = 10;
-  const totalPages = Math.max(1, Math.ceil(registrations.length / perPage));
-  const paged = useMemo(
-    () => registrations.slice((page - 1) * perPage, page * perPage),
-    [registrations, page]
-  );
-
-  const [selectedIds, setSelectedIds] = useState(() => new Set());
-  const [confirmDelete, setConfirmDelete] = useState(null);
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
-  const [bulkWorking, setBulkWorking] = useState(false);
-  const [historyReg, setHistoryReg] = useState(null);
-  const [historyPage, setHistoryPage] = useState(1);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editorMode, setEditorMode] = useState("create");
-  const [editingReg, setEditingReg] = useState(null);
-  const [form, setForm] = useState({
-    player1: null,
-    player2: null,
-    message: "",
-    paymentStatus: "Unpaid",
-  });
-  const [managerKeyword, setManagerKeyword] = useState("");
-  const [selectedManager, setSelectedManager] = useState(null);
-  const [player1Keyword, setPlayer1Keyword] = useState("");
-  const [player2Keyword, setPlayer2Keyword] = useState("");
-
-  const pageIds = useMemo(() => paged.map((r) => r._id), [paged]);
-  const selectedOnPageCount = pageIds.filter((regId) => selectedIds.has(regId)).length;
-  const allOnPage = pageIds.length > 0 && selectedOnPageCount === pageIds.length;
-  const someOnPage = selectedOnPageCount > 0 && !allOnPage;
-  const isEditorBusy = createLoading || updateLoading;
-
-  const { data: historyData, isFetching: historyLoading } = useGetRegistrationHistoryQuery(
-    { regId: historyReg?._id, page: historyPage, limit: 10 },
-    { skip: !historyReg?._id }
-  );
-
-  const { data: managerSearch, isFetching: searchingManagers } = useGetUsersQuery(
-    { page: 1, keyword: managerKeyword, role: "" },
-    { skip: managerKeyword.trim().length < 1 }
-  );
-  const { data: player1Search, isFetching: searchingPlayer1 } = useGetUsersQuery(
-    { page: 1, keyword: player1Keyword, role: "" },
-    { skip: !editorOpen || player1Keyword.trim().length < 1 }
-  );
-  const { data: player2Search, isFetching: searchingPlayer2 } = useGetUsersQuery(
-    { page: 1, keyword: player2Keyword, role: "" },
-    { skip: !editorOpen || isSingles || player2Keyword.trim().length < 1 }
-  );
-
-  const managerOptions = (managerSearch?.users || []).map(toUserOption);
-  const player1Options = (player1Search?.users || []).map(toUserOption);
-  const player2Options = (player2Search?.users || []).map(toUserOption);
-
+/* ── Ô tìm một người dùng ── */
+function UserPicker({ label, value, onChange, enabled = true, helperText }) {
+  const [text, setText] = useState("");
+  const [keyword, setKeyword] = useState("");
   useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
-
-  useEffect(() => {
-    if (tournamentError) {
-      showSnack("error", tournamentError?.data?.message || tournamentError.error || "Lỗi tải giải");
-    }
-  }, [tournamentError]);
-
-  useEffect(() => {
-    if (registrationsError) {
-      showSnack(
-        "error",
-        registrationsError?.data?.message || registrationsError.error || "Lỗi tải đăng ký"
-      );
-    }
-  }, [registrationsError]);
-
-  const renderAthlete = (player) => {
-    if (!player) {
-      return (
-        <MDTypography variant="caption" color="text">
-          —
-        </MDTypography>
-      );
-    }
-    return (
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Avatar src={player.avatar || PLACE} />
-        <Box>
-          <MDTypography variant="button">
-            {getTournamentPlayerName(player, displayMode)}
-          </MDTypography>
-          <div />
-          <MDTypography variant="caption" color="text">
-            {player.phone || "—"}
-          </MDTypography>
-        </Box>
-      </Stack>
-    );
-  };
-
-  const resetEditor = () => {
-    setEditorOpen(false);
-    setEditorMode("create");
-    setEditingReg(null);
-    setPlayer1Keyword("");
-    setPlayer2Keyword("");
-    setForm({
-      player1: null,
-      player2: null,
-      message: "",
-      paymentStatus: isFreeTournament ? "Paid" : "Unpaid",
-    });
-  };
-
-  const openCreateEditor = () => {
-    setEditorMode("create");
-    setEditingReg(null);
-    setPlayer1Keyword("");
-    setPlayer2Keyword("");
-    setForm({
-      player1: null,
-      player2: null,
-      message: "",
-      paymentStatus: isFreeTournament ? "Paid" : "Unpaid",
-    });
-    setEditorOpen(true);
-  };
-
-  const openEditEditor = (reg) => {
-    setEditorMode("edit");
-    setEditingReg(reg);
-    setPlayer1Keyword("");
-    setPlayer2Keyword("");
-    setForm({
-      player1: toUserOption({
-        id: reg?.player1?.user,
-        fullName: reg?.player1?.fullName,
-        nickName: reg?.player1?.nickName,
-        phone: reg?.player1?.phone,
-        avatar: reg?.player1?.avatar,
-      }),
-      player2: reg?.player2
-        ? toUserOption({
-            id: reg?.player2?.user,
-            fullName: reg?.player2?.fullName,
-            nickName: reg?.player2?.nickName,
-            phone: reg?.player2?.phone,
-            avatar: reg?.player2?.avatar,
-          })
-        : null,
-      message: reg?.message || "",
-      paymentStatus: isFreeTournament ? "Paid" : reg?.payment?.status || "Unpaid",
-    });
-    setEditorOpen(true);
-  };
-
-  const openHistory = (reg) => {
-    setHistoryPage(1);
-    setHistoryReg(reg);
-  };
-
-  const toggleSelect = (regId, checked) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(regId);
-      else next.delete(regId);
-      return next;
-    });
-  };
-
-  const toggleSelectAllPage = (checked) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (checked) pageIds.forEach((regId) => next.add(regId));
-      else pageIds.forEach((regId) => next.delete(regId));
-      return next;
-    });
-  };
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  const handleSaveRegistration = async () => {
-    if (!form.player1?.id) {
-      showSnack("error", "Thiếu vận động viên 1");
-      return;
-    }
-    if (!isSingles && !form.player2?.id) {
-      showSnack("error", "Giải đôi cần 2 vận động viên");
-      return;
-    }
-
-    const body = {
-      player1Id: form.player1.id,
-      player2Id: isSingles ? null : form.player2?.id || null,
-      message: form.message || "",
-      paymentStatus: isFreeTournament ? "Paid" : form.paymentStatus || "Unpaid",
-    };
-
-    try {
-      if (editorMode === "create") {
-        await createRegistration({ tourId: id, body }).unwrap();
-        showSnack("success", "Đã thêm đăng ký");
-      } else if (editingReg?._id) {
-        await updateRegistration({ regId: editingReg._id, body }).unwrap();
-        showSnack("success", "Đã cập nhật đăng ký");
-      }
-      resetEditor();
-      refetch();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Lưu đăng ký thất bại");
-    }
-  };
-
-  const handleTogglePayment = async (reg) => {
-    if (isFreeTournament) return;
-    const nextStatus = reg.payment?.status === "Paid" ? "Unpaid" : "Paid";
-    try {
-      await updatePayment({ regId: reg._id, status: nextStatus }).unwrap();
-      showSnack(
-        "success",
-        nextStatus === "Paid" ? "Đã xác nhận thanh toán" : "Đã đặt lại chưa thanh toán"
-      );
-      refetch();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Cập nhật thanh toán thất bại");
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!confirmDelete?._id) return;
-    try {
-      await deleteRegistration(confirmDelete._id).unwrap();
-      showSnack("success", "Đã xóa đăng ký");
-      setConfirmDelete(null);
-      refetch();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Xóa đăng ký thất bại");
-    }
-  };
-
-  const bulkUpdateStatus = async (status) => {
-    if (isFreeTournament) return;
-    const ids = Array.from(selectedIds);
-    if (!ids.length) return;
-    try {
-      setBulkWorking(true);
-      await Promise.all(ids.map((regId) => updatePayment({ regId, status }).unwrap()));
-      showSnack(
-        "success",
-        status === "Paid"
-          ? "Đã xác nhận thanh toán cho mục đã chọn"
-          : "Đã đặt lại chưa thanh toán cho mục đã chọn"
-      );
-      clearSelection();
-      refetch();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Cập nhật hàng loạt thất bại");
-    } finally {
-      setBulkWorking(false);
-    }
-  };
-
-  const bulkDelete = async () => {
-    const ids = Array.from(selectedIds);
-    if (!ids.length) return;
-    try {
-      setBulkWorking(true);
-      await Promise.all(ids.map((regId) => deleteRegistration(regId).unwrap()));
-      showSnack("success", "Đã xóa các đăng ký đã chọn");
-      clearSelection();
-      setConfirmBulkDelete(false);
-      refetch();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Xóa hàng loạt thất bại");
-    } finally {
-      setBulkWorking(false);
-    }
-  };
-
-  const handleAddManager = async () => {
-    if (!selectedManager?.id) return;
-    try {
-      await addManager({ tournamentId: id, userId: selectedManager.id }).unwrap();
-      showSnack("success", "Đã thêm người quản lý");
-      setSelectedManager(null);
-      setManagerKeyword("");
-      refetchManagers();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Thêm người quản lý thất bại");
-    }
-  };
-
-  const handleRemoveManager = async (userId) => {
-    try {
-      await removeManager({ tournamentId: id, userId }).unwrap();
-      showSnack("success", "Đã xóa người quản lý");
-      refetchManagers();
-    } catch (error) {
-      showSnack("error", error?.data?.message || error.error || "Xóa người quản lý thất bại");
-    }
-  };
-
-  const columns = useMemo(() => {
-    const selectHeader = (
-      <Box display="flex" justifyContent="center" alignItems="center">
-        <Checkbox
-          size="small"
-          indeterminate={someOnPage}
-          checked={allOnPage}
-          onChange={(e) => toggleSelectAllPage(e.target.checked)}
+    const timer = setTimeout(() => setKeyword(text), 250);
+    return () => clearTimeout(timer);
+  }, [text]);
+  const { data, isFetching } = useGetUsersQuery(
+    { page: 1, keyword, role: "" },
+    { skip: !enabled || keyword.trim().length < 1 }
+  );
+  return (
+    <Autocomplete
+      fullWidth
+      value={value}
+      onChange={(_, next) => onChange(next)}
+      onInputChange={(_, next) => setText(next)}
+      options={keyword.trim() ? (data?.users || []).map(toUserOption).filter(Boolean) : []}
+      filterOptions={(x) => x}
+      loading={isFetching || text !== keyword}
+      loadingText="Đang tìm…"
+      noOptionsText={keyword.trim() ? "Không tìm thấy người nào" : "Gõ tên, số điện thoại hoặc email"}
+      isOptionEqualToValue={(option, v) => option.id === v.id}
+      renderOption={(props, o) => (
+        <li {...props} key={o.id}>
+          <span>
+            <b>{o.nickname || o.name || "Chưa đặt tên"}</b>
+            <br />
+            <span className="kit-sub">
+              {[o.nickname && o.name, o.phone, o.email].filter(Boolean).join(", ")}
+            </span>
+          </span>
+        </li>
+      )}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          fullWidth
+          label={label}
+          placeholder="Tên, số điện thoại hoặc email"
+          helperText={helperText}
         />
-      </Box>
-    );
-
-    const base = [
-      { Header: selectHeader, accessor: "select", align: "center", width: "6%" },
-      { Header: "#", accessor: "index", align: "center", width: "6%" },
-      { Header: isSingles ? "Vận động viên" : "Vận động viên 1", accessor: "player1" },
-    ];
-    if (!isSingles) base.push({ Header: "Vận động viên 2", accessor: "player2" });
-    base.push(
-      { Header: "Ngày đăng ký", accessor: "createdAt" },
-      { Header: "Thao tác", accessor: "actions", align: "center" }
-    );
-    if (!isFreeTournament) {
-      base.splice(base.length - 1, 0, {
-        Header: "Thanh toán",
-        accessor: "payment",
-        align: "center",
-      });
-    }
-    return base;
-  }, [isSingles, someOnPage, allOnPage, isFreeTournament]);
-
-  const rows = useMemo(
-    () =>
-      paged.map((reg, idx) => ({
-        select: (
-          <Checkbox
-            size="small"
-            checked={selectedIds.has(reg._id)}
-            onChange={(e) => toggleSelect(reg._id, e.target.checked)}
-          />
-        ),
-        index: <MDTypography variant="caption">{(page - 1) * perPage + idx + 1}</MDTypography>,
-        player1: renderAthlete(reg.player1),
-        ...(isSingles ? {} : { player2: renderAthlete(reg.player2) }),
-        createdAt: (
-          <Stack spacing={0.5}>
-            <MDTypography variant="caption">
-              {new Date(reg.createdAt).toLocaleString()}
-            </MDTypography>
-            <MDTypography variant="caption" color="text">
-              Mã #{reg.code || "—"}
-            </MDTypography>
-          </Stack>
-        ),
-        ...(isFreeTournament
-          ? {}
-          : {
-              payment: (
-                <Stack spacing={0.5} alignItems="center">
-                  <Chip
-                    size="small"
-                    color={reg.payment?.status === "Paid" ? "success" : "default"}
-                    label={reg.payment?.status === "Paid" ? "Đã thanh toán" : "Chưa thanh toán"}
-                  />
-                  {reg.payment?.paidAt ? (
-                    <MDTypography variant="caption" color="text">
-                      {new Date(reg.payment.paidAt).toLocaleString()}
-                    </MDTypography>
-                  ) : null}
-                </Stack>
-              ),
-            }),
-        actions: (
-          <Stack direction="row" spacing={0.5} justifyContent="center">
-            <Tooltip title="Sửa đăng ký">
-              <IconButton color="info" onClick={() => openEditEditor(reg)}>
-                <EditIcon />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Lịch sử thay đổi">
-              <IconButton color="secondary" onClick={() => openHistory(reg)}>
-                <HistoryIcon />
-              </IconButton>
-            </Tooltip>
-            {!isFreeTournament ? (
-              <Tooltip
-                title={
-                  reg.payment?.status === "Paid"
-                    ? "Đánh dấu chưa thanh toán"
-                    : "Xác nhận thanh toán"
-                }
-              >
-                <IconButton
-                  color={reg.payment?.status === "Paid" ? "error" : "success"}
-                  onClick={() => handleTogglePayment(reg)}
-                >
-                  {reg.payment?.status === "Paid" ? <MoneyOff /> : <Paid />}
-                </IconButton>
-              </Tooltip>
-            ) : null}
-            <Tooltip title="Xóa đăng ký">
-              <IconButton color="error" onClick={() => setConfirmDelete(reg)}>
-                <DeleteIcon />
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        ),
-      })),
-    [paged, page, isSingles, selectedIds, isFreeTournament]
-  );
-
-  const renderManagerTable = () => (
-    <DataTable
-      table={{
-        columns: [
-          { Header: "Người quản lý", accessor: "user", align: "left" },
-          { Header: "Liên hệ", accessor: "contact", align: "left" },
-          { Header: "Thao tác", accessor: "actions", align: "center", width: "10%" },
-        ],
-        rows: (managers || []).map((manager) => ({
-          user: (
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Avatar src={manager.user?.avatar || ""} />
-              <Box>
-                <MDTypography variant="button">
-                  {manager.user?.nickname || manager.user?.name || "—"}
-                </MDTypography>
-                <div />
-                <MDTypography variant="caption" color="text">
-                  ID: {manager.user?._id}
-                </MDTypography>
-              </Box>
-            </Stack>
-          ),
-          contact: (
-            <MDTypography variant="caption" color="text">
-              {manager.user?.phone || "—"} • {manager.user?.email || "—"}
-            </MDTypography>
-          ),
-          actions: (
-            <Button
-              size="small"
-              color="error"
-              variant="outlined"
-              sx={{ color: "error.main" }}
-              onClick={() => {
-                const label =
-                  manager?.user?.nickname ||
-                  manager?.user?.name ||
-                  manager?.user?.phone ||
-                  manager?.user?._id;
-                if (window.confirm(`Xóa người quản lý "${label}"?`)) {
-                  handleRemoveManager(manager.user?._id);
-                }
-              }}
-            >
-              Xóa
-            </Button>
-          ),
-        })),
-      }}
-      isSorted={false}
-      entriesPerPage={false}
-      showTotalEntries={false}
-      noEndBorder
-      canSearch={false}
+      )}
     />
   );
+}
 
-  const renderRegistrationCards = () => (
-    <Stack spacing={2}>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <Checkbox
-          size="small"
-          indeterminate={someOnPage}
-          checked={allOnPage}
-          onChange={(e) => toggleSelectAllPage(e.target.checked)}
-        />
-        <Typography variant="body2">Chọn tất cả trang này</Typography>
-      </Stack>
-      {paged.map((reg, idx) => (
-        <Card key={reg._id} sx={{ p: 2 }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Checkbox
-                size="small"
-                checked={selectedIds.has(reg._id)}
-                onChange={(e) => toggleSelect(reg._id, e.target.checked)}
-              />
-              <MDTypography variant="subtitle2">#{(page - 1) * perPage + idx + 1}</MDTypography>
-            </Stack>
-            <Chip
-              size="small"
-              color={
-                isFreeTournament ? "info" : reg.payment?.status === "Paid" ? "success" : "default"
-              }
-              label={
-                isFreeTournament
-                  ? "Miễn phí"
-                  : reg.payment?.status === "Paid"
-                  ? "Đã thanh toán"
-                  : "Chưa thanh toán"
-              }
-            />
-          </Stack>
-          <Stack spacing={1.5}>
-            {renderAthlete(reg.player1)}
-            {!isSingles && reg.player2 ? renderAthlete(reg.player2) : null}
-          </Stack>
-          <Stack spacing={0.5} mt={1.5}>
-            <MDTypography variant="caption" color="text">
-              Mã #{reg.code || "—"}
-            </MDTypography>
-            <MDTypography variant="caption" color="text">
-              Ngày đăng ký: {new Date(reg.createdAt).toLocaleString()}
-            </MDTypography>
-            {!isFreeTournament && reg.payment?.paidAt ? (
-              <MDTypography variant="caption" color="text">
-                Thanh toán lúc: {new Date(reg.payment.paidAt).toLocaleString()}
-              </MDTypography>
-            ) : null}
-          </Stack>
-          <Stack direction="row" spacing={1} mt={1.5} flexWrap="wrap">
-            <Button size="small" variant="outlined" onClick={() => openEditEditor(reg)}>
-              Sửa
-            </Button>
-            <Button size="small" variant="outlined" onClick={() => openHistory(reg)}>
-              Lịch sử
-            </Button>
-            {!isFreeTournament ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color={reg.payment?.status === "Paid" ? "warning" : "success"}
-                onClick={() => handleTogglePayment(reg)}
-              >
-                {reg.payment?.status === "Paid" ? "Đặt chưa thanh toán" : "Xác nhận thanh toán"}
-              </Button>
-            ) : null}
-            <Button
-              size="small"
-              color="error"
-              variant="outlined"
-              onClick={() => setConfirmDelete(reg)}
-            >
-              Xóa
-            </Button>
-          </Stack>
-        </Card>
-      ))}
-      <Box display="flex" justifyContent="center" mt={2}>
-        <Pagination count={totalPages} page={page} onChange={(_, v) => setPage(v)} size="small" />
-      </Box>
-    </Stack>
+function Face({ src, name }) {
+  const [broken, setBroken] = useState("");
+  if (!src || broken === src) return <i aria-hidden="true">{String(name || "?").trim().charAt(0)}</i>;
+  return <img src={src} alt="" loading="lazy" onError={() => setBroken(src)} />;
+}
+
+function Player({ player, displayMode }) {
+  if (!player) {
+    return (
+      <div className="rg-player">
+        <i aria-hidden="true">?</i>
+        <div className="kit-sub">Chưa có người thứ hai</div>
+      </div>
+    );
+  }
+  const name = getTournamentPlayerName(player, displayMode);
+  return (
+    <div className="rg-player">
+      <Face src={player.avatar} name={name} />
+      <div>
+        <strong>{name}</strong>
+        <div className="kit-sub kit-num">
+          {[
+            player.phone || "Chưa có số điện thoại",
+            Number(player.score) ? `điểm ${fmtRating(player.score)}` : "",
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        </div>
+      </div>
+    </div>
   );
+}
 
-  const BulkBar = () =>
-    selectedIds.size > 0 ? (
-      <Paper
-        elevation={8}
-        sx={{
-          position: "fixed",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          zIndex: (t) => t.zIndex.drawer + 1,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          p: 1.5,
-          backdropFilter: "saturate(180%) blur(8px)",
-        }}
-      >
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          spacing={1.5}
-          alignItems={{ xs: "stretch", md: "center" }}
-          justifyContent="space-between"
-        >
-          <Typography variant="subtitle2">
-            Đã chọn <b>{selectedIds.size}</b> đăng ký
-          </Typography>
-          <Stack direction="row" spacing={1} flexWrap="wrap">
-            {!isFreeTournament ? (
-              <>
-                <Button
-                  size="small"
-                  variant="contained"
-                  startIcon={<Paid />}
-                  disabled={bulkWorking}
-                  onClick={() => bulkUpdateStatus("Paid")}
-                >
-                  Tất cả thanh toán
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<MoneyOff />}
-                  disabled={bulkWorking}
-                  onClick={() => bulkUpdateStatus("Unpaid")}
-                >
-                  Tất cả chưa thanh toán
-                </Button>
-              </>
+/* ── Một dòng đăng ký ── */
+function Row({ reg, no, single, free, displayMode, selected, onSelect, onEdit, onHistory, onPay, onDelete }) {
+  const paid = isPaid(reg);
+  const status = statusOfReg(reg);
+  return (
+    <li
+      className="kit-item rg-item"
+      data-single={single || undefined}
+      data-fee={!free || undefined}
+      data-on={selected || undefined}
+    >
+      <input
+        type="checkbox"
+        className="rg-check"
+        checked={selected}
+        aria-label={`Chọn đăng ký số ${no}`}
+        onChange={(e) => onSelect(reg._id, e.target.checked)}
+      />
+      <span className="kit-sub kit-num rg-no">{no}</span>
+      <div className="rg-players">
+        <Player player={reg.player1} displayMode={displayMode} />
+        {single ? null : <Player player={reg.player2} displayMode={displayMode} />}
+        {reg.message ? <div className="rg-note">Ghi chú: {reg.message}</div> : null}
+      </div>
+      <div className="rg-state">
+        {free || status !== "approved" ? <StatusTag map={REGISTRATION_STATUS} value={status} /> : null}
+        {reg.lookingForPartner ? <Tag tone="info">Đang tìm đồng đội</Tag> : null}
+        {reg.teamFactionName ? <Tag>{reg.teamFactionName}</Tag> : null}
+        {free ? null : (
+          <>
+            <StatusTag map={PAYMENT_STATUS} value={paid ? "Paid" : "Unpaid"} />
+            {reg.payment?.paidAt ? (
+              <span className="kit-sub kit-num">{fmtDateTime(reg.payment.paidAt)}</span>
             ) : null}
-            <Button
-              size="small"
-              color="error"
-              variant="outlined"
-              startIcon={<DeleteIcon />}
-              disabled={bulkWorking}
-              onClick={() => setConfirmBulkDelete(true)}
-            >
-              Xóa đăng ký
+          </>
+        )}
+      </div>
+      <div className="rg-when">
+        <div className="kit-num">{fmtDateTime(reg.createdAt)}</div>
+        <div className="kit-sub kit-num">Mã {reg.code || "chưa có"}</div>
+      </div>
+      <div className="rg-do">
+        {!free && !paid ? (
+          <span className="rg-pay">
+            <Button size="small" variant="outlined" color="inherit" onClick={() => onPay(reg)}>
+              Đã thu tiền
             </Button>
-            <Button size="small" onClick={clearSelection} disabled={bulkWorking}>
-              Bỏ chọn
-            </Button>
-          </Stack>
-        </Stack>
-      </Paper>
-    ) : null;
+          </span>
+        ) : null}
+        <MoreMenu
+          label={`Thao tác với đăng ký số ${no}`}
+          items={[
+            { label: "Sửa đăng ký", icon: "edit", onClick: () => onEdit(reg) },
+            { label: "Lịch sử thay đổi", icon: "history", onClick: () => onHistory(reg) },
+            free
+              ? null
+              : {
+                  label: paid ? "Đánh dấu chưa thanh toán" : "Xác nhận đã thanh toán",
+                  icon: paid ? "money_off" : "paid",
+                  onClick: () => onPay(reg),
+                },
+            "-",
+            { label: "Xoá đăng ký", icon: "delete", danger: true, onClick: () => onDelete(reg) },
+          ]}
+        />
+      </div>
+    </li>
+  );
+}
+
+/* ── Hộp thêm, sửa một đăng ký ── */
+function EditorDialog({ reg, tournamentId, single, free, onClose, onSaved }) {
+  const isNew = !reg?._id;
+  const [form, setForm] = useState(() => ({
+    player1: toUserOption(reg?.player1),
+    player2: toUserOption(reg?.player2),
+    message: reg?.message || "",
+    paymentStatus: free ? "Paid" : reg?.payment?.status || "Unpaid",
+  }));
+  const [problem, setProblem] = useState("");
+  const [createRegistration, { isLoading: creating }] = useAdminCreateRegistrationMutation();
+  const [updateRegistration, { isLoading: updating }] = useAdminUpdateRegistrationMutation();
+  const busy = creating || updating;
+  const set = (next) => {
+    setProblem("");
+    setForm((prev) => ({ ...prev, ...next }));
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!form.player1?.id) {
+      setProblem(single ? "Chọn vận động viên trước khi lưu." : "Chọn vận động viên 1 trước khi lưu.");
+      return;
+    }
+    if (!single && !form.player2?.id) {
+      setProblem("Giải đôi cần đủ hai vận động viên.");
+      return;
+    }
+    const body = {
+      player1Id: form.player1.id,
+      player2Id: single ? null : form.player2?.id || null,
+      message: form.message || "",
+      paymentStatus: free ? "Paid" : form.paymentStatus || "Unpaid",
+    };
+    try {
+      if (isNew) await createRegistration({ tourId: tournamentId, body }).unwrap();
+      else await updateRegistration({ regId: reg._id, body }).unwrap();
+      toast.success(isNew ? "Đã thêm đăng ký" : "Đã lưu đăng ký");
+      onSaved();
+    } catch (err) {
+      setProblem(errorText(err, "Chưa lưu được đăng ký. Kiểm tra kết nối rồi thử lại."));
+    }
+  };
 
   return (
-    <DashboardLayout>
-      <DashboardNavbar />
-
-      <MDBox px={3} pt={3}>
-        <Stack direction="row" spacing={1} alignItems="center" mb={1}>
-          <IconButton onClick={() => nav(-1)} aria-label="Quay lại">
-            <ArrowBack />
-          </IconButton>
-          <MDTypography variant="h5">Danh sách đăng ký</MDTypography>
-          <Box flexGrow={1} />
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={openCreateEditor}
-            sx={{ color: "white !important" }}
-          >
-            Thêm đăng ký
-          </Button>
-          <Button
-            variant="outlined"
-            startIcon={<UploadFileIcon />}
-            onClick={() => setImportOpen(true)}
-          >
-            Import Excel
-          </Button>
-          <Button
-            variant="outlined"
-            startIcon={<SmartToyIcon />}
-            onClick={() => nav(`/admin/ai-registration-import?t=${encodeURIComponent(id)}`)}
-          >
-            AI Import
-          </Button>
-          {!isSingles && (
-            <Button
-              variant="outlined"
-              startIcon={<CasinoIcon />}
-              onClick={() => setAbOpen(true)}
-            >
-              Bốc thăm A–B
-            </Button>
-          )}
-        </Stack>
-        {tournament ? (
-          <Typography variant="caption" color="text.secondary" fontSize={16}>
-            {tournament.name} • {new Date(tournament.startDate).toLocaleDateString()} –{" "}
-            {new Date(tournament.endDate).toLocaleDateString()} •{" "}
-            {isSingles ? "Giải đơn" : "Giải đôi"}
-          </Typography>
-        ) : null}
-      </MDBox>
-      <MDBox px={3} pt={1} pb={2}>
-        <Card>
-          <MDBox p={2}>
-            <MDTypography variant="h6">Quản lý đăng ký giải đấu</MDTypography>
-            <Typography variant="caption" color="text.secondary">
-              Thêm người quản lý: có quyền xác nhận thanh toán, sửa và xóa đăng ký cho giải này.
-            </Typography>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={2}
-              alignItems={{ xs: "stretch", sm: "center" }}
-              mt={2}
-            >
-              <Autocomplete
-                fullWidth
-                value={selectedManager}
-                onChange={(_, value) => setSelectedManager(value)}
-                onInputChange={(_, value) => setManagerKeyword(value)}
-                options={managerOptions}
-                loading={searchingManagers}
-                filterOptions={(x) => x}
-                isOptionEqualToValue={(option, value) => option.id === value.id}
-                renderInput={(params) => (
-                  <TextField {...params} label="Tìm người dùng theo tên / email" />
-                )}
-              />
-              <Button
-                variant="contained"
-                onClick={handleAddManager}
-                disabled={!selectedManager}
-                sx={{ color: "white !important" }}
-              >
-                Thêm quản lý
-              </Button>
-            </Stack>
-            <Divider sx={{ my: 2 }} />
-            <MDTypography variant="subtitle2" gutterBottom>
-              Danh sách người quản lý
-            </MDTypography>
-            {managersLoading ? (
-              <Box textAlign="center" py={3}>
-                <CircularProgress size={24} />
-              </Box>
-            ) : (
-              renderManagerTable()
-            )}
-          </MDBox>
-        </Card>
-      </MDBox>
-
-      <MDBox px={3} pb={8}>
-        {registrationsLoading ? (
-          <Box textAlign="center" py={6}>
-            <CircularProgress />
-          </Box>
-        ) : isMobile ? (
-          renderRegistrationCards()
-        ) : (
-          <Card>
-            <DataTable
-              table={{ columns, rows }}
-              isSorted={false}
-              entriesPerPage={false}
-              showTotalEntries={false}
-              noEndBorder
-              canSearch={false}
-            />
-            <MDBox py={2} display="flex" justifyContent="center">
-              <Pagination count={totalPages} page={page} onChange={(_, v) => setPage(v)} />
-            </MDBox>
-          </Card>
-        )}
-      </MDBox>
-
-      <Footer />
-      <BulkBar />
-
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={3000}
-        onClose={() => setSnack((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity={snack.type} variant="filled">
-          {snack.msg}
-        </Alert>
-      </Snackbar>
-
-      <Dialog open={editorOpen} onClose={resetEditor} maxWidth="md" fullWidth>
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <form onSubmit={save} className="kit-ask">
         <DialogTitle>
-          {editorMode === "create" ? "Thêm đăng ký giải" : "Sửa đăng ký giải"}
+          {isNew ? "Thêm đăng ký" : `Sửa đăng ký${reg.code ? ` mã ${reg.code}` : ""}`}
         </DialogTitle>
         <DialogContent>
-          <Stack spacing={2} mt={1}>
-            <Autocomplete
+          <div className="kit-stack">
+            <UserPicker
+              label={single ? "Vận động viên" : "Vận động viên 1"}
               value={form.player1}
-              onChange={(_, value) => setForm((prev) => ({ ...prev, player1: value }))}
-              onInputChange={(_, value) => setPlayer1Keyword(value)}
-              options={player1Options}
-              filterOptions={(x) => x}
-              loading={searchingPlayer1}
-              isOptionEqualToValue={(option, value) => option.id === value.id}
-              renderInput={(params) => <TextField {...params} label="Vận động viên 1" />}
+              onChange={(player1) => set({ player1 })}
             />
-            {!isSingles ? (
-              <Autocomplete
+            {single ? null : (
+              <UserPicker
+                label="Vận động viên 2"
                 value={form.player2}
-                onChange={(_, value) => setForm((prev) => ({ ...prev, player2: value }))}
-                onInputChange={(_, value) => setPlayer2Keyword(value)}
-                options={player2Options}
-                filterOptions={(x) => x}
-                loading={searchingPlayer2}
-                isOptionEqualToValue={(option, value) => option.id === value.id}
-                renderInput={(params) => <TextField {...params} label="Vận động viên 2" />}
+                onChange={(player2) => set({ player2 })}
               />
-            ) : null}
+            )}
             <TextField
-              value={form.message}
-              onChange={(e) => setForm((prev) => ({ ...prev, message: e.target.value }))}
+              fullWidth
               label="Ghi chú"
+              value={form.message}
+              onChange={(e) => set({ message: e.target.value })}
               multiline
-              minRows={3}
+              minRows={2}
             />
-            {isFreeTournament ? (
-              <Alert severity="info">
-                Giải này miễn phí, đăng ký mới sẽ tự ở trạng thái đã thanh toán.
-              </Alert>
+            {free ? (
+              <Alert severity="info">Giải miễn phí nên đăng ký được đánh dấu đã thanh toán.</Alert>
             ) : (
               <TextField
                 select
+                fullWidth
                 label="Thanh toán"
                 SelectProps={{ native: true }}
                 value={form.paymentStatus}
-                onChange={(e) => setForm((prev) => ({ ...prev, paymentStatus: e.target.value }))}
+                onChange={(e) => set({ paymentStatus: e.target.value })}
               >
                 <option value="Unpaid">Chưa thanh toán</option>
                 <option value="Paid">Đã thanh toán</option>
               </TextField>
             )}
-          </Stack>
+            {problem ? <Alert severity="error">{problem}</Alert> : null}
+          </div>
         </DialogContent>
         <DialogActions>
-          <Button onClick={resetEditor}>Hủy</Button>
-          <Button onClick={handleSaveRegistration} variant="contained" disabled={isEditorBusy}>
-            {isEditorBusy ? "Đang lưu..." : editorMode === "create" ? "Thêm" : "Cập nhật"}
+          <Button variant="outlined" color="inherit" onClick={onClose}>
+            Huỷ
+          </Button>
+          <Button type="submit" variant="contained" disabled={busy}>
+            {busy ? "Đang lưu…" : isNew ? "Thêm đăng ký" : "Lưu thay đổi"}
           </Button>
         </DialogActions>
-      </Dialog>
+      </form>
+    </Dialog>
+  );
+}
 
-      <Dialog open={!!historyReg} onClose={() => setHistoryReg(null)} maxWidth="md" fullWidth>
-        <DialogTitle>Lịch sử đăng ký {historyReg?.code ? `#${historyReg.code}` : ""}</DialogTitle>
-        <DialogContent>
-          {historyLoading ? (
-            <Box textAlign="center" py={4}>
-              <CircularProgress size={24} />
-            </Box>
-          ) : historyData?.items?.length ? (
-            <Stack spacing={2} mt={1}>
-              {historyData.items.map((item) => (
-                <Card key={item._id} sx={{ p: 2 }}>
-                  <Stack
-                    direction={{ xs: "column", sm: "row" }}
-                    spacing={1}
-                    justifyContent="space-between"
-                    mb={1}
-                  >
-                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                      <Chip
-                        size="small"
-                        color={
-                          item.action === "DELETE"
-                            ? "error"
-                            : item.action === "CREATE"
-                            ? "success"
-                            : "info"
-                        }
-                        label={item.action}
-                      />
-                      <Typography variant="body2">{getActorLabel(item)}</Typography>
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary">
-                      {new Date(item.createdAt).toLocaleString()}
-                    </Typography>
-                  </Stack>
-                  {item.note ? (
-                    <Typography variant="caption" color="text.secondary" display="block" mb={1}>
-                      {item.note}
-                    </Typography>
-                  ) : null}
-                  <Stack spacing={1}>
-                    {(item.changes || []).map((change, idx) => (
-                      <Box key={`${item._id}-${idx}`}>
-                        <Typography variant="caption" color="text.secondary">
-                          {change.field}
-                        </Typography>
-                        <Typography variant="body2">
-                          <b>Từ:</b> {formatAuditValue(change.from)}
-                        </Typography>
-                        <Typography variant="body2">
-                          <b>Sang:</b> {formatAuditValue(change.to)}
-                        </Typography>
-                      </Box>
-                    ))}
-                  </Stack>
-                </Card>
+/* ── Lịch sử thay đổi của một đăng ký ── */
+function HistoryDialog({ reg, onClose }) {
+  const [page, setPage] = useState(1);
+  const { data, isFetching, error, refetch } = useGetRegistrationHistoryQuery({
+    regId: reg._id,
+    page,
+    limit: 10,
+  });
+  const items = data?.items || [];
+  const pages = Math.max(1, data?.pages || 1);
+  let body;
+  if (error) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={refetch}>
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được lịch sử. {errorText(error, "")}
+      </Alert>
+    );
+  } else if (isFetching) {
+    body = [1, 2, 3].map((n) => <Skeleton key={n} height={48} />);
+  } else if (!items.length) {
+    body = <Empty icon="history" title="Chưa có thay đổi nào" text="Đăng ký này chưa bị sửa lần nào." />;
+  } else {
+    body = items.map((item) => {
+      const changes = item.changes || [];
+      const known = changes.filter(
+        (c) => fieldLabel(c.field) && fieldValue(c.field, c.from) !== fieldValue(c.field, c.to)
+      );
+      const technical = changes.filter((c) => !fieldLabel(c.field));
+      const note = readableNote(item.note);
+      return (
+        <div className="rg-log" key={item._id}>
+          <div className="kit-row" style={{ justifyContent: "space-between" }}>
+            <span className="kit-row">
+              <StatusTag map={ACTIONS} value={item.action} />
+              <strong>{actorName(item)}</strong>
+            </span>
+            <span className="kit-sub kit-num">{fmtDateTime(item.createdAt)}</span>
+          </div>
+          {note ? <div className="kit-sub">{note}</div> : null}
+          {known.length ? (
+            <ul>
+              {known.map((c) => (
+                <li key={c.field}>
+                  <span>{fieldLabel(c.field)}:</span>{" "}
+                  {item.action === "CREATE" ? null : fieldValue(c.field, c.from)}
+                  {["CREATE", "DELETE"].includes(item.action) ? null : <span> thành </span>}
+                  {item.action === "DELETE" ? null : <b>{fieldValue(c.field, c.to)}</b>}
+                </li>
               ))}
-            </Stack>
-          ) : (
-            <Typography variant="body2" color="text.secondary" mt={1}>
-              Chưa có lịch sử thay đổi cho đăng ký này.
-            </Typography>
-          )}
-        </DialogContent>
-        <DialogActions sx={{ justifyContent: "space-between" }}>
-          <Pagination
-            count={Math.max(1, historyData?.pages || 1)}
-            page={historyPage}
-            onChange={(_, value) => setHistoryPage(value)}
-            size="small"
+            </ul>
+          ) : null}
+          {technical.length || (item.note && !note) ? (
+            <Fold title="Chi tiết kỹ thuật">
+              <div className="rg-log" style={{ border: 0, padding: 0 }}>
+                {item.note && !note ? <div className="kit-sub">{item.note}</div> : null}
+                <ul>
+                  {technical.map((c) => (
+                    <li key={c.field}>
+                      <span>{c.field}:</span> {fieldValue(c.field, c.from)} <span>thành</span>{" "}
+                      {fieldValue(c.field, c.to)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Fold>
+          ) : null}
+        </div>
+      );
+    });
+  }
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Lịch sử đăng ký{reg.code ? ` mã ${reg.code}` : ""}</DialogTitle>
+      <DialogContent>{body}</DialogContent>
+      <DialogActions sx={{ justifyContent: "space-between" }}>
+        {pages > 1 ? (
+          <Pagination count={pages} page={page} onChange={(_, v) => setPage(v)} size="small" />
+        ) : (
+          <span />
+        )}
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/* ── Người được giao quản lý đăng ký ── */
+function Managers({ tournamentId }) {
+  const { data = [], isLoading, error, refetch } = useListTournamentManagersQuery(tournamentId);
+  const [addManager, { isLoading: adding }] = useAddTournamentManagerMutation();
+  const [removeManager] = useRemoveTournamentManagerMutation();
+  const [picked, setPicked] = useState(null);
+
+  const add = async () => {
+    if (!picked?.id) return;
+    try {
+      await addManager({ tournamentId, userId: picked.id }).unwrap();
+      toast.success("Đã thêm người quản lý");
+      setPicked(null);
+      refetch();
+    } catch (err) {
+      toast.error(errorText(err, "Chưa thêm được người quản lý"));
+    }
+  };
+  const remove = async (user, name) => {
+    const ok = await confirmDialog({
+      title: "Bỏ người quản lý này?",
+      text: `${name} sẽ không còn quyền xác nhận thanh toán, sửa và xoá đăng ký của giải. Bạn có thể thêm lại bất cứ lúc nào.`,
+      confirm: "Bỏ quyền quản lý",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await removeManager({ tournamentId, userId: user?._id }).unwrap();
+      toast.success("Đã bỏ người quản lý");
+      refetch();
+    } catch (err) {
+      toast.error(errorText(err, "Chưa bỏ được người quản lý"));
+    }
+  };
+
+  let list;
+  if (error) {
+    list = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={refetch}>
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được danh sách người quản lý. {errorText(error, "")}
+      </Alert>
+    );
+  } else if (isLoading) list = <Skeleton height={48} />;
+  else if (!data.length) list = <p className="kit-sub">Chưa giao cho ai. Hiện chỉ chủ giải và quản trị viên xử lý đăng ký.</p>;
+  else {
+    list = (
+      <ul className="kit-list">
+        {data.map((m) => {
+          const user = m.user || {};
+          const name = user.nickname || user.name || user.phone || "Người dùng chưa đặt tên";
+          return (
+            <li className="kit-item rg-manager" key={user._id || m._id} style={{ paddingLeft: 0, paddingRight: 0 }}>
+              <div className="rg-player">
+                <Face src={user.avatar} name={name} />
+                <div>
+                  <strong>{name}</strong>
+                  {user.nickname && user.name ? <div className="kit-sub">{user.name}</div> : null}
+                </div>
+              </div>
+              <div className="kit-sub">
+                {[user.phone, user.email].filter(Boolean).join(", ") || "Chưa có liên hệ"}
+              </div>
+              <MoreMenu
+                label={`Thao tác với ${name}`}
+                items={[
+                  {
+                    label: "Chép mã người dùng",
+                    icon: "content_copy",
+                    onClick: () =>
+                      navigator.clipboard
+                        .writeText(String(user._id || ""))
+                        .then(() => toast.success("Đã chép mã người dùng"))
+                        .catch(() => toast.error("Trình duyệt không cho chép")),
+                  },
+                  "-",
+                  {
+                    label: "Bỏ quyền quản lý",
+                    icon: "person_remove",
+                    danger: true,
+                    onClick: () => remove(user, name),
+                  },
+                ]}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return (
+    <Section
+      title="Người quản lý đăng ký"
+      desc="Những người này được xác nhận thanh toán, sửa và xoá đăng ký của giải."
+    >
+      <div className="kit-stack">
+        {list}
+        <div className="rg-add">
+          <UserPicker label="Thêm người" value={picked} onChange={setPicked} />
+          <Button variant="outlined" color="inherit" onClick={add} disabled={!picked || adding}>
+            Thêm quản lý
+          </Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+const NO_FILTER = { q: "", pay: "", status: "" };
+
+export default function AdminTournamentRegistrations() {
+  const { id } = useParams();
+  const { data: tournament, error: tournamentError } = useGetTournamentQuery(id);
+  const {
+    data: registrations = [],
+    isLoading,
+    error: registrationsError,
+    refetch,
+  } = useGetRegistrationsQuery(id);
+  const [updatePayment] = useUpdatePaymentMutation();
+  const [deleteRegistration] = useDeleteRegistrationMutation();
+
+  const eventType = normType(tournament?.eventType);
+  const single = eventType === "single";
+  const free = tournament?.isFreeRegistration === true;
+  const displayMode = getTournamentNameDisplayMode(tournament);
+  const unit = single ? "người" : "cặp";
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [abOpen, setAbOpen] = useState(false);
+  const [editing, setEditing] = useState(null); // {} là thêm mới, bản ghi là sửa
+  const [historyReg, setHistoryReg] = useState(null);
+  const [selected, setSelected] = useState(() => new Set());
+  const [working, setWorking] = useState(false);
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const patchFilter = (next) => {
+    setFilter((f) => ({ ...f, ...next }));
+    setPage(1);
+  };
+
+  /* ── Đếm và lọc ── */
+  const count = useMemo(() => {
+    const by = (fn) => registrations.filter(fn).length;
+    return {
+      approved: by((r) => statusOfReg(r) === "approved"),
+      waiting: by((r) => statusOfReg(r) === "waitlisted"),
+      paid: by(isPaid),
+      unpaid: by((r) => !isPaid(r)),
+      other: by((r) => ["rejected", "withdrawn"].includes(statusOfReg(r))),
+    };
+  }, [registrations]);
+  const filtered = useMemo(() => {
+    const words = plain(filter.q).split(/\s+/).filter(Boolean);
+    return registrations.filter((r) => {
+      if (filter.pay && (filter.pay === "Paid") !== isPaid(r)) return false;
+      if (filter.status && statusOfReg(r) !== filter.status) return false;
+      if (!words.length) return true;
+      const hay = plain(
+        [r.code, r.message, r.player1, r.player2]
+          .flatMap((x) => (x && typeof x === "object" ? [x.fullName, x.nickName, x.phone] : [x]))
+          .join(" ")
+      );
+      return words.every((w) => hay.includes(w));
+    });
+  }, [registrations, filter]);
+  const filtering = Boolean(filter.q || filter.pay || filter.status);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+  const paged = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+  // Bỏ chọn những đăng ký không còn trong danh sách (vừa bị xoá)
+  useEffect(() => {
+    const alive = new Set(registrations.map((r) => r._id));
+    setSelected((prev) => {
+      const next = [...prev].filter((x) => alive.has(x));
+      return next.length === prev.size ? prev : new Set(next);
+    });
+  }, [registrations]);
+
+  /* ── Chọn nhiều ── */
+  const pageIds = paged.map((r) => r._id);
+  const onPage = pageIds.filter((x) => selected.has(x)).length;
+  const hiddenPicked = selected.size - onPage;
+  const select = (ids, on) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((x) => (on ? next.add(x) : next.delete(x)));
+      return next;
+    });
+
+  /* ── Thao tác ── */
+  const nameOf = (reg) =>
+    [reg.player1, single ? null : reg.player2]
+      .filter(Boolean)
+      .map((p) => getTournamentPlayerName(p, displayMode))
+      .join(" và ");
+
+  const togglePayment = async (reg) => {
+    if (free) return;
+    const status = isPaid(reg) ? "Unpaid" : "Paid";
+    try {
+      await updatePayment({ regId: reg._id, status }).unwrap();
+      toast.success(status === "Paid" ? "Đã xác nhận thanh toán" : "Đã đánh dấu chưa thanh toán");
+      refetch();
+    } catch (err) {
+      toast.error(errorText(err, "Chưa đổi được trạng thái thanh toán"));
+    }
+  };
+
+  const removeOne = async (reg) => {
+    const ok = await confirmDialog({
+      title: "Xoá đăng ký này?",
+      text: `Đăng ký của ${nameOf(reg)} sẽ bị xoá và không khôi phục được.`,
+      items: [
+        !free && isPaid(reg) ? "Đăng ký này đã thanh toán, nhớ hoàn tiền nếu cần." : "",
+        count.waiting && statusOfReg(reg) === "approved"
+          ? `Đăng ký đang chờ lâu nhất có thể được đưa lên thay vào chỗ trống.`
+          : "",
+      ].filter(Boolean),
+      confirm: "Xoá đăng ký",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteRegistration(reg._id).unwrap();
+      toast.success("Đã xoá đăng ký");
+      refetch();
+    } catch (err) {
+      toast.error(errorText(err, "Chưa xoá được đăng ký"));
+    }
+  };
+
+  // Làm cùng một việc cho mọi đăng ký đã chọn; cái nào lỗi thì giữ lại trong phần đang chọn
+  const runBulk = async (run, done, failed) => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    setWorking(true);
+    const results = await Promise.allSettled(ids.map((regId) => run(regId).unwrap()));
+    const bad = ids.filter((_, i) => results[i].status === "rejected");
+    setWorking(false);
+    setSelected(new Set(bad));
+    refetch();
+    if (bad.length < ids.length) toast.success(`${done} ${fmtNumber(ids.length - bad.length)} đăng ký`);
+    if (bad.length) {
+      const why = results.find((r) => r.status === "rejected")?.reason;
+      toast.error(`${failed} ${fmtNumber(bad.length)} đăng ký. ${errorText(why, "Thử lại sau.")}`);
+    }
+  };
+  const bulkPayment = (status) =>
+    runBulk(
+      (regId) => updatePayment({ regId, status }),
+      status === "Paid" ? "Đã xác nhận thanh toán" : "Đã đánh dấu chưa thanh toán",
+      "Chưa đổi được thanh toán của"
+    );
+  const bulkDelete = async () => {
+    const picked = registrations.filter((r) => selected.has(r._id));
+    const paid = free ? 0 : picked.filter(isPaid).length;
+    const ok = await confirmDialog({
+      title: `Xoá ${fmtNumber(selected.size)} đăng ký đã chọn?`,
+      text: "Các đăng ký này sẽ bị xoá và không khôi phục được.",
+      items: [
+        paid ? `${fmtNumber(paid)} đăng ký đã thanh toán, nhớ hoàn tiền nếu cần.` : "",
+        hiddenPicked ? `${fmtNumber(hiddenPicked)} đăng ký không nằm trên trang đang xem.` : "",
+      ].filter(Boolean),
+      confirm: "Xoá đăng ký",
+      danger: true,
+    });
+    if (ok) await runBulk((regId) => deleteRegistration(regId), "Đã xoá", "Chưa xoá được");
+  };
+
+  /* ── Vẽ ── */
+  const max = Number(tournament?.maxPairs) || 0;
+  const togglePick = (key, value) => patchFilter({ [key]: filter[key] === value ? "" : value });
+  const addButton = (
+    <Button variant="contained" startIcon={<Icon>add</Icon>} onClick={() => setEditing({})}>
+      Thêm đăng ký
+    </Button>
+  );
+
+  let body;
+  if (registrationsError) {
+    body = (
+      <div className="kit-card-body">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetch}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được danh sách đăng ký. {errorText(registrationsError, "")}
+        </Alert>
+      </div>
+    );
+  } else if (isLoading) {
+    body = (
+      <div className="kit-card-body" aria-busy="true">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Skeleton key={n} height={56} />
+        ))}
+      </div>
+    );
+  } else if (!registrations.length) {
+    body = (
+      <Empty
+        icon="group_add"
+        title="Chưa có đăng ký nào"
+        text="Vận động viên tự đăng ký ở trang giải. Bạn cũng có thể thêm từng đăng ký hoặc nhập cả danh sách từ Excel."
+        action={
+          <Button variant="outlined" color="inherit" onClick={() => setImportOpen(true)}>
+            Nhập từ Excel
+          </Button>
+        }
+      />
+    );
+  } else if (!filtered.length) {
+    body = (
+      <Empty
+        icon="search_off"
+        title="Không có đăng ký nào khớp"
+        text="Thử gõ ngắn hơn hoặc bỏ bớt điều kiện lọc."
+        action={
+          <Button variant="outlined" color="inherit" onClick={() => patchFilter(NO_FILTER)}>
+            Xoá lọc
+          </Button>
+        }
+      />
+    );
+  } else {
+    const allPicked = onPage === pageIds.length;
+    body = (
+      <>
+        <div className="rg-head">
+          <label>
+            <input
+              type="checkbox"
+              className="rg-check"
+              checked={allPicked}
+              ref={(el) => {
+                if (el) el.indeterminate = onPage > 0 && !allPicked;
+              }}
+              onChange={(e) => select(pageIds, e.target.checked)}
+            />
+            Chọn cả trang này
+          </label>
+        </div>
+        <ul className="kit-list">
+          {paged.map((reg, i) => (
+            <Row
+              key={reg._id}
+              reg={reg}
+              no={(page - 1) * PER_PAGE + i + 1}
+              single={single}
+              free={free}
+              displayMode={displayMode}
+              selected={selected.has(reg._id)}
+              onSelect={(regId, on) => select([regId], on)}
+              onEdit={setEditing}
+              onHistory={setHistoryReg}
+              onPay={togglePayment}
+              onDelete={removeOne}
+            />
+          ))}
+        </ul>
+        <div className="kit-pager">
+          <span>
+            {(page - 1) * PER_PAGE + 1} đến {(page - 1) * PER_PAGE + paged.length} trong{" "}
+            {fmtNumber(filtered.length)} đăng ký
+          </span>
+          {totalPages > 1 ? (
+            <Pagination color="primary" count={totalPages} page={page} onChange={(_, v) => setPage(v)} />
+          ) : null}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <DashboardLayout>
+      <DashboardNavbar />
+      <PageTop
+        title={tournament?.name}
+        desc={
+          tournament
+            ? `Danh sách đăng ký, ${single ? "giải đơn" : "giải đôi"}, thi đấu ${fmtDateRange(
+                tournament.startDate,
+                tournament.endDate
+              )}.`
+            : "Danh sách đăng ký của giải."
+        }
+        actions={
+          <>
+            <MoreMenu
+              label="Cách nhập khác"
+              items={[
+                {
+                  label: "Nhập đăng ký bằng AI",
+                  hint: "Từ bảng tính, danh sách dán tay hoặc Google Sheets",
+                  icon: "smart_toy",
+                  to: `/admin/ai-registration-import?t=${encodeURIComponent(id)}`,
+                },
+                single
+                  ? null
+                  : {
+                      label: "Bốc thăm ghép cặp A và B",
+                      hint: "Nhập hai danh sách theo trình rồi bốc thăm",
+                      icon: "casino",
+                      onClick: () => setAbOpen(true),
+                    },
+              ]}
+            />
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>upload_file</Icon>}
+              onClick={() => setImportOpen(true)}
+            >
+              Nhập từ Excel
+            </Button>
+            {addButton}
+          </>
+        }
+      />
+      <TournamentTabs id={id} active="registrations" />
+      <div className="kit-stack">
+        {tournamentError ? (
+          <Alert severity="error">Chưa tải được thông tin giải. {errorText(tournamentError, "")}</Alert>
+        ) : null}
+        {registrationsError || isLoading ? null : (
+          <Stats
+            items={[
+              {
+                label: "Đăng ký chính thức",
+                value: max ? `${fmtNumber(count.approved)}/${fmtNumber(max)}` : fmtNumber(count.approved),
+                note: max
+                  ? count.approved >= max
+                    ? "Đã đủ chỗ"
+                    : `Còn ${fmtNumber(max - count.approved)} chỗ`
+                  : `Tính theo ${unit}, không giới hạn`,
+                tone: max && count.approved >= max ? "good" : undefined,
+                active: filter.status === "approved",
+                onClick: () => togglePick("status", "approved"),
+              },
+              {
+                label: "Chờ chỗ trống",
+                value: fmtNumber(count.waiting),
+                note: "Đăng ký sau khi đã đủ chỗ",
+                tone: count.waiting ? "warn" : undefined,
+                active: filter.status === "waitlisted",
+                onClick: () => togglePick("status", "waitlisted"),
+              },
+              free
+                ? { label: "Lệ phí", value: "Miễn phí", note: "Không cần xác nhận thanh toán" }
+                : {
+                    label: "Chưa thanh toán",
+                    value: fmtNumber(count.unpaid),
+                    note: count.unpaid ? "Cần thu hoặc xác nhận" : "Đã thu đủ",
+                    tone: count.unpaid ? "warn" : undefined,
+                    active: filter.pay === "Unpaid",
+                    onClick: () => togglePick("pay", "Unpaid"),
+                  },
+              free
+                ? null
+                : {
+                    label: "Đã thanh toán",
+                    value: fmtNumber(count.paid),
+                    active: filter.pay === "Paid",
+                    onClick: () => togglePick("pay", "Paid"),
+                  },
+            ]}
           />
-          <Button onClick={() => setHistoryReg(null)}>Đóng</Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={!!confirmDelete} onClose={() => setConfirmDelete(null)}>
-        <DialogTitle>Xóa đăng ký?</DialogTitle>
-        <DialogContent>
-          {isSingles ? (
-            <>
-              Bạn chắc chắn xóa đăng ký của{" "}
-              <b>{getTournamentPlayerName(confirmDelete?.player1, displayMode)}</b>?
-            </>
-          ) : (
-            <>
-              Bạn chắc chắn xóa cặp{" "}
-              <b>{getTournamentPlayerName(confirmDelete?.player1, displayMode)}</b>
-              {confirmDelete?.player2 ? (
-                <>
-                  {" "}
-                  — <b>{getTournamentPlayerName(confirmDelete?.player2, displayMode)}</b>?
-                </>
-              ) : (
-                "?"
-              )}
-            </>
+        )}
+        <FilterBar onClear={filtering ? () => patchFilter(NO_FILTER) : undefined}>
+          <SearchBox
+            value={filter.q}
+            onChange={(q) => patchFilter({ q })}
+            placeholder="Tìm tên, số điện thoại, mã đăng ký"
+          />
+          {free ? null : (
+            <Pick
+              label="Thanh toán"
+              value={filter.pay}
+              onChange={(pay) => patchFilter({ pay })}
+              options={[
+                { value: "", label: "Tất cả" },
+                { value: "Unpaid", label: "Chưa thanh toán" },
+                { value: "Paid", label: "Đã thanh toán" },
+              ]}
+            />
           )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmDelete(null)}>Hủy</Button>
-          <Button color="error" onClick={handleDelete}>
-            Xóa
-          </Button>
-        </DialogActions>
-      </Dialog>
+          {count.waiting || count.other || filter.status ? (
+            <Pick
+              label="Trạng thái"
+              value={filter.status}
+              onChange={(status) => patchFilter({ status })}
+              options={[
+                { value: "", label: "Tất cả" },
+                ...Object.entries(REGISTRATION_STATUS).map(([value, s]) => ({ value, label: s.label })),
+              ]}
+            />
+          ) : null}
+        </FilterBar>
+        <Section flush className="rg-card">
+          {body}
+        </Section>
+        {selected.size ? (
+          <div className="rg-bulk" role="region" aria-label="Thao tác với đăng ký đã chọn">
+            <span>
+              Đã chọn <b>{fmtNumber(selected.size)}</b> đăng ký
+              {hiddenPicked ? `, ${fmtNumber(hiddenPicked)} không nằm trên trang này` : ""}
+            </span>
+            <div className="kit-row">
+              <Button variant="text" color="inherit" disabled={working} onClick={() => setSelected(new Set())}>
+                Bỏ chọn
+              </Button>
+              <Button variant="outlined" color="error" disabled={working} onClick={bulkDelete}>
+                Xoá đăng ký
+              </Button>
+              {free ? null : (
+                <>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    disabled={working}
+                    onClick={() => bulkPayment("Unpaid")}
+                  >
+                    Đánh dấu chưa thanh toán
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    startIcon={<Icon>paid</Icon>}
+                    disabled={working}
+                    onClick={() => bulkPayment("Paid")}
+                  >
+                    Xác nhận đã thanh toán
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : null}
+        <Managers tournamentId={id} />
+      </div>
+      <Footer />
 
-      <Dialog open={confirmBulkDelete} onClose={() => setConfirmBulkDelete(false)}>
-        <DialogTitle>Xóa {selectedIds.size} đăng ký đã chọn?</DialogTitle>
-        <DialogActions>
-          <Button onClick={() => setConfirmBulkDelete(false)}>Hủy</Button>
-          <Button color="error" onClick={bulkDelete} disabled={bulkWorking}>
-            Xóa
-          </Button>
-        </DialogActions>
-      </Dialog>
-
+      {editing ? (
+        <EditorDialog
+          key={editing._id || "moi"}
+          reg={editing}
+          tournamentId={id}
+          single={single}
+          free={free}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {historyReg ? (
+        <HistoryDialog key={historyReg._id} reg={historyReg} onClose={() => setHistoryReg(null)} />
+      ) : null}
       <RosterImportDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
         tournamentId={id}
         eventType={eventType}
+        onDone={() => refetch()}
       />
-
       <ABPairDrawDialog
         open={abOpen}
         onClose={() => setAbOpen(false)}

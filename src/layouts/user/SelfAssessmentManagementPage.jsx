@@ -1,72 +1,35 @@
-import { useEffect, useMemo, useState } from "react";
+// Kết quả tự chấm trình cũ, chưa có người chấm: kiểm tra và đưa về 0.
+import { useEffect, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
+
+import { Button } from "dreamspos/ui";
 import {
-  Alert,
-  Avatar,
-  Box,
-  Button,
-  Card,
-  Chip,
-  CircularProgress,
-  Grid,
-  Pagination,
-  Snackbar,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
+  Empty,
+  FilterBar,
+  PageTop,
+  SearchBox,
+  Section,
+  Stats,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  fmtRating,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
-import {
-  useGetSelfAssessmentsQuery,
-  useResetSelfAssessmentsMutation,
-} from "slices/adminApiSlice";
+import { useGetSelfAssessmentsQuery, useResetSelfAssessmentsMutation } from "slices/adminApiSlice";
+import { LoadError, Pager, Person, RowsLoading, errorText } from "./ndShared";
 
 const PAGE_SIZE = 20;
-
-const fmtScore = (value) => {
-  const n = Number(value);
-  return Number.isFinite(n) ? n.toFixed(3) : "0.000";
-};
-
-const fmtDate = (value) => {
-  if (!value) return "-";
-  const d = new Date(value);
-  if (!Number.isFinite(d.getTime())) return "-";
-  return d.toLocaleString("vi-VN");
-};
-
 const displayName = (user = {}) =>
   user.nickname || user.name || user.phone || user.email || "Chưa có tên";
-
-const tableCellSx = {
-  py: 1.5,
-  px: 2,
-  verticalAlign: "middle",
-  whiteSpace: "normal",
-  wordBreak: "break-word",
-};
-
-const ellipsisSx = {
-  display: "block",
-  maxWidth: "100%",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-};
 
 export default function SelfAssessmentManagementPage() {
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [snack, setSnack] = useState({ open: false, type: "success", msg: "" });
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -76,287 +39,181 @@ export default function SelfAssessmentManagementPage() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const { data, isFetching, refetch } = useGetSelfAssessmentsQuery({
+  const { data, isFetching, isError, error, refetch } = useGetSelfAssessmentsQuery({
     page,
     pageSize: PAGE_SIZE,
     keyword,
   });
-  const [resetSelfAssessments, { isLoading: resetting }] =
-    useResetSelfAssessmentsMutation();
+  const [resetSelfAssessments, { isLoading: resetting }] = useResetSelfAssessmentsMutation();
 
   const users = data?.users || [];
   const total = data?.total || 0;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const summary = data?.summary || {};
 
-  const selectedInfo = useMemo(
-    () => ({
-      totalText: `${total} user`,
-      avgSingle: fmtScore(summary.avgSingle),
-      avgDouble: fmtScore(summary.avgDouble),
-    }),
-    [summary.avgDouble, summary.avgSingle, total],
-  );
-
-  const showSnack = (type, msg) => setSnack({ open: true, type, msg });
-
-  const handleReset = async (userIds) => {
-    const targetText = userIds?.length
-      ? "user này"
-      : keyword
-        ? "toàn bộ kết quả đang lọc"
-        : "toàn bộ user tự chấm chưa được admin chấm";
-    if (!window.confirm(`Reset ${targetText} về 0 điểm?`)) return;
-
+  const handleReset = async (user) => {
+    const ok = await confirmDialog({
+      title: user
+        ? `Đưa điểm của ${displayName(user)} về 0?`
+        : `Đưa điểm của ${fmtNumber(total)} người về 0?`,
+      text: `${
+        user ? "Điểm tự chấm" : keyword ? `Mọi người khớp "${keyword}"` : "Mọi người tự chấm mà chưa có người chấm"
+      } sẽ về 0 cả đơn lẫn đôi. Không tự khôi phục được.`,
+      confirm: "Đưa về 0",
+      danger: true,
+      typeToConfirm: user ? undefined : String(total),
+    });
+    if (!ok) return;
     try {
       const res = await resetSelfAssessments({
-        ...(userIds?.length ? { userIds } : {}),
-        ...(keyword && !userIds?.length ? { keyword } : {}),
+        ...(user ? { userIds: [user._id] } : {}),
+        ...(keyword && !user ? { keyword } : {}),
       }).unwrap();
-      showSnack("success", `Đã reset ${res?.reset ?? 0}/${res?.matched ?? 0} user`);
+      toast.success(`Đã đưa về 0: ${res?.reset ?? 0} trên ${res?.matched ?? 0} người`);
       await refetch();
     } catch (err) {
-      showSnack("error", err?.data?.message || err?.error || "Không reset được điểm");
+      toast.error(errorText(err, "Chưa đưa điểm về 0 được"));
     }
   };
+
+  let body;
+  if (isError) {
+    body = <LoadError what="danh sách tự chấm" error={error} onRetry={refetch} />;
+  } else if (!data) {
+    body = <RowsLoading />;
+  } else if (!users.length) {
+    body = (
+      <Empty
+        icon={keyword ? "person_search" : "task_alt"}
+        title={keyword ? "Không tìm thấy ai" : "Không còn ai cần xử lý"}
+        text={
+          keyword
+            ? "Thử gõ ngắn hơn hoặc xoá chữ đang tìm."
+            : "Mọi người tự chấm trình đều đã có quản trị hoặc người chấm trình xem lại."
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <div style={{ overflowX: "auto" }}>
+          <table className="kit-table" style={{ opacity: isFetching ? 0.6 : 1 }}>
+            <thead>
+              <tr>
+                <th>Vận động viên</th>
+                <th>Liên hệ</th>
+                <th>Điểm đang dùng</th>
+                <th>Tự chấm gần nhất</th>
+                <th aria-label="Thao tác" />
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((row) => {
+                const user = row.user || {};
+                const ranking = row.ranking || {};
+                const self = row.selfAssessment || {};
+                return (
+                  <tr key={user._id || ranking._id}>
+                    <td>
+                      <Person user={user} name={displayName(user)} sub={user.province} />
+                    </td>
+                    <td>
+                      <div className="kit-num">{user.phone || "—"}</div>
+                      {user.email ? <div className="nd-sub">{user.email}</div> : null}
+                    </td>
+                    <td className="kit-num">
+                      Đơn {fmtRating(ranking.single, "0")}
+                      <br />
+                      Đôi {fmtRating(ranking.double, "0")}
+                    </td>
+                    <td className="kit-num">
+                      Đơn {fmtRating(self.singleLevel, "0")}, đôi {fmtRating(self.doubleLevel, "0")}
+                      <div className="nd-sub">
+                        {fmtDateTime(self.scoredAt || ranking.lastAssessmentAt)}
+                      </div>
+                    </td>
+                    <td className="kit-end">
+                      <Button
+                        size="small"
+                        color="error"
+                        variant="outlined"
+                        disabled={resetting}
+                        onClick={() => handleReset(user)}
+                      >
+                        Đưa về 0
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <Pager
+          page={page}
+          pageSize={PAGE_SIZE}
+          shown={users.length}
+          total={total}
+          unit="người"
+          onChange={setPage}
+        />
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Stack spacing={3}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-            <Card sx={{ flex: 1, p: 2 }}>
-              <Typography variant="overline" color="text.secondary">
-                Cần xử lý
-              </Typography>
-              <Typography variant="h4">{selectedInfo.totalText}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                User có điểm tự chấm nhưng chưa có điểm admin/người chấm trình.
-              </Typography>
-            </Card>
-            <Card sx={{ flex: 1, p: 2 }}>
-              <Typography variant="overline" color="text.secondary">
-                Trung bình điểm đơn
-              </Typography>
-              <Typography variant="h4">{selectedInfo.avgSingle}</Typography>
-            </Card>
-            <Card sx={{ flex: 1, p: 2 }}>
-              <Typography variant="overline" color="text.secondary">
-                Trung bình điểm đôi
-              </Typography>
-              <Typography variant="h4">{selectedInfo.avgDouble}</Typography>
-            </Card>
-          </Stack>
-
-          <Card>
-            <MDBox p={3}>
-              <Stack
-                direction={{ xs: "column", md: "row" }}
-                alignItems={{ xs: "stretch", md: "center" }}
-                justifyContent="space-between"
-                spacing={2}
-                mb={2}
-              >
-                <Box>
-                  <Typography variant="h5">Quản lý tự chấm trình</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Backend đã tắt tự chấm. Trang này dùng để kiểm tra và reset dữ liệu cũ.
-                  </Typography>
-                </Box>
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                  <TextField
-                    size="small"
-                    label="Tìm user"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Tên, nick, SĐT, email"
-                    sx={{ minWidth: 260 }}
-                  />
-                  <Button
-                    variant="outlined"
-                    onClick={() => refetch()}
-                    disabled={isFetching}
-                  >
-                    Tải lại
-                  </Button>
-                  <Button
-                    variant="contained"
-                    color="error"
-                    onClick={() => handleReset()}
-                    disabled={resetting || total === 0}
-                  >
-                    Reset tất cả về 0
-                  </Button>
-                </Stack>
-              </Stack>
-
-              {isFetching && (
-                <Stack direction="row" spacing={1} alignItems="center" mb={2}>
-                  <CircularProgress size={18} />
-                  <Typography variant="body2" color="text.secondary">
-                    Đang tải danh sách...
-                  </Typography>
-                </Stack>
-              )}
-
-              <TableContainer sx={{ overflowX: "hidden" }}>
-                <Table
-                  size="small"
-                  sx={{
-                    width: "100%",
-                    tableLayout: "fixed",
-                    "& .MuiTableCell-root": tableCellSx,
-                  }}
-                >
-                  <colgroup>
-                    <col style={{ width: "26%" }} />
-                    <col style={{ width: "22%" }} />
-                    <col style={{ width: "16%" }} />
-                    <col style={{ width: "16%" }} />
-                    <col style={{ width: "10%" }} />
-                    <col style={{ width: "10%" }} />
-                  </colgroup>
-                  <TableHead sx={{ display: "table-header-group" }}>
-                    <TableRow>
-                      <TableCell sx={{ fontWeight: 700 }}>VĐV</TableCell>
-                      <TableCell sx={{ fontWeight: 700 }}>Liên hệ</TableCell>
-                      <TableCell align="center" sx={{ fontWeight: 700 }}>
-                        Điểm hiện tại
-                      </TableCell>
-                      <TableCell align="center" sx={{ fontWeight: 700 }}>
-                        Tự chấm gần nhất
-                      </TableCell>
-                      <TableCell align="center" sx={{ fontWeight: 700 }}>
-                        Trạng thái
-                      </TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700 }}>
-                        Thao tác
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {users.map((row) => {
-                      const user = row.user || {};
-                      const ranking = row.ranking || {};
-                      const self = row.selfAssessment || {};
-                      return (
-                        <TableRow key={user._id || ranking._id}>
-                          <TableCell>
-                            <Stack
-                              direction="row"
-                              spacing={1.5}
-                              alignItems="center"
-                              sx={{ minWidth: 0 }}
-                            >
-                              <Avatar src={user.avatar || ""}>
-                                {displayName(user).charAt(0).toUpperCase()}
-                              </Avatar>
-                              <Box sx={{ minWidth: 0 }}>
-                                <Typography variant="button" sx={ellipsisSx}>
-                                  {displayName(user)}
-                                </Typography>
-                                <Typography
-                                  variant="caption"
-                                  display="block"
-                                  color="text.secondary"
-                                  sx={ellipsisSx}
-                                >
-                                  {user.province || "-"}
-                                </Typography>
-                              </Box>
-                            </Stack>
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="body2" sx={ellipsisSx}>
-                              {user.phone || "-"}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={ellipsisSx}>
-                              {user.email || "-"}
-                            </Typography>
-                          </TableCell>
-                          <TableCell align="center">
-                            <Typography variant="body2">
-                              Đơn {fmtScore(ranking.single)} / Đôi {fmtScore(ranking.double)}
-                            </Typography>
-                          </TableCell>
-                          <TableCell align="center">
-                            <Typography variant="body2">
-                              Đơn {fmtScore(self.singleLevel)} / Đôi {fmtScore(self.doubleLevel)}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {fmtDate(self.scoredAt || ranking.lastAssessmentAt)}
-                            </Typography>
-                          </TableCell>
-                          <TableCell align="center">
-                            <Chip
-                              size="small"
-                              color="error"
-                              variant="outlined"
-                              label={ranking.tierLabel || "Tự chấm"}
-                            />
-                          </TableCell>
-                          <TableCell align="right">
-                            <Button
-                              size="small"
-                              color="error"
-                              variant="outlined"
-                              disabled={resetting}
-                              onClick={() => handleReset([user._id])}
-                            >
-                              Reset về 0
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                    {!users.length && (
-                      <TableRow>
-                        <TableCell colSpan={6}>
-                          <Alert severity="success">
-                            Không có user tự chấm chưa được admin chấm trong bộ lọc này.
-                          </Alert>
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-
-              <Grid container alignItems="center" justifyContent="space-between" mt={2}>
-                <Grid item>
-                  <Typography variant="caption" color="text.secondary">
-                    Tổng {total} user
-                  </Typography>
-                </Grid>
-                <Grid item>
-                  <Pagination
-                    page={page}
-                    count={totalPages}
-                    color="primary"
-                    onChange={(_, nextPage) => setPage(nextPage)}
-                  />
-                </Grid>
-              </Grid>
-            </MDBox>
-          </Card>
-        </Stack>
-      </MDBox>
-      <Footer />
-
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={3000}
-        onClose={() => setSnack((s) => ({ ...s, open: false }))}
-      >
-        <Alert
-          severity={snack.type}
-          onClose={() => setSnack((s) => ({ ...s, open: false }))}
-          sx={{ width: "100%" }}
+      <PageTop
+        desc="Tính năng tự chấm trình đã tắt. Đây là điểm tự chấm cũ, chưa được quản trị hay người chấm trình xem lại."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            disabled={isFetching}
+            onClick={() => refetch()}
+          >
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        <Stats
+          items={[
+            {
+              label: "Người cần xử lý",
+              value: data ? fmtNumber(total) : "—",
+              tone: total ? "warn" : undefined,
+              note: keyword ? "Theo từ khoá đang tìm" : "Tự chấm mà chưa ai chấm lại",
+            },
+            { label: "Điểm đơn trung bình", value: fmtRating(summary.avgSingle) },
+            { label: "Điểm đôi trung bình", value: fmtRating(summary.avgDouble) },
+          ]}
+        />
+        <FilterBar
+          onClear={keyword ? () => setSearchInput("") : undefined}
+          end={
+            <Button
+              variant="outlined"
+              color="error"
+              disabled={resetting || total === 0}
+              onClick={() => handleReset()}
+            >
+              {keyword ? "Đưa kết quả đang tìm về 0" : "Đưa tất cả về 0"}
+            </Button>
+          }
         >
-          {snack.msg}
-        </Alert>
-      </Snackbar>
+          <SearchBox
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder="Tên, số điện thoại, email"
+          />
+        </FilterBar>
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

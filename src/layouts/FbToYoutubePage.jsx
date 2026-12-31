@@ -1,30 +1,33 @@
-import React, { useEffect, useMemo, useState } from "react";
+/* eslint-disable react/prop-types */
+import { useEffect, useMemo, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { Link } from "react-router-dom";
+import { toast } from "react-toastify";
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  Checkbox,
-  Chip,
-  CircularProgress,
-  Divider,
-  FormControlLabel,
-  IconButton,
-  Link,
-  MenuItem,
-  Stack,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   TextField,
-  Typography,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import CloudUploadIcon from "@mui/icons-material/CloudUpload";
-import ReplayIcon from "@mui/icons-material/Replay";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import { toast } from "react-toastify";
+import {
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  Section,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtDuration,
+  statusOf,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useFbytPagesQuery,
   useFbytLivesQuery,
@@ -34,57 +37,96 @@ import {
   useFbytUpdateMetaMutation,
   useFbytDeleteMutation,
 } from "slices/fbYoutubeApiSlice";
-
-const fmtDur = (s) => {
-  const n = Math.max(0, Math.round(Number(s) || 0));
-  const h = Math.floor(n / 3600);
-  const m = Math.floor((n % 3600) / 60);
-  const ss = n % 60;
-  return h ? `${h}:${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${m}:${String(ss).padStart(2, "0")}`;
-};
-const fmtDate = (d) => (d ? new Date(d).toLocaleString("vi-VN") : "—");
+import { LoadError, LoadingRows, OutLink, errText, viFb } from "./liveShared";
 
 const STATUS = {
-  pending: { label: "Chờ xử lý", color: "default" },
-  downloading: { label: "Đang tải FB", color: "info" },
-  uploading: { label: "Đang up YouTube", color: "warning" },
-  done: { label: "Xong", color: "success" },
-  failed: { label: "Lỗi", color: "error" },
-  canceled: { label: "Huỷ", color: "default" },
+  pending: { label: "Chờ đến lượt", tone: "warn" },
+  downloading: { label: "Đang tải từ Facebook", tone: "info" },
+  uploading: { label: "Đang đưa lên YouTube", tone: "info" },
+  done: { label: "Đã lên YouTube", tone: "good" },
+  failed: { label: "Lỗi", tone: "bad" },
+  canceled: { label: "Đã huỷ", tone: "default" },
 };
+const RUNNING = ["pending", "downloading", "uploading"];
+const canRedo = (status) => ["failed", "canceled"].includes(status);
+const PRIVACY = [
+  { value: "public", label: "Công khai" },
+  { value: "unlisted", label: "Ai có đường dẫn mới xem" },
+  { value: "private", label: "Riêng tư" },
+];
+
+function Thumb({ src }) {
+  const [broken, setBroken] = useState(false);
+  if (!src || broken) {
+    return (
+      <span className="lv-thumb">
+        <Icon>movie</Icon>
+      </span>
+    );
+  }
+  return <img className="lv-thumb" src={src} alt="" loading="lazy" onError={() => setBroken(true)} />;
+}
+
+function MetaFields({ title, description, onTitle, onDescription, placeholder }) {
+  return (
+    <>
+      <TextField
+        label="Tiêu đề trên YouTube"
+        fullWidth
+        value={title}
+        onChange={(e) => onTitle(e.target.value)}
+        inputProps={{ maxLength: 100 }}
+        helperText={`${title.length}/100 ký tự`}
+      />
+      <TextField
+        label="Mô tả trên YouTube"
+        fullWidth
+        multiline
+        minRows={2}
+        maxRows={6}
+        value={description}
+        onChange={(e) => onDescription(e.target.value)}
+        placeholder={placeholder}
+      />
+    </>
+  );
+}
 
 export default function FbToYoutubePage() {
-  const { data: pages = [], isFetching: pagesLoading } = useFbytPagesQuery();
+  const {
+    data: pagesData,
+    isFetching: pagesLoading,
+    error: pagesError,
+    refetch: refetchPages,
+  } = useFbytPagesQuery();
+  const pages = useMemo(() => pagesData || [], [pagesData]);
   const [pageId, setPageId] = useState("");
   const [privacy, setPrivacy] = useState("public");
   const [selected, setSelected] = useState({});
-  // Sửa tiêu đề/mô tả YouTube trước khi up: { [fbVideoId]: { title, description } }
+  // Tiêu đề, mô tả sửa trước khi đưa lên: { [fbVideoId]: { title, description } }
   const [edits, setEdits] = useState({});
-  const setEdit = (id, patch) =>
-    setEdits((e) => ({ ...e, [id]: { ...(e[id] || {}), ...patch } }));
+  const setEdit = (id, patch) => setEdits((e) => ({ ...e, [id]: { ...(e[id] || {}), ...patch } }));
 
   useEffect(() => {
     if (!pageId && pages.length) setPageId(pages[0].pageId);
   }, [pages, pageId]);
 
   const {
-    data: livesData,
+    currentData: livesData,
     isFetching: livesLoading,
     refetch: refetchLives,
     error: livesError,
   } = useFbytLivesQuery({ pageId }, { skip: !pageId });
-  const lives = livesData?.items || [];
+  const lives = useMemo(() => livesData?.items || [], [livesData]);
 
-  // Poll nhật ký khi có job đang chạy.
-  const { data: jobs = [], refetch: refetchJobs } = useFbytJobsQuery(
-    { pageId },
-    { skip: !pageId, pollingInterval: 5000 },
-  );
-  const hasRunning = jobs.some((j) =>
-    ["pending", "downloading", "uploading"].includes(j.status),
-  );
+  const {
+    data: jobs = [],
+    refetch: refetchJobs,
+    error: jobsError,
+  } = useFbytJobsQuery({ pageId }, { skip: !pageId, pollingInterval: 5000 });
+  const hasRunning = jobs.some((j) => RUNNING.includes(j.status));
   useEffect(() => {
-    if (!hasRunning) return;
+    if (!hasRunning) return undefined;
     const t = setInterval(() => refetchLives(), 7000);
     return () => clearInterval(t);
   }, [hasRunning, refetchLives]);
@@ -93,48 +135,61 @@ export default function FbToYoutubePage() {
   const [doRetry] = useFbytRetryMutation();
   const [doUpdateMeta, { isLoading: savingMeta }] = useFbytUpdateMetaMutation();
   const [doDelete] = useFbytDeleteMutation();
+
+  // Sửa tiêu đề, mô tả của video đã lên YouTube
+  const [editJob, setEditJob] = useState(null);
+  const [editVals, setEditVals] = useState({ title: "", description: "" });
+
   const handleDelete = async (j) => {
-    const msg =
-      j.status === "done" && j.ytVideoId
-        ? "Xoá clip này? Sẽ XOÁ video trên YouTube và bản ghi ở PickleTour (để tải lại được)."
-        : "Xoá bản ghi clip này ở PickleTour?";
-    if (!window.confirm(msg)) return;
+    const onYt = j.status === "done" && j.ytVideoId;
+    const ok = await confirmDialog({
+      title: onYt ? "Xoá video này khỏi YouTube?" : "Xoá dòng này?",
+      text: onYt
+        ? "Video trên YouTube sẽ bị xoá và không lấy lại được, kèm lượt xem và bình luận. Bản gốc trên Facebook vẫn còn nên có thể đưa lên lại."
+        : "Chỉ xoá dòng trong danh sách ở đây. Video trên Facebook không bị ảnh hưởng.",
+      confirm: onYt ? "Xoá video" : "Xoá dòng",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await doDelete(j._id).unwrap();
-      toast.success("Đã xoá clip (YouTube + PickleTour)");
+      toast.success(onYt ? "Đã xoá video khỏi YouTube" : "Đã xoá dòng");
       refetchJobs();
       refetchLives();
     } catch (e) {
-      toast.error(e?.data?.message || "Xoá thất bại");
+      toast.error(errText(e, "Chưa xoá được"));
     }
   };
-  // Sửa tiêu đề/mô tả clip ĐÃ up: id job đang sửa + giá trị.
-  const [editJob, setEditJob] = useState("");
-  const [editVals, setEditVals] = useState({ title: "", description: "" });
-  const saveMeta = async (id) => {
+  const handleRetry = async (j) => {
     try {
-      await doUpdateMeta({ id, title: editVals.title, description: editVals.description }).unwrap();
-      toast.success("Đã cập nhật tiêu đề/mô tả trên YouTube");
-      setEditJob("");
+      await doRetry(j._id).unwrap();
+      toast.success("Đã xếp hàng chạy lại");
+    } catch (e) {
+      toast.error(errText(e, "Chưa chạy lại được"));
+    }
+  };
+  const saveMeta = async () => {
+    try {
+      await doUpdateMeta({
+        id: editJob._id,
+        title: editVals.title,
+        description: editVals.description,
+      }).unwrap();
+      toast.success("Đã sửa tiêu đề và mô tả trên YouTube");
+      setEditJob(null);
       refetchJobs();
     } catch (e) {
-      toast.error(e?.data?.message || e?.error || "Cập nhật thất bại");
+      toast.error(errText(e, "Chưa sửa được"));
     }
   };
 
-  const selectableLives = useMemo(
-    () => lives.filter((v) => !v.upload || ["failed", "canceled"].includes(v.upload.status)),
-    [lives],
+  const selectable = useMemo(
+    () => lives.filter((v) => !v.upload || canRedo(v.upload.status)),
+    [lives]
   );
-  const selectedIds = Object.keys(selected).filter((k) => selected[k]);
-  const allSelected =
-    selectableLives.length > 0 && selectableLives.every((v) => selected[v.fbVideoId]);
-
-  const toggleAll = (on) => {
-    const next = {};
-    if (on) selectableLives.forEach((v) => (next[v.fbVideoId] = true));
-    setSelected(next);
-  };
+  const selectedCount = Object.values(selected).filter(Boolean).length;
+  const allSelected = selectable.length > 0 && selectable.every((v) => selected[v.fbVideoId]);
+  const selectAll = () => setSelected(Object.fromEntries(selectable.map((v) => [v.fbVideoId, true])));
 
   const handleUpload = async () => {
     const videos = lives
@@ -144,7 +199,7 @@ export default function FbToYoutubePage() {
         const title = (ed.title ?? v.title ?? "").trim();
         return {
           fbVideoId: v.fbVideoId,
-          // Tiêu đề/mô tả đã sửa (nếu để trống title → fallback tên FB ở backend).
+          // Để trống tiêu đề thì máy chủ dùng tên trên Facebook
           title: title || v.title || "",
           description: ed.description ?? v.description ?? "",
           permalink: v.permalink,
@@ -153,307 +208,300 @@ export default function FbToYoutubePage() {
           thumbnail: v.thumbnail,
         };
       });
-    if (!videos.length) return toast.info("Chưa chọn video nào");
+    if (!videos.length) {
+      toast.info("Chưa chọn video nào");
+      return;
+    }
     try {
       const r = await doUpload({ pageId, videos, privacy }).unwrap();
-      toast.success(`Đã xếp hàng ${r.created?.length || videos.length} video lên YouTube`);
+      toast.success(`Đã xếp hàng ${r.created?.length || videos.length} video để đưa lên YouTube`);
       setSelected({});
       refetchJobs();
     } catch (e) {
-      toast.error(e?.data?.message || e?.error || "Lỗi xếp hàng upload");
+      toast.error(errText(e, "Chưa xếp hàng được"));
     }
   };
+
+  const page = pages.find((p) => p.pageId === pageId);
+
+  let livesBody;
+  if (pagesError && !pagesData) {
+    livesBody = (
+      <div className="kit-card-body">
+        <LoadError error={pagesError} what="danh sách trang Facebook" onRetry={refetchPages} />
+      </div>
+    );
+  } else if (pagesData && !pages.length) {
+    livesBody = (
+      <Empty
+        icon="link_off"
+        title="Chưa có trang Facebook nào"
+        text="Thêm tài khoản quản lý trang trước, rồi quay lại đây."
+        action={
+          <Button component={Link} to="/admin/fb-boot-tokens" variant="outlined">
+            Thêm tài khoản Facebook
+          </Button>
+        }
+      />
+    );
+  } else if (livesError) {
+    livesBody = (
+      <div className="kit-card-body">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" variant="outlined" color="inherit" onClick={() => refetchLives()}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa lấy được video của trang này từ Facebook. {viFb(errText(livesError))}{" "}
+          <Link className="lv-link" to="/admin/fb-tokens">
+            Kiểm tra kết nối của trang
+          </Link>
+        </Alert>
+      </div>
+    );
+  } else if (!livesData) {
+    livesBody = <LoadingRows rows={3} />;
+  } else if (!lives.length) {
+    livesBody = (
+      <Empty
+        icon="videocam_off"
+        title="Trang này chưa có buổi phát nào đã kết thúc"
+        text="Buổi phát xong khoảng vài phút sau Facebook mới cho tải lại. Thử chọn trang khác hoặc tải lại sau."
+      />
+    );
+  } else {
+    livesBody = (
+      <ul className="kit-list" style={{ opacity: livesLoading ? 0.75 : 1 }}>
+        {lives.map((v) => {
+          const up = v.upload;
+          const locked = Boolean(up) && !canRedo(up.status);
+          const on = Boolean(selected[v.fbVideoId]);
+          const ed = edits[v.fbVideoId] || {};
+          const st = up ? statusOf(STATUS, up.status) : null;
+          const title = v.title || "Video chưa có tiêu đề";
+          return (
+            <li className="kit-item lv-video" key={v.fbVideoId}>
+              <input
+                type="checkbox"
+                aria-label={`Chọn ${title}`}
+                checked={on}
+                disabled={locked}
+                onChange={(e) => setSelected((s) => ({ ...s, [v.fbVideoId]: e.target.checked }))}
+              />
+              <Thumb src={v.thumbnail} />
+              <div>
+                <div className="lv-name">{title}</div>
+                <div className="kit-sub">
+                  {fmtDateTime(v.createdTime)}, dài {fmtDuration(v.durationSec)}
+                </div>
+                <OutLink href={v.permalink}>Xem trên Facebook</OutLink>
+              </div>
+              <div className="lv-side">
+                {st ? <Tag tone={st.tone}>{st.label}</Tag> : <Tag>Chưa đưa lên</Tag>}
+                <OutLink href={up?.ytUrl}>Xem trên YouTube</OutLink>
+              </div>
+              {on && !locked ? (
+                <div className="lv-form">
+                  <MetaFields
+                    title={ed.title ?? v.title ?? ""}
+                    description={ed.description ?? v.description ?? ""}
+                    onTitle={(t) => setEdit(v.fbVideoId, { title: t })}
+                    onDescription={(d) => setEdit(v.fbVideoId, { description: d })}
+                    placeholder="Để trống thì hệ thống tự ghi đường dẫn gốc trên Facebook"
+                  />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  let jobsBody;
+  if (jobsError && !jobs.length) {
+    jobsBody = (
+      <div className="kit-card-body">
+        <LoadError error={jobsError} what="danh sách video đã xếp hàng" onRetry={refetchJobs} />
+      </div>
+    );
+  } else if (!jobs.length) {
+    jobsBody = (
+      <Empty
+        icon="cloud_upload"
+        title="Chưa đưa video nào lên YouTube"
+        text="Chọn video ở trên rồi bấm nút đưa lên YouTube, tiến độ sẽ hiện ở đây."
+      />
+    );
+  } else {
+    jobsBody = (
+      <ul className="kit-list">
+        {jobs.map((j) => {
+          const st = statusOf(STATUS, j.status);
+          const title = j.ytTitle || j.fbTitle || "Video chưa có tiêu đề";
+          const moving = ["downloading", "uploading"].includes(j.status);
+          return (
+            <li className="kit-item lv-row3" key={j._id}>
+              <div>
+                <div className="lv-name">{title}</div>
+                <div className="kit-sub">Cập nhật {fmtDateTime(j.updatedAt)}</div>
+                {j.error ? <div className="lv-err">{viFb(j.error)}</div> : null}
+              </div>
+              <div className="lv-tags">
+                <Tag tone={st.tone}>
+                  {st.label}
+                  {moving ? ` ${j.progress || 0}%` : ""}
+                </Tag>
+                <OutLink href={j.ytUrl}>Xem trên YouTube</OutLink>
+              </div>
+              <div className="lv-do">
+                {canRedo(j.status) ? (
+                  <Button size="small" variant="outlined" color="inherit" onClick={() => handleRetry(j)}>
+                    Chạy lại
+                  </Button>
+                ) : null}
+                <MoreMenu
+                  label={`Thao tác khác với ${title}`}
+                  items={[
+                    j.status === "done" && j.ytVideoId
+                      ? {
+                          label: "Sửa tiêu đề, mô tả",
+                          icon: "edit",
+                          onClick: () => {
+                            setEditVals({
+                              title: j.ytTitle || j.fbTitle || "",
+                              description: j.fbDescription || "",
+                            });
+                            setEditJob(j);
+                          },
+                        }
+                      : null,
+                    RUNNING.includes(j.status)
+                      ? null
+                      : {
+                          label:
+                            j.status === "done" && j.ytVideoId ? "Xoá video khỏi YouTube" : "Xoá dòng này",
+                          icon: "delete",
+                          danger: true,
+                          onClick: () => handleDelete(j),
+                        },
+                  ]}
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3} px={{ xs: 1, md: 2 }}>
-        <Typography variant="h5" sx={{ fontWeight: 800, mb: 1 }}>
-          Tải VOD Facebook → Upload YouTube
-        </Typography>
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Chọn fanpage → tích các <b>VOD của buổi live đã kết thúc</b> → <b>Up lên YouTube</b>. Hệ
-          thống tự tải về và upload (chế độ theo lựa chọn bên dưới). Mỗi video chỉ up một lần
-          (chống trùng). Lưu ý giới hạn quota upload YouTube (~6 video/ngày với quota mặc định).
-        </Alert>
-
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mb: 2 }} alignItems="center">
-          <TextField
-            select
-            label="Fanpage nguồn"
-            size="small"
-            sx={{ minWidth: 260 }}
-            value={pageId}
-            onChange={(e) => {
-              setPageId(e.target.value);
-              setSelected({});
-            }}
-            disabled={pagesLoading}
-          >
-            {pages.map((p) => (
-              <MenuItem key={p.pageId} value={p.pageId}>
-                {p.pageName}
-                {p.needsReauth ? " ⚠️" : ""}
-              </MenuItem>
-            ))}
-            {!pages.length && <MenuItem value="">(chưa có fanpage trong pool)</MenuItem>}
-          </TextField>
-          <TextField
-            select
-            label="Chế độ video YouTube"
-            size="small"
-            sx={{ minWidth: 180 }}
-            value={privacy}
-            onChange={(e) => setPrivacy(e.target.value)}
-          >
-            <MenuItem value="public">Công khai (Public)</MenuItem>
-            <MenuItem value="unlisted">Không liệt kê (Unlisted)</MenuItem>
-            <MenuItem value="private">Riêng tư (Private)</MenuItem>
-          </TextField>
-          <Button startIcon={<RefreshIcon />} onClick={() => refetchLives()} disabled={livesLoading}>
-            Tải lại danh sách
-          </Button>
-          <Box sx={{ flexGrow: 1 }} />
+      <PageTop
+        desc="Chép video các buổi phát đã kết thúc trên Facebook sang kênh YouTube. Hệ thống tự tải về và đưa lên."
+        actions={
           <Button
             variant="contained"
-            startIcon={uploading ? <CircularProgress size={16} color="inherit" /> : <CloudUploadIcon />}
-            disabled={uploading || !selectedIds.length}
+            startIcon={<Icon>cloud_upload</Icon>}
+            disabled={uploading || !selectedCount}
             onClick={handleUpload}
           >
-            Up {selectedIds.length || ""} video lên YouTube
+            {uploading ? "Đang xếp hàng…" : `Đưa ${selectedCount || ""} video lên YouTube`.replace("  ", " ")}
           </Button>
-        </Stack>
-
-        {livesError ? (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {livesError?.data?.message || "Không tải được danh sách VOD. Kiểm tra token fanpage."}
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar>
+          {pages.length ? (
+            <Pick
+              label="Trang Facebook"
+              value={pageId || pages[0].pageId}
+              disabled={pagesLoading}
+              onChange={(v) => {
+                setPageId(v);
+                setSelected({});
+              }}
+              options={pages.map((p) => ({
+                value: p.pageId,
+                label: p.needsReauth ? `${p.pageName} (cần đăng nhập lại)` : p.pageName,
+              }))}
+            />
+          ) : null}
+          <Pick label="Ai xem được trên YouTube" value={privacy} onChange={setPrivacy} options={PRIVACY} />
+        </FilterBar>
+        {page?.needsReauth ? (
+          <Alert severity="warning">
+            Trang này cần đăng nhập lại Facebook nên có thể không tải được video.{" "}
+            <Link className="lv-link" to="/admin/fb-boot-tokens">
+              Mở Tài khoản Facebook gốc
+            </Link>
           </Alert>
         ) : null}
+        <Section
+          flush
+          title={`Buổi phát đã kết thúc${lives.length ? ` (${lives.length})` : ""}`}
+          desc="Mỗi video chỉ đưa lên một lần. YouTube thường giới hạn khoảng 6 video mỗi ngày."
+          actions={
+            <>
+              {selectable.length && !allSelected ? (
+                <button type="button" className="kit-link" onClick={selectAll}>
+                  Chọn tất cả
+                </button>
+              ) : null}
+              {selectedCount ? (
+                <button type="button" className="kit-link" onClick={() => setSelected({})}>
+                  Bỏ chọn
+                </button>
+              ) : null}
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => refetchLives()}
+                disabled={livesLoading || !pageId}
+              >
+                {livesLoading ? "Đang tải…" : "Tải lại"}
+              </Button>
+            </>
+          }
+        >
+          {livesBody}
+        </Section>
+        <Section
+          flush
+          title="Tiến độ đưa lên YouTube"
+          desc={hasRunning ? "Tự cập nhật, có thể đóng trang này trong lúc chờ." : undefined}
+        >
+          {jobsBody}
+        </Section>
+      </div>
 
-        <Card variant="outlined" sx={{ p: 1.5, mb: 3 }}>
-          <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
-            <FormControlLabel
-              control={
-                <Checkbox
-                  size="small"
-                  checked={allSelected}
-                  indeterminate={!allSelected && selectedIds.length > 0}
-                  onChange={(e) => toggleAll(e.target.checked)}
-                  disabled={!selectableLives.length}
-                />
-              }
-              label={`VOD live đã kết thúc (${lives.length})`}
+      <Dialog open={Boolean(editJob)} onClose={() => setEditJob(null)} fullWidth maxWidth="sm">
+        <DialogTitle>Sửa tiêu đề và mô tả trên YouTube</DialogTitle>
+        <DialogContent>
+          <div className="lv-form">
+            <MetaFields
+              title={editVals.title}
+              description={editVals.description}
+              onTitle={(title) => setEditVals((s) => ({ ...s, title }))}
+              onDescription={(description) => setEditVals((s) => ({ ...s, description }))}
             />
-            {livesLoading ? <CircularProgress size={16} sx={{ ml: 1 }} /> : null}
-          </Stack>
-          <Divider />
-          {!lives.length && !livesLoading ? (
-            <Typography sx={{ p: 2, color: "text.secondary" }}>
-              Fanpage này chưa có buổi live nào đã kết thúc.
-            </Typography>
-          ) : null}
-          <Stack divider={<Divider />}>
-            {lives.map((v) => {
-              const up = v.upload;
-              const disabled = up && !["failed", "canceled"].includes(up.status);
-              const isSel = !!selected[v.fbVideoId];
-              const ed = edits[v.fbVideoId] || {};
-              return (
-                <Box key={v.fbVideoId} sx={{ py: 0.5 }}>
-                <Stack
-                  direction="row"
-                  spacing={1.5}
-                  alignItems="center"
-                  sx={{ py: 0.5 }}
-                >
-                  <Checkbox
-                    size="small"
-                    checked={!!selected[v.fbVideoId]}
-                    disabled={disabled}
-                    onChange={(e) =>
-                      setSelected((s) => ({ ...s, [v.fbVideoId]: e.target.checked }))
-                    }
-                  />
-                  {v.thumbnail ? (
-                    <Box
-                      component="img"
-                      src={v.thumbnail}
-                      alt=""
-                      sx={{ width: 96, height: 54, objectFit: "cover", borderRadius: 1, flexShrink: 0 }}
-                    />
-                  ) : (
-                    <Box sx={{ width: 96, height: 54, bgcolor: "action.hover", borderRadius: 1 }} />
-                  )}
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 700 }} noWrap>
-                      {v.title || "(không tiêu đề)"}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {fmtDate(v.createdTime)} · {fmtDur(v.durationSec)}
-                      {v.permalink ? (
-                        <>
-                          {" · "}
-                          <Link href={v.permalink} target="_blank" rel="noopener">
-                            Xem FB <OpenInNewIcon sx={{ fontSize: 12, verticalAlign: "middle" }} />
-                          </Link>
-                        </>
-                      ) : null}
-                    </Typography>
-                  </Box>
-                  {up ? (
-                    <Stack alignItems="flex-end" spacing={0.5}>
-                      <Chip
-                        size="small"
-                        label={STATUS[up.status]?.label || up.status}
-                        color={STATUS[up.status]?.color || "default"}
-                      />
-                      {up.ytUrl ? (
-                        <Link href={up.ytUrl} target="_blank" rel="noopener" variant="caption">
-                          Xem YouTube ↗
-                        </Link>
-                      ) : null}
-                    </Stack>
-                  ) : (
-                    <Chip size="small" variant="outlined" label="Chưa up" />
-                  )}
-                </Stack>
-                {isSel && !disabled ? (
-                  <Stack spacing={1} sx={{ pl: 6, pr: 1, pb: 1.5 }}>
-                    <TextField
-                      label="Tiêu đề YouTube"
-                      size="small"
-                      fullWidth
-                      value={ed.title ?? v.title ?? ""}
-                      onChange={(e) => setEdit(v.fbVideoId, { title: e.target.value })}
-                      inputProps={{ maxLength: 100 }}
-                      helperText={`${(ed.title ?? v.title ?? "").length}/100 ký tự`}
-                    />
-                    <TextField
-                      label="Mô tả YouTube"
-                      size="small"
-                      fullWidth
-                      multiline
-                      minRows={2}
-                      maxRows={6}
-                      value={ed.description ?? v.description ?? ""}
-                      onChange={(e) => setEdit(v.fbVideoId, { description: e.target.value })}
-                      placeholder="Để trống = tự ghi link nguồn Facebook"
-                    />
-                  </Stack>
-                ) : null}
-                </Box>
-              );
-            })}
-          </Stack>
-        </Card>
-
-        <Typography variant="h6" sx={{ fontWeight: 800, mb: 1 }}>
-          Nhật ký upload
-        </Typography>
-        <Card variant="outlined" sx={{ p: 1.5 }}>
-          {!jobs.length ? (
-            <Typography sx={{ color: "text.secondary" }}>Chưa có job nào.</Typography>
-          ) : (
-            <Stack divider={<Divider />}>
-              {jobs.map((j) => (
-                <Box key={j._id} sx={{ py: 0.5 }}>
-                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ py: 0.5 }}>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 700 }} noWrap>
-                      {j.ytTitle || j.fbTitle || j.fbVideoId}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {fmtDate(j.updatedAt)}
-                      {j.error ? ` · ${j.error}` : ""}
-                    </Typography>
-                  </Box>
-                  <Chip
-                    size="small"
-                    label={`${STATUS[j.status]?.label || j.status}${
-                      ["downloading", "uploading"].includes(j.status) ? ` ${j.progress || 0}%` : ""
-                    }`}
-                    color={STATUS[j.status]?.color || "default"}
-                  />
-                  {j.ytUrl ? (
-                    <Link href={j.ytUrl} target="_blank" rel="noopener" variant="caption">
-                      YouTube ↗
-                    </Link>
-                  ) : null}
-                  {j.status === "done" && j.ytVideoId ? (
-                    <IconButton
-                      size="small"
-                      title="Sửa tiêu đề/mô tả"
-                      onClick={() => {
-                        setEditJob(editJob === j._id ? "" : j._id);
-                        setEditVals({
-                          title: j.ytTitle || j.fbTitle || "",
-                          description: j.fbDescription || "",
-                        });
-                      }}
-                    >
-                      <EditIcon fontSize="small" />
-                    </IconButton>
-                  ) : null}
-                  {["failed", "canceled"].includes(j.status) ? (
-                    <IconButton size="small" title="Chạy lại" onClick={() => doRetry(j._id)}>
-                      <ReplayIcon fontSize="small" />
-                    </IconButton>
-                  ) : null}
-                  {!["pending", "downloading", "uploading"].includes(j.status) ? (
-                    <IconButton
-                      size="small"
-                      color="error"
-                      title="Xoá (YouTube + PickleTour)"
-                      onClick={() => handleDelete(j)}
-                    >
-                      <DeleteOutlineIcon fontSize="small" />
-                    </IconButton>
-                  ) : null}
-                </Stack>
-                {editJob === j._id ? (
-                  <Stack spacing={1} sx={{ pl: 1, pr: 1, pb: 1.5 }}>
-                    <TextField
-                      label="Tiêu đề YouTube"
-                      size="small"
-                      fullWidth
-                      value={editVals.title}
-                      onChange={(e) => setEditVals((s) => ({ ...s, title: e.target.value }))}
-                      inputProps={{ maxLength: 100 }}
-                      helperText={`${editVals.title.length}/100 ký tự`}
-                    />
-                    <TextField
-                      label="Mô tả YouTube"
-                      size="small"
-                      fullWidth
-                      multiline
-                      minRows={2}
-                      maxRows={6}
-                      value={editVals.description}
-                      onChange={(e) =>
-                        setEditVals((s) => ({ ...s, description: e.target.value }))
-                      }
-                    />
-                    <Stack direction="row" spacing={1} justifyContent="flex-end">
-                      <Button size="small" onClick={() => setEditJob("")}>
-                        Huỷ
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="contained"
-                        disabled={savingMeta || !editVals.title.trim()}
-                        onClick={() => saveMeta(j._id)}
-                      >
-                        {savingMeta ? "Đang lưu…" : "Lưu lên YouTube"}
-                      </Button>
-                    </Stack>
-                  </Stack>
-                ) : null}
-                </Box>
-              ))}
-            </Stack>
-          )}
-        </Card>
-      </Box>
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" color="inherit" onClick={() => setEditJob(null)}>
+            Huỷ
+          </Button>
+          <Button variant="contained" disabled={savingMeta || !editVals.title.trim()} onClick={saveMeta}>
+            {savingMeta ? "Đang lưu…" : "Lưu lên YouTube"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Footer />
     </DashboardLayout>
   );
 }

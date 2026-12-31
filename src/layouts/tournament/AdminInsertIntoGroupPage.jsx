@@ -1,464 +1,355 @@
 // src/layouts/tournament/AdminInsertIntoGroupPage.jsx
+// Thêm một đội vào bảng đã chia sẵn rồi tạo các trận còn thiếu của đội đó.
+// Đường dẫn nhận sẵn ?groupId=<bảng> để mở đúng bảng.
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
-import {
-  Box,
-  Card,
-  CardContent,
-  CardHeader,
-  Stack,
-  Typography,
-  Autocomplete,
-  TextField,
-  Button,
-  MenuItem,
-  Grid,
-  Chip,
-  Divider,
-  Tooltip,
-  IconButton,
-  Alert,
-  CircularProgress,
-  FormControlLabel,
-  Switch,
-} from "dreamspos/ui";
-import ReplayIcon from "@mui/icons-material/Replay";
-import AddCircleOutlineIcon from "@mui/icons-material/AddCircleOutline";
-import SportsKabaddiIcon from "@mui/icons-material/SportsKabaddi";
-import PropTypes from "prop-types";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 
+import { Alert, Autocomplete, Button, Skeleton, TextField } from "dreamspos/ui";
+import { Empty, PageTop, Section, Segments, SwitchRow } from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-
-// ✅ Dùng slice mới
+import Footer from "examples/Footer";
 import {
-  useGetBracketQuery, // GET /admin/brackets/:bracketId
-  useGetRegistrationsQuery, // GET /admin/tournaments/:id/registrations
-  useInsertRegIntoGroupSlotMutation, // POST /admin/brackets/:bid/groups/:gid/insert-slot
-  useGenerateGroupMatchesForTeamMutation, // POST /admin/brackets/:bid/groups/:gid/generate-matches
+  useGenerateGroupMatchesForTeamMutation,
+  useGetBracketQuery,
+  useGetRegistrationsQuery,
+  useGetTournamentQuery,
+  useInsertRegIntoGroupSlotMutation,
 } from "slices/tournamentsApiSlice";
+import { idOf, teamName } from "../match/matchText";
+import TournamentTabs from "./TournamentTabs";
+import "../match/match.css";
 
-// ======================= Sub-component: SlotList =======================
-function SlotList({ group, regMap, onCreateMatches }) {
-  return (
-    <Card variant="outlined">
-      <CardHeader
-        title={
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography variant="h6">{group ? `Bảng ${group.name}` : "Chưa chọn bảng"}</Typography>
-            {group && (
-              <Chip
-                size="small"
-                label={`Slots: ${group?.regIds?.length || 0}${
-                  group?.expectedSize ? `/${group.expectedSize}` : ""
-                }`}
-              />
-            )}
-          </Stack>
-        }
-      />
-      <CardContent>
-        {!group ? (
-          <Typography color="text.secondary">Chọn 1 bảng ở khung bên trái.</Typography>
-        ) : (
-          <Stack spacing={1}>
-            {(group?.regIds || []).map((id, idx) => (
-              <Box
-                key={`${id}-${idx}`}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  px: 1,
-                  py: 1,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Typography>
-                  <b>{idx + 1}.</b> {regMap.get(String(id)) || String(id)}
-                </Typography>
-                <Tooltip title="Tạo các trận còn thiếu cho đội này">
-                  <span>
-                    <IconButton size="small" onClick={() => onCreateMatches(String(id))}>
-                      <SportsKabaddiIcon fontSize="inherit" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Box>
-            ))}
-
-            {(!group?.regIds || group.regIds.length === 0) && (
-              <Typography color="text.secondary">(Chưa có đội nào trong bảng)</Typography>
-            )}
-          </Stack>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-SlotList.propTypes = {
-  group: PropTypes.shape({
-    _id: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
-    name: PropTypes.string,
-    expectedSize: PropTypes.number,
-    regIds: PropTypes.arrayOf(PropTypes.oneOfType([PropTypes.string, PropTypes.object])),
-  }),
-  regMap: PropTypes.instanceOf(Map).isRequired,
-  onCreateMatches: PropTypes.func.isRequired,
+const errText = (e) => e?.data?.message || "";
+const listOf = (raw) => {
+  if (Array.isArray(raw)) return raw;
+  if (Array.isArray(raw?.docs)) return raw.docs;
+  return Array.isArray(raw?.items) ? raw.items : [];
 };
 
-// ======================= Main component =======================
 export default function AdminInsertIntoGroupPage() {
-  const { bracketId: bracketIdFromRoute } = useParams();
+  const { bracketId } = useParams();
   const [params, setParams] = useSearchParams();
-  const [groupId, setGroupId] = useState(params.get("groupId") || "");
 
-  // --- Fetch bracket by id ---
   const {
     data: bracket,
-    isLoading: loadingBracket,
-    isFetching: fetchingBracket,
-    refetch: refetchBracket,
     error: bracketError,
-  } = useGetBracketQuery(bracketIdFromRoute, {
-    skip: !bracketIdFromRoute,
-  });
-
-  // Lấy registrations theo tournament của bracket
-  const tournamentId = bracket?.tournament?._id || bracket?.tournament;
+    isFetching: loadingBracket,
+    refetch: refetchBracket,
+  } = useGetBracketQuery(bracketId, { skip: !bracketId });
+  const tournamentId = idOf(bracket?.tournament);
   const {
-    data: regsResp,
-    isLoading: loadingRegs,
-    isFetching: fetchingRegs,
+    data: regsRaw,
     error: regsError,
+    isFetching: loadingRegs,
     refetch: refetchRegs,
   } = useGetRegistrationsQuery(tournamentId, { skip: !tournamentId });
+  const { data: tour } = useGetTournamentQuery(tournamentId, { skip: !tournamentId });
 
-  const registrations = useMemo(() => {
-    if (Array.isArray(regsResp)) return regsResp;
-    if (Array.isArray(regsResp?.docs)) return regsResp.docs;
-    if (Array.isArray(regsResp?.items)) return regsResp.items;
-    return [];
-  }, [regsResp]);
+  const [insertSlot, { isLoading: inserting }] = useInsertRegIntoGroupSlotMutation();
+  const [createMatches, { isLoading: creating }] = useGenerateGroupMatchesForTeamMutation();
 
-  const groups = bracket?.groups || [];
-
-  // Nếu chưa có groupId -> tự chọn group đầu tiên sau khi load bracket
-  useEffect(() => {
-    if (!groupId && groups.length > 0) {
-      setGroupId(String(groups[0]._id));
-      const next = new URLSearchParams(params);
-      next.set("groupId", String(groups[0]._id));
-      setParams(next, { replace: true });
-    }
-  }, [groups, groupId, params, setParams]);
-
-  // Đồng bộ groupId trên URL khi chọn
-  useEffect(() => {
+  const groups = useMemo(() => bracket?.groups || [], [bracket]);
+  const asked = params.get("groupId") || "";
+  const group = groups.find((g) => idOf(g) === asked) || groups[0] || null;
+  const groupId = idOf(group);
+  const pickGroup = (id) => {
     const next = new URLSearchParams(params);
-    if (groupId) next.set("groupId", String(groupId));
-    else next.delete("groupId");
+    next.set("groupId", id);
     setParams(next, { replace: true });
-  }, [groupId]); // eslint-disable-line
+  };
+  // Đường dẫn luôn chỉ đúng bảng đang xem để chép gửi người khác
+  useEffect(() => {
+    if (groupId && groupId !== asked) pickGroup(groupId);
+  });
 
-  // group đang chọn
-  const group = useMemo(
-    () => groups.find((g) => String(g._id) === String(groupId)) || null,
-    [groups, groupId]
+  const teams = useMemo(
+    () =>
+      listOf(regsRaw).map((r) => ({
+        id: idOf(r),
+        name: teamName({ pairA: r }, "A", tour) || "Đội chưa có tên",
+        phones: [r.player1?.phone, r.player2?.phone].filter(Boolean).join(", "),
+        full: [r.player1?.fullName, r.player2?.fullName].filter(Boolean).join(" & "),
+      })),
+    [regsRaw, tour]
   );
+  const teamById = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
+  const placed = new Set(groups.flatMap((g) => (g.regIds || []).map(idOf)));
+  const free = teams.filter((t) => !placed.has(t.id));
 
-  // Map id -> label (để hiển thị danh sách slot & search)
-  const regMap = useMemo(() => {
-    const m = new Map();
-    (registrations || []).forEach((r) => {
-      const p = r.player1 || {};
-      const name = p.fullName || p.nickName || "";
-      const tag = p.nickName || p.phone || "";
-      m.set(String(r._id), name ? `${name}${tag ? ` (${tag})` : ""}` : String(r._id));
-    });
-    return m;
-  }, [registrations]);
-
-  // ✅ Set các reg đã thuộc bất kỳ group nào trong bracket
-  const assignedRegSet = useMemo(() => {
-    const s = new Set();
-    (groups || []).forEach((g) => (g.regIds || []).forEach((id) => s.add(String(id))));
-    return s;
-  }, [groups]);
-
-  // ✅ Chỉ show registrations chưa thuộc group nào
-  const unassignedRegistrations = useMemo(
-    () => (registrations || []).filter((r) => !assignedRegSet.has(String(r._id))),
-    [registrations, assignedRegSet]
-  );
-
-  // --- Local form states ---
-  const [registrationId, setRegistrationId] = useState("");
-  const [slotIndex, setSlotIndex] = useState(1); // 1-based
+  const [teamId, setTeamId] = useState("");
+  const [slot, setSlot] = useState(""); // trống: xếp cuối bảng
   const [autoGrow, setAutoGrow] = useState(true);
-  const [autoCreateAfterInsert, setAutoCreateAfterInsert] = useState(true); // ✅ mặc định bật
+  const [autoCreate, setAutoCreate] = useState(true);
+  const [failed, setFailed] = useState("");
 
-  // --- Mutations ---
-  const [insertSlot, insertState] = useInsertRegIntoGroupSlotMutation();
-  const [genMatches, genState] = useGenerateGroupMatchesForTeamMutation();
+  const members = (group?.regIds || []).map(idOf);
+  const maxSlot = members.length + 1;
+  const size = Number(group?.expectedSize) || 0;
+  const full = size > 0 && members.length >= size;
+  const slotNumber = Math.max(1, Math.min(Number(slot) || maxSlot, maxSlot));
+  useEffect(() => setSlot(""), [groupId]);
 
-  const handleCreateMatches = async (regId) => {
-    if (!bracket?._id || !group?._id || !regId) return;
+  const makeMatches = async (id) => {
+    const name = teamById.get(id)?.name || "đội này";
     try {
-      await genMatches({
-        bracketId: bracket._id,
-        groupId: group._id,
-        body: { registrationId: regId },
+      const res = await createMatches({
+        bracketId,
+        groupId,
+        body: { registrationId: id },
       }).unwrap();
+      if (res?.created) toast.success(`Đã tạo ${res.created} trận cho ${name}`);
+      else toast.info(`${name} không thiếu trận nào trong bảng`);
       refetchBracket();
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      const text = `Chưa tạo được trận cho ${name}. ${errText(e)}`;
+      setFailed(text);
+      toast.error(text);
+      return false;
+    }
   };
 
-  const handleInsert = async () => {
-    if (!bracket?._id || !group?._id || !registrationId) return;
-    const currentRegId = registrationId;
+  const handleInsert = async (e) => {
+    e.preventDefault();
+    if (!teamId || !group) return;
+    setFailed("");
     try {
       await insertSlot({
-        bracketId: bracket._id,
-        groupId: group._id,
+        bracketId,
+        groupId,
         body: {
-          registrationId: currentRegId,
-          slotIndex: Number(slotIndex) || 1,
-          autoGrowExpectedSize: !!autoGrow,
+          registrationId: teamId,
+          slotIndex: slotNumber,
+          autoGrowExpectedSize: autoGrow,
         },
       }).unwrap();
-
-      // ✅ Nếu bật công tắc, tự tạo trận ngay sau khi chèn
-      if (autoCreateAfterInsert) {
-        await handleCreateMatches(currentRegId);
-      }
-
-      // Clear chọn để tránh bấm nhầm lần 2
-      setRegistrationId("");
-      // làm tươi lại dữ liệu
-      refetchBracket();
-      refetchRegs();
-    } catch (e) {
-      // lỗi sẽ hiển thị ở Alert
+      toast.success(`Đã thêm ${teamById.get(teamId)?.name || "đội"} vào bảng ${group.name}`);
+      if (autoCreate) await makeMatches(teamId);
+      setTeamId("");
+      setSlot("");
+    } catch (err) {
+      setFailed(`Chưa thêm được đội vào bảng. ${errText(err)}`);
     }
+    refetchBracket();
+    refetchRegs();
   };
 
-  const maxSlot = (group?.regIds?.length || 0) + 1;
-  const busy = loadingBracket || fetchingBracket;
+  const reload = () => {
+    refetchBracket();
+    if (tournamentId) refetchRegs();
+  };
+
+  let body;
+  if (bracketError || regsError) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={reload}>
+            Tải lại
+          </Button>
+        }
+      >
+        {bracketError?.status === 404
+          ? "Không tìm thấy giai đoạn này, có thể đã bị xoá."
+          : `Chưa tải được ${bracketError ? "giai đoạn" : "danh sách đội"}. ${errText(bracketError || regsError)}`}
+      </Alert>
+    );
+  } else if (!bracket || !regsRaw) {
+    body = (
+      <Section>
+        <div aria-busy="true">
+          <Skeleton height={44} />
+          <Skeleton height={44} />
+          <Skeleton height={44} />
+        </div>
+      </Section>
+    );
+  } else if (!groups.length) {
+    body = (
+      <Section>
+        <Empty
+          icon="groups"
+          title="Giai đoạn này không có bảng"
+          text="Chỉ thêm đội được vào giai đoạn vòng bảng đã chia bảng."
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              component={Link}
+              to={`/admin/tournaments/${tournamentId}/brackets`}
+            >
+              Xem các giai đoạn
+            </Button>
+          }
+        />
+      </Section>
+    );
+  } else {
+    body = (
+      <>
+        <div>
+          <Segments
+            label="Bảng"
+            value={groupId}
+            onChange={pickGroup}
+            options={groups.map((g) => ({
+              value: idOf(g),
+              label: `Bảng ${g.name}`,
+              count: g.regIds?.length || 0,
+            }))}
+          />
+        </div>
+        <div className="kit-cols">
+          <Section
+            title={`Đội trong bảng ${group.name}`}
+            desc={size ? `${members.length} trên ${size} đội` : `${members.length} đội`}
+            flush
+          >
+            {members.length ? (
+              <ul className="kit-list">
+                {members.map((id, i) => (
+                  <li className="kit-item md-line" key={id}>
+                    <span className="kit-sub">{i + 1}</span>
+                    <span className="md-name">{teamById.get(id)?.name || "Đội không còn đăng ký"}</span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      disabled={creating}
+                      onClick={() => makeMatches(id)}
+                      title="Tạo các trận còn thiếu giữa đội này và các đội khác trong bảng"
+                    >
+                      Tạo trận còn thiếu
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <Empty
+                icon="groups"
+                title="Bảng chưa có đội"
+                text="Chọn đội ở khung bên cạnh để thêm vào."
+              />
+            )}
+          </Section>
+
+          <Section title="Thêm đội vào bảng">
+            <form className="kit-stack" onSubmit={handleInsert}>
+              {failed ? <Alert severity="error">{failed}</Alert> : null}
+              <Autocomplete
+                options={free}
+                value={free.find((t) => t.id === teamId) || null}
+                onChange={(_, t) => setTeamId(t?.id || "")}
+                loading={loadingRegs}
+                loadingText="Đang tải đội"
+                noOptionsText={free.length ? "Không có đội nào khớp" : "Mọi đội đã có bảng"}
+                filterOptions={(list, s) => {
+                  const q = String(s?.inputValue || "").trim().toLowerCase();
+                  if (!q || q === teamById.get(teamId)?.name.toLowerCase()) return list;
+                  return list.filter((t) =>
+                    `${t.name} ${t.full} ${t.phones}`.toLowerCase().includes(q)
+                  );
+                }}
+                getOptionLabel={(t) => t.name}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                renderOption={(props, t) => (
+                  <li {...props} key={t.id}>
+                    <span>
+                      {t.name}
+                      <span className="kit-sub" style={{ display: "block" }}>
+                        {[t.full !== t.name && t.full, t.phones].filter(Boolean).join(", ")}
+                      </span>
+                    </span>
+                  </li>
+                )}
+                renderInput={(p) => (
+                  <TextField
+                    {...p}
+                    label="Đội"
+                    placeholder="Tên, biệt danh hoặc số điện thoại"
+                    helperText={`${free.length} đội chưa vào bảng nào`}
+                  />
+                )}
+              />
+              <TextField
+                label="Vị trí trong bảng"
+                type="number"
+                value={slot}
+                onChange={(e) => setSlot(e.target.value)}
+                placeholder={`${maxSlot} (cuối bảng)`}
+                inputProps={{ min: 1, max: maxSlot }}
+                helperText={
+                  slotNumber < maxSlot
+                    ? `Các đội từ vị trí ${slotNumber} trở đi lùi xuống một bậc`
+                    : "Để trống thì đội xếp cuối bảng"
+                }
+                fullWidth
+              />
+              <SwitchRow
+                label="Cho phép vượt số đội dự kiến"
+                hint={
+                  full
+                    ? `Bảng đã đủ ${size} đội. Tắt thì không thêm được đội vào bảng này.`
+                    : "Khi bảng đủ đội, thêm nữa thì số đội dự kiến tự tăng theo."
+                }
+                checked={autoGrow}
+                onChange={setAutoGrow}
+              />
+              <SwitchRow
+                label="Tạo trận ngay sau khi thêm"
+                hint="Tạo trận giữa đội mới và các đội đang có trong bảng."
+                checked={autoCreate}
+                onChange={setAutoCreate}
+              />
+              <div>
+                <Button
+                  type="submit"
+                  variant="contained"
+                  disabled={!teamId || inserting || creating || (full && !autoGrow)}
+                >
+                  {inserting || creating ? "Đang thêm" : `Thêm vào bảng ${group.name}`}
+                </Button>
+              </div>
+            </form>
+          </Section>
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-
-      <Box sx={{ p: 2 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-          <Typography variant="h5">Chèn đội vào bảng & bù trận</Typography>
-          <Tooltip title="Reload">
-            <IconButton onClick={() => window.location.reload()} size="small">
-              <ReplayIcon fontSize="inherit" />
-            </IconButton>
-          </Tooltip>
-        </Stack>
-
-        {(bracketError || regsError) && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {bracketError?.data?.message || regsError?.data?.message || "Không tải được dữ liệu"}
-          </Alert>
-        )}
-
-        <Grid container spacing={2}>
-          {/* Chọn Group */}
-          <Grid item xs={12} md={6} lg={5}>
-            <Card variant="outlined">
-              <CardHeader
-                title={
-                  busy ? (
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <CircularProgress size={18} />
-                      <span>Đang tải bracket…</span>
-                    </Stack>
-                  ) : (
-                    `Bracket: ${bracket?.name || ""}`
-                  )
-                }
-                subheader={
-                  bracket
-                    ? `ID: ${String(bracket._id)} — Giải: ${
-                        bracket.tournament?.name || bracket.tournament
-                      }`
-                    : ""
-                }
-              />
-              <CardContent>
-                <Stack spacing={2}>
-                  <TextField
-                    select
-                    label="Bảng"
-                    size="small"
-                    value={groupId}
-                    onChange={(e) => setGroupId(e.target.value)}
-                    disabled={busy || (groups || []).length === 0}
-                  >
-                    {busy && <MenuItem disabled>Đang tải…</MenuItem>}
-                    {(groups || []).map((g) => (
-                      <MenuItem key={g._id} value={g._id}>
-                        {g.name}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-
-                  {group && (
-                    <Alert severity="info">
-                      groupId = <b>{String(group._id)}</b> (ObjectId của item trong
-                      <code> bracket.groups[]</code>)
-                    </Alert>
-                  )}
-                </Stack>
-              </CardContent>
-            </Card>
-          </Grid>
-
-          {/* Danh sách slot hiện tại + tạo trận nhanh từng đội */}
-          <Grid item xs={12} md={6} lg={7}>
-            <SlotList group={group} regMap={regMap} onCreateMatches={handleCreateMatches} />
-          </Grid>
-
-          {/* Form chèn đội */}
-          <Grid item xs={12}>
-            <Card variant="outlined">
-              <CardHeader title="Chèn 1 đội vào vị trí bất kỳ" />
-              <CardContent>
-                <Grid container spacing={2} alignItems="center">
-                  <Grid item xs={12} md={6} lg={4}>
-                    <Autocomplete
-                      options={unassignedRegistrations}
-                      getOptionLabel={(o) => {
-                        const p = o?.player1 || {};
-                        const name = p.fullName || p.nickName || "";
-                        const tag = p.nickName || p.phone || "";
-                        return name ? `${name}${tag ? ` (${tag})` : ""}` : o?._id || "";
-                      }}
-                      size="small"
-                      loading={loadingRegs || fetchingRegs}
-                      value={unassignedRegistrations.find((r) => r._id === registrationId) || null}
-                      onChange={(e, val) => setRegistrationId(val?._id || "")}
-                      renderInput={(params) => (
-                        <TextField
-                          {...params}
-                          label="Chọn đội (chưa vào bảng)"
-                          placeholder="Tìm theo tên/biệt danh/điện thoại"
-                          helperText={
-                            loadingRegs || fetchingRegs
-                              ? ""
-                              : `Còn ${unassignedRegistrations.length} đội chưa vào bảng nào`
-                          }
-                          InputProps={{
-                            ...params.InputProps,
-                            endAdornment: (
-                              <>
-                                {loadingRegs || fetchingRegs ? (
-                                  <CircularProgress color="inherit" size={16} />
-                                ) : null}
-                                {params.InputProps.endAdornment}
-                              </>
-                            ),
-                          }}
-                        />
-                      )}
-                    />
-                  </Grid>
-
-                  <Grid item xs={6} md={3} lg={2}>
-                    <TextField
-                      type="number"
-                      size="small"
-                      label={`Vị trí muốn chèn (1..${maxSlot})`}
-                      value={slotIndex}
-                      onChange={(e) => setSlotIndex(e.target.value)}
-                      inputProps={{ min: 1, max: maxSlot }}
-                      helperText="Các slot sau sẽ đẩy xuống"
-                      disabled={!group}
-                    />
-                  </Grid>
-
-                  <Grid item xs={6} md={3} lg={3}>
-                    <TextField
-                      select
-                      label="Khi vượt expectedSize"
-                      size="small"
-                      value={autoGrow ? "grow" : "reject"}
-                      onChange={(e) => setAutoGrow(e.target.value === "grow")}
-                      helperText="grow: tự tăng expectedSize"
-                      disabled={!group}
-                    >
-                      <MenuItem value="grow">Grow (khuyến nghị)</MenuItem>
-                      <MenuItem value="reject">Reject</MenuItem>
-                    </TextField>
-                  </Grid>
-
-                  {/* ✅ Công tắc tự tạo trận sau khi chèn */}
-                  <Grid item xs={12} md={6} lg={3}>
-                    <FormControlLabel
-                      control={
-                        <Switch
-                          size="small"
-                          checked={autoCreateAfterInsert}
-                          onChange={(e) => setAutoCreateAfterInsert(e.target.checked)}
-                        />
-                      }
-                      label="Tự tạo trận sau khi chèn"
-                    />
-                  </Grid>
-
-                  <Grid item xs={12} md={12} lg={4}>
-                    <Stack direction="row" spacing={1}>
-                      <Button
-                        variant="contained"
-                        startIcon={<AddCircleOutlineIcon />}
-                        disabled={
-                          insertState.isLoading || !registrationId || !group || !bracket?._id
-                        }
-                        onClick={handleInsert}
-                      >
-                        Chèn vào bảng
-                      </Button>
-                      <Button
-                        variant="outlined"
-                        startIcon={<SportsKabaddiIcon />}
-                        disabled={genState.isLoading || !registrationId || !group || !bracket?._id}
-                        onClick={() => handleCreateMatches(registrationId)}
-                      >
-                        Tạo trận cho đội
-                      </Button>
-                    </Stack>
-                  </Grid>
-
-                  {(insertState.error || genState.error) && (
-                    <Grid item xs={12}>
-                      <Alert severity="error">
-                        {insertState.error?.data?.message ||
-                          genState.error?.data?.message ||
-                          "Có lỗi xảy ra"}
-                      </Alert>
-                    </Grid>
-                  )}
-                </Grid>
-              </CardContent>
-            </Card>
-          </Grid>
-
-          <Grid item xs={12}>
-            <Divider sx={{ my: 2 }} />
-            <Typography variant="body2" color="text.secondary">
-              Mẹo: Bạn có thể truyền sẵn <code>groupId</code> trên URL để tự chọn bảng, ví dụ:
-              <code> ?groupId=&lt;_id_của_group&gt;</code>.
-            </Typography>
-          </Grid>
-        </Grid>
-      </Box>
+      <PageTop
+        desc={
+          bracket
+            ? [`Giai đoạn ${bracket.name}`, bracket.tournament?.name].filter(Boolean).join(", ")
+            : undefined
+        }
+        back={
+          tournamentId
+            ? { to: `/admin/tournaments/${tournamentId}/brackets`, label: "Các giai đoạn" }
+            : "/admin/tournaments"
+        }
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            onClick={reload}
+            disabled={loadingBracket || loadingRegs}
+          >
+            Tải lại
+          </Button>
+        }
+      />
+      {tournamentId ? <TournamentTabs id={tournamentId} active="brackets" /> : null}
+      <div className="kit-stack">{body}</div>
+      <Footer />
     </DashboardLayout>
   );
 }

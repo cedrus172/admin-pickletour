@@ -1,44 +1,38 @@
 /* eslint-disable react/prop-types */
-import React, { useMemo, useState, useRef, useEffect, useCallback } from "react";
+// src/layouts/AdminSponsorsPage.jsx — Nhà tài trợ: logo, hạng, giải áp dụng, thứ tự hiện
+import { useEffect, useMemo, useRef, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 import {
-  Box,
-  Stack,
-  Paper,
-  Typography,
-  Button,
-  TextField,
-  IconButton,
-  Chip,
-  Tooltip,
-  Snackbar,
-  Alert,
-  MenuItem,
-  FormControlLabel,
-  Switch,
-  Divider,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  LinearProgress,
   Autocomplete,
+  Box,
+  Button,
   Checkbox,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  LinearProgress,
+  MenuItem,
+  TextField,
 } from "dreamspos/ui";
-import { DataGrid } from "dreamspos/ui/DataGrid";
 import {
-  Add,
-  Delete,
-  Edit,
-  Link as LinkIcon,
-  Refresh,
-  ArrowUpward,
-  ArrowDownward,
-  Upload as UploadIcon,
-  Image as ImageIcon,
-  CheckBoxOutlineBlank as CheckBoxOutlineBlankIcon,
-  CheckBox as CheckBoxIcon,
-  Clear as ClearIcon,
-} from "@mui/icons-material";
+  Empty,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+} from "dreamspos/kit";
+import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
+import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useGetSponsorsQuery,
   useCreateSponsorMutation,
@@ -47,48 +41,25 @@ import {
 } from "slices/sponsorsApiSlice";
 import { useGetTournamentsQuery } from "slices/tournamentsApiSlice";
 import { useUploadV2Mutation } from "slices/uploadApiSlice";
-import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
-import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import PropTypes from "prop-types";
+import { LoadError, LoadRows, Pager, Thumb, errorText } from "./noidung/parts";
 
-const TIERS = ["Platinum", "Gold", "Silver", "Bronze", "Partner", "Media", "Other"];
-const ICON_UNCHECK = <CheckBoxOutlineBlankIcon fontSize="small" />;
-const ICON_CHECKED = <CheckBoxIcon fontSize="small" />;
+// Giá trị gửi lên máy chủ giữ nguyên tiếng Anh, chỉ đổi chữ hiện ra
+const TIERS = [
+  { value: "Platinum", label: "Bạch kim" },
+  { value: "Gold", label: "Vàng" },
+  { value: "Silver", label: "Bạc" },
+  { value: "Bronze", label: "Đồng" },
+  { value: "Partner", label: "Đối tác" },
+  { value: "Media", label: "Truyền thông" },
+  { value: "Other", label: "Khác" },
+];
+const tierLabel = (v) => TIERS.find((t) => t.value === v)?.label || v || "Khác";
 
-// ⚙️ cấu hình logo nhà tài trợ: GIỮ ẢNH CHẤT LƯỢNG CAO lúc upload (không nén nhỏ
-// về 100×80 nữa gây mờ) — việc thu nhỏ để dùng trên live do chính overlay live
-// xử lý (scale theo khung hiển thị). Ở đây chỉ chuyển sang webp + cap kích thước
-// đủ lớn cho mọi độ phân giải live (fit-inside, không phóng to ảnh nhỏ).
+// Giữ ảnh chất lượng cao lúc tải lên: chỉ đổi sang webp và giới hạn kích thước, phần thu nhỏ để dùng
+// trên livestream do chính bảng điểm livestream xử lý theo khung hiển thị.
 const SPONSOR_LOGO_MAX_W = 1600;
 const SPONSOR_LOGO_MAX_H = 1600;
 const SPONSOR_LOGO_QUALITY = 92;
-
-// Ô logo nhỏ 16:9 cho DataGrid
-function LogoCell({ src }) {
-  return (
-    <Box
-      sx={{
-        width: 90,
-        height: 50,
-        borderRadius: 1,
-        overflow: "hidden",
-        bgcolor: "background.default",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        border: (t) => `1px solid ${t.palette.divider}`,
-      }}
-    >
-      {src ? (
-        // eslint-disable-next-line
-        <img src={src} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-      ) : (
-        <ImageIcon fontSize="small" />
-      )}
-    </Box>
-  );
-}
-LogoCell.propTypes = { src: PropTypes.string };
 
 /* ===== Crop ảnh logo (tự viết, không thêm thư viện) ===== */
 function ImageCropDialog({ open, file, uploading, onCancel, onConfirm }) {
@@ -97,7 +68,7 @@ function ImageCropDialog({ open, file, uploading, onCancel, onConfirm }) {
   const [crop, setCrop] = useState(null); // toạ độ theo pixel GỐC {x,y,w,h}
   const imgRef = useRef(null);
   const dragRef = useRef(null);
-  const DISP_W = 560;
+  const DISP_W = Math.min(560, window.innerWidth - 96);
   const DISP_H = 400;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -196,7 +167,7 @@ function ImageCropDialog({ open, file, uploading, onCancel, onConfirm }) {
     width: 14,
     height: 14,
     bgcolor: "#fff",
-    border: "2px solid #1976d2",
+    border: "2px solid var(--dp-primary)",
     borderRadius: "50%",
     boxSizing: "border-box",
   };
@@ -205,9 +176,9 @@ function ImageCropDialog({ open, file, uploading, onCancel, onConfirm }) {
     <Dialog open={open} onClose={onCancel} maxWidth="md">
       <DialogTitle>Cắt ảnh logo</DialogTitle>
       <DialogContent>
-        <Typography variant="caption" color="text.secondary">
-          Kéo khung để di chuyển, kéo 4 góc để chỉnh kích thước. Chỉ vùng trong khung được dùng.
-        </Typography>
+        <p className="kit-sub">
+          Kéo khung để di chuyển, kéo bốn góc để đổi kích thước. Chỉ phần trong khung được dùng.
+        </p>
         <Box
           sx={{
             mt: 1.5,
@@ -246,7 +217,7 @@ function ImageCropDialog({ open, file, uploading, onCancel, onConfirm }) {
                   top: box.top,
                   width: box.width,
                   height: box.height,
-                  border: "2px solid #1976d2",
+                  border: "2px solid var(--dp-primary)",
                   boxShadow: "0 0 0 9999px rgba(0,0,0,0.45)",
                   cursor: "move",
                   boxSizing: "border-box",
@@ -261,112 +232,196 @@ function ImageCropDialog({ open, file, uploading, onCancel, onConfirm }) {
           </Box>
         </Box>
         {crop && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-            Khung cắt: {crop.w}×{crop.h}px
-          </Typography>
+          <p className="kit-sub kit-num" style={{ marginTop: 8 }}>
+            Khung cắt: {crop.w}×{crop.h} điểm ảnh
+          </p>
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onCancel} disabled={uploading}>
+        <Button variant="outlined" color="inherit" onClick={onCancel} disabled={uploading}>
           Huỷ
         </Button>
-        <Button onClick={() => onConfirm(file)} disabled={uploading}>
+        <Button variant="outlined" color="inherit" onClick={() => onConfirm(file)} disabled={uploading}>
           Dùng ảnh gốc
         </Button>
         <Button variant="contained" onClick={doCrop} disabled={uploading || !crop}>
-          Cắt &amp; dùng
+          Cắt và dùng
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
 
+const EMPTY = {
+  name: "",
+  slug: "",
+  logoUrl: "",
+  websiteUrl: "",
+  refLink: "",
+  tier: "Other",
+  description: "",
+  featured: false,
+  weight: 0,
+  tournamentIds: [],
+};
+
+function Row({ s, busy, onEdit, onDelete, onFeatured, onWeight }) {
+  const [all, setAll] = useState(false);
+  const ts = Array.isArray(s.tournaments) ? s.tournaments.filter(Boolean) : [];
+  const shown = all ? ts : ts.slice(0, 2);
+  const link = s.refLink || s.websiteUrl;
+  return (
+    <li
+      className="kit-item ct-row ct-pic"
+      style={{ "--ct": "96px minmax(180px, 1.1fr) minmax(200px, 1.4fr) 170px auto" }}
+    >
+      <Thumb src={s.logoUrl} w={96} h={54} fit="contain" />
+      <div>
+        <button type="button" className="kit-item-name" onClick={() => onEdit(s)}>
+          {s.name}
+        </button>
+        <div className="ct-tags">
+          <Tag>{tierLabel(s.tier)}</Tag>
+          {s.featured ? <Tag tone="good">Nổi bật</Tag> : null}
+        </div>
+      </div>
+      <div>
+        {ts.length ? (
+          <div className="ct-tags" style={{ marginTop: 0 }}>
+            {shown.map((t) => (
+              <span key={t._id}>{t.name}</span>
+            ))}
+            {ts.length > 2 ? (
+              <button type="button" className="kit-link" onClick={() => setAll((v) => !v)}>
+                {all ? "Thu gọn" : `và ${ts.length - 2} giải khác`}
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <span className="kit-sub">Chưa gắn với giải nào</span>
+        )}
+      </div>
+      <div className="kit-row">
+        <span className="kit-sub">Độ ưu tiên</span>
+        <strong className="kit-num">{s.weight ?? 0}</strong>
+        <span>
+          <button
+            type="button"
+            className="kit-icon"
+            aria-label={`Tăng ưu tiên của ${s.name}`}
+            title="Hiện lên trước"
+            disabled={busy}
+            onClick={() => onWeight(s, 1)}
+          >
+            <Icon>arrow_upward</Icon>
+          </button>
+          <button
+            type="button"
+            className="kit-icon"
+            aria-label={`Giảm ưu tiên của ${s.name}`}
+            title="Hiện ra sau"
+            disabled={busy}
+            onClick={() => onWeight(s, -1)}
+          >
+            <Icon>arrow_downward</Icon>
+          </button>
+        </span>
+      </div>
+      <div className="ct-do">
+        <Button size="small" variant="outlined" color="inherit" onClick={() => onEdit(s)}>
+          Sửa
+        </Button>
+        <MoreMenu
+          label={`Thao tác khác với ${s.name}`}
+          items={[
+            {
+              label: s.featured ? "Bỏ nổi bật" : "Đánh dấu nổi bật",
+              icon: s.featured ? "star" : "star_outline",
+              disabled: busy,
+              onClick: () => onFeatured(s),
+            },
+            link && {
+              label: "Mở trang của nhà tài trợ",
+              hint: link,
+              icon: "open_in_new",
+              onClick: () => window.open(link, "_blank", "noopener,noreferrer"),
+            },
+            "-",
+            {
+              label: "Xoá nhà tài trợ",
+              icon: "delete",
+              danger: true,
+              onClick: () => onDelete(s),
+            },
+          ]}
+        />
+      </div>
+    </li>
+  );
+}
+
 export default function AdminSponsorsPage() {
-  // ===== Filters & pagination =====
   const [search, setSearch] = useState("");
   const [tier, setTier] = useState("");
   const [featuredOnly, setFeaturedOnly] = useState(false);
-  const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 20 });
-
-  // ⬇️ filter theo giải
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [tournamentFilter, setTournamentFilter] = useState(null); // { _id, name }
   const [tSearch, setTSearch] = useState("");
+  const filterBy = (set) => (v) => {
+    set(v);
+    setPage(1);
+  };
 
   const queryArgs = useMemo(
     () => ({
-      page: paginationModel.page + 1,
-      limit: paginationModel.pageSize,
+      page,
+      limit: pageSize,
       search: search || undefined,
       tier: tier || undefined,
       featured: featuredOnly ? 1 : undefined,
       sort: "weight:desc,createdAt:desc",
       tournamentId: tournamentFilter?._id,
     }),
-    [paginationModel, search, tier, featuredOnly, tournamentFilter]
+    [page, pageSize, search, tier, featuredOnly, tournamentFilter]
   );
-
-  const { data, isFetching, refetch } = useGetSponsorsQuery(queryArgs, {
+  const { data, isFetching, error, refetch } = useGetSponsorsQuery(queryArgs, {
     refetchOnMountOrArgChange: true,
   });
-  const rows = (data?.items || []).map((r) => ({ id: r._id, ...r }));
-  const rowCount = data?.total || 0;
+  const rows = data?.items || [];
 
-  // tournaments options – slice trả { tournaments: [...] }
-  const { data: tRes, isFetching: tLoading } = useGetTournamentsQuery({
-    q: tSearch || "",
-  });
+  const { data: tRes, isFetching: tLoading } = useGetTournamentsQuery({ q: tSearch || "" });
   const tournamentOptions = useMemo(() => tRes?.tournaments || [], [tRes]);
 
-  // ===== Mutations =====
   const [createSponsor, { isLoading: creating }] = useCreateSponsorMutation();
   const [updateSponsor, { isLoading: updating }] = useUpdateSponsorMutation();
   const [deleteSponsor, { isLoading: deleting }] = useDeleteSponsorMutation();
   const [uploadV2, { isLoading: uploading }] = useUploadV2Mutation();
+  const saving = creating || updating || deleting;
 
-  // ===== Dialog form =====
   const [formOpen, setFormOpen] = useState(false);
   const [editItem, setEditItem] = useState(null);
-  const [form, setForm] = useState({
-    name: "",
-    slug: "",
-    logoUrl: "",
-    websiteUrl: "",
-    refLink: "",
-    tier: "Other",
-    description: "",
-    featured: false,
-    weight: 0,
-    tournamentIds: [],
-  });
-  const [selectedTournaments, setSelectedTournaments] = useState([]); // objects
+  const [form, setForm] = useState(EMPTY);
+  const [selectedTournaments, setSelectedTournaments] = useState([]);
+  const set = (key) => (e) => {
+    const { value } = e.target;
+    setForm((f) => ({ ...f, [key]: value }));
+  };
 
-  // Preview
   const [previewUrl, setPreviewUrl] = useState("");
-  const fileInputRef = useRef(null);
   const [cropFile, setCropFile] = useState(null);
   const [cropOpen, setCropOpen] = useState(false);
+  const fileInputRef = useRef(null);
   useEffect(() => () => previewUrl && URL.revokeObjectURL(previewUrl), [previewUrl]);
 
-  const openCreate = useCallback(() => {
+  const openCreate = () => {
     setEditItem(null);
-    setForm({
-      name: "",
-      slug: "",
-      logoUrl: "",
-      websiteUrl: "",
-      refLink: "",
-      tier: "Other",
-      description: "",
-      featured: false,
-      weight: 0,
-      tournamentIds: [],
-    });
+    setForm(EMPTY);
     setSelectedTournaments([]);
     setPreviewUrl("");
     setFormOpen(true);
-  }, []);
-
-  const openEdit = useCallback((row) => {
+  };
+  const openEdit = (row) => {
     setEditItem(row);
     const ts = Array.isArray(row.tournaments) ? row.tournaments.filter(Boolean) : [];
     setSelectedTournaments(ts);
@@ -384,87 +439,83 @@ export default function AdminSponsorsPage() {
     });
     setPreviewUrl("");
     setFormOpen(true);
-  }, []);
+  };
 
-  const [snack, setSnack] = useState({ open: false, message: "", severity: "success" });
-  const toast = useCallback(
-    (message, severity = "success") => setSnack({ open: true, message, severity }),
-    []
-  );
-
-  const submitForm = useCallback(async () => {
+  const submitForm = async () => {
     try {
-      const payload = { ...form, tournamentIds: form.tournamentIds || [] };
-      if (editItem?.id) {
-        await updateSponsor({ id: editItem.id, ...payload }).unwrap();
-        toast("Đã cập nhật");
+      const payload = {
+        ...form,
+        weight: Number(form.weight) || 0,
+        tournamentIds: form.tournamentIds || [],
+      };
+      if (editItem?._id) {
+        await updateSponsor({ id: editItem._id, ...payload }).unwrap();
+        toast.success("Đã lưu nhà tài trợ");
       } else {
         await createSponsor(payload).unwrap();
-        toast("Đã tạo mới");
+        toast.success("Đã thêm nhà tài trợ");
       }
       setFormOpen(false);
       refetch();
     } catch (e) {
-      toast(e?.data?.message || e?.message || "Lỗi lưu dữ liệu", "error");
+      toast.error(errorText(e, "Chưa lưu được nhà tài trợ"));
     }
-  }, [form, editItem, updateSponsor, createSponsor, toast, refetch]);
+  };
 
-  const handleDelete = useCallback(
-    async (row) => {
-      // eslint-disable-next-line no-alert
-      if (!confirm(`Xoá nhà tài trợ "${row.name}"?`)) return;
-      try {
-        await deleteSponsor(row.id).unwrap();
-        toast("Đã xoá");
-        refetch();
-      } catch (e) {
-        toast(e?.data?.message || e?.message || "Lỗi xoá", "error");
-      }
-    },
-    [deleteSponsor, toast, refetch]
-  );
+  const handleDelete = async (row) => {
+    const ts = (row.tournaments || []).filter(Boolean).length;
+    const ok = await confirmDialog({
+      title: "Xoá nhà tài trợ này?",
+      text: `"${row.name}" sẽ bị xoá và không khôi phục được.`,
+      items: ts ? [`Logo sẽ không còn hiện ở ${ts} giải đang gắn`] : undefined,
+      confirm: "Xoá nhà tài trợ",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteSponsor(row._id).unwrap();
+      toast.success("Đã xoá nhà tài trợ");
+      refetch();
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xoá được nhà tài trợ"));
+    }
+  };
 
-  const toggleFeatured = useCallback(
-    async (row) => {
-      try {
-        await updateSponsor({ id: row.id, featured: !row.featured }).unwrap();
-        refetch();
-      } catch (e) {
-        toast(e?.data?.message || e?.message || "Lỗi cập nhật", "error");
-      }
-    },
-    [updateSponsor, toast, refetch]
-  );
+  const toggleFeatured = async (row) => {
+    try {
+      await updateSponsor({ id: row._id, featured: !row.featured }).unwrap();
+      toast.success(row.featured ? "Đã bỏ nổi bật" : "Đã đánh dấu nổi bật");
+      refetch();
+    } catch (e) {
+      toast.error(errorText(e, "Chưa đổi được"));
+    }
+  };
 
-  const bumpWeight = useCallback(
-    async (row, delta) => {
-      const newW = (row.weight || 0) + delta;
-      try {
-        await updateSponsor({ id: row.id, weight: newW }).unwrap();
-        toast("Đã cập nhật weight");
-        refetch();
-      } catch (e) {
-        toast(e?.data?.message || e?.message || "Lỗi cập nhật", "error");
-      }
-    },
-    [updateSponsor, toast, refetch]
-  );
+  const bumpWeight = async (row, delta) => {
+    try {
+      await updateSponsor({ id: row._id, weight: (row.weight || 0) + delta }).unwrap();
+      refetch();
+    } catch (e) {
+      toast.error(errorText(e, "Chưa đổi được độ ưu tiên"));
+    }
+  };
 
-  // Chọn file → mở hộp CẮT ẢNH trước khi upload (thay vì upload ngay).
+  // Chọn tệp → mở hộp cắt ảnh trước khi tải lên
   const onPickFile = (e) => {
     const file = e.target.files?.[0];
-    if (e.target) e.target.value = ""; // cho phép chọn lại cùng 1 file
+    if (e.target) e.target.value = ""; // cho phép chọn lại cùng một tệp
     if (!file) return;
     setCropFile(file);
     setCropOpen(true);
   };
+  const closeCrop = () => {
+    setCropOpen(false);
+    setCropFile(null);
+  };
 
-  // Upload 1 file logo – giữ ảnh chất lượng cao (webp, cap lớn); live tự thu nhỏ.
   const uploadLogoFile = async (file) => {
     if (!file) return;
-    const blobUrl = URL.createObjectURL(file);
-    setPreviewUrl(blobUrl);
-
+    setPreviewUrl(URL.createObjectURL(file));
     try {
       const res = await uploadV2({
         file,
@@ -473,508 +524,310 @@ export default function AdminSponsorsPage() {
         height: SPONSOR_LOGO_MAX_H,
         quality: SPONSOR_LOGO_QUALITY,
       }).unwrap();
-
       const url = res?.url || res?.secure_url || res?.path || res?.data?.url || res?.data?.path;
-      if (url) {
-        setForm((s) => ({ ...s, logoUrl: url }));
-      } else {
-        toast("Upload thành công nhưng không nhận được URL", "warning");
-      }
+      if (url) setForm((s) => ({ ...s, logoUrl: url }));
+      else toast.warning("Ảnh đã tải lên nhưng máy chủ không trả về đường dẫn. Hãy thử lại.");
     } catch (err) {
-      toast(err?.data?.message || err?.message || "Upload thất bại", "error");
+      toast.error(errorText(err, "Chưa tải được ảnh lên"));
     }
   };
 
-  const columns = useMemo(
-    () => [
-      {
-        field: "logo",
-        headerName: "Logo",
-        width: 110,
-        sortable: false,
-        renderCell: (p) => <LogoCell src={p.row.logoUrl} />,
-      },
-      {
-        field: "name",
-        headerName: "Tên",
-        flex: 1,
-        minWidth: 160,
-        renderCell: (p) => (
-          <Tooltip title={p.row.name || ""}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {p.row.name}
-            </span>
-          </Tooltip>
-        ),
-      },
-      {
-        field: "tier",
-        headerName: "Tier",
-        width: 120,
-        renderCell: (p) => <Chip size="small" label={p.value || "Other"} />,
-      },
-      {
-        field: "tournaments",
-        headerName: "Giải đấu",
-        flex: 1.2,
-        minWidth: 260,
-        sortable: false,
-        renderCell: (p) => {
-          const ts = Array.isArray(p.row.tournaments) ? p.row.tournaments.filter(Boolean) : [];
-          const visible = ts.slice(0, 2);
-          const hidden = ts.slice(2);
-          const more = hidden.length;
+  const filtering = Boolean(search || tier || featuredOnly || tournamentFilter);
+  const clear = () => {
+    setSearch("");
+    setTier("");
+    setFeaturedOnly(false);
+    setTournamentFilter(null);
+    setTSearch("");
+    setPage(1);
+  };
 
-          return (
-            <Stack direction="row" spacing={0.5} sx={{ overflow: "hidden", alignItems: "center" }}>
-              {visible.map((t) => (
-                <Chip
-                  key={t._id}
-                  size="small"
-                  label={t.name}
-                  sx={{
-                    maxWidth: 160,
-                    "& .MuiChip-label": {
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      maxWidth: 140,
-                    },
-                  }}
-                  title={t.name}
-                />
-              ))}
-
-              {more > 0 && (
-                <Tooltip
-                  arrow
-                  placement="top"
-                  title={
-                    <Box sx={{ p: 0.5 }}>
-                      <Typography variant="caption" sx={{ opacity: 0.8 }}>
-                        Các giải khác:
-                      </Typography>
-                      <Stack sx={{ mt: 0.5, maxWidth: 320 }}>
-                        {hidden.map((t) => (
-                          <Typography
-                            key={t._id}
-                            variant="body2"
-                            sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
-                          >
-                            • {t.name}
-                          </Typography>
-                        ))}
-                      </Stack>
-                    </Box>
-                  }
-                >
-                  <Chip size="small" label={`+${more}`} />
-                </Tooltip>
-              )}
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "featured",
-        headerName: "Featured",
-        width: 120,
-        sortable: false,
-        renderCell: (p) => (
-          <FormControlLabel
-            control={<Switch checked={!!p.row.featured} onChange={() => toggleFeatured(p.row)} />}
-          />
-        ),
-      },
-      { field: "weight", headerName: "Weight", width: 110 },
-      {
-        field: "links",
-        headerName: "Link",
-        width: 80,
-        sortable: false,
-        renderCell: (p) => (
-          <Tooltip title={p.row.refLink || p.row.websiteUrl || ""}>
-            <span>
-              {(p.row.refLink || p.row.websiteUrl) && (
-                <IconButton
-                  size="small"
-                  component="a"
-                  href={p.row.refLink || p.row.websiteUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <LinkIcon fontSize="inherit" />
-                </IconButton>
-              )}
-            </span>
-          </Tooltip>
-        ),
-      },
-      {
-        field: "actions",
-        headerName: "Actions",
-        width: 180,
-        sortable: false,
-        renderCell: (p) => (
-          <Stack direction="row" spacing={0.5}>
-            <Tooltip title="Ưu tiên ↑">
-              <IconButton size="small" onClick={() => bumpWeight(p.row, +1)}>
-                <ArrowUpward fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Giảm ưu tiên ↓">
-              <IconButton size="small" onClick={() => bumpWeight(p.row, -1)}>
-                <ArrowDownward fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Sửa">
-              <IconButton size="small" onClick={() => openEdit(p.row)}>
-                <Edit fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Xoá">
-              <IconButton size="small" color="error" onClick={() => handleDelete(p.row)}>
-                <Delete fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        ),
-      },
-    ],
-    [toggleFeatured, bumpWeight, openEdit, handleDelete]
-  );
-
-  const saving = creating || updating || deleting;
+  let body;
+  if (error && !data) body = <LoadError what="danh sách nhà tài trợ" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows />;
+  else if (!rows.length) {
+    body = filtering ? (
+      <Empty
+        icon="search_off"
+        title="Không có nhà tài trợ nào khớp"
+        action={
+          <Button variant="outlined" color="inherit" onClick={clear}>
+            Xoá lọc
+          </Button>
+        }
+      />
+    ) : (
+      <Empty
+        icon="handshake"
+        title="Chưa có nhà tài trợ nào"
+        text="Thêm nhà tài trợ rồi gắn với giải để logo hiện ở trang giải và trên livestream."
+        action={
+          <Button variant="outlined" onClick={openCreate}>
+            Thêm nhà tài trợ
+          </Button>
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={isFetching} style={{ opacity: isFetching ? 0.6 : 1 }}>
+          {rows.map((s) => (
+            <Row
+              key={s._id}
+              s={s}
+              busy={updating}
+              onEdit={openEdit}
+              onDelete={handleDelete}
+              onFeatured={toggleFeatured}
+              onWeight={bumpWeight}
+            />
+          ))}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={pageSize}
+          shown={rows.length}
+          total={data.total || 0}
+          unit="nhà tài trợ"
+          onPage={setPage}
+          onPageSize={filterBy(setPageSize)}
+          sizes={[20, 10, 50, 100]}
+        />
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box p={2}>
-        <Stack spacing={2}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Typography variant="h5" fontWeight={800}>
-              Quản lý nhà tài trợ
-            </Typography>
-            <Stack direction="row" spacing={1}>
-              <Button variant="outlined" startIcon={<Refresh />} onClick={() => refetch()}>
-                Refresh
-              </Button>
-              <Button variant="contained" startIcon={<Add />} onClick={openCreate}>
-                Thêm nhà tài trợ
-              </Button>
-            </Stack>
-          </Stack>
-
-          <Paper sx={{ p: 2 }}>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              spacing={2}
-              alignItems={{ xs: "stretch", sm: "center" }}
+      <PageTop
+        desc="Logo hiện ở trang giải và trên livestream. Độ ưu tiên cao hơn thì hiện trước."
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={refetch}
             >
-              <TextField
-                label="Tìm kiếm"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                size="small"
-                sx={{ minWidth: 220 }}
+              Tải lại
+            </Button>
+            <Button variant="contained" startIcon={<Icon>add</Icon>} onClick={openCreate}>
+              Thêm nhà tài trợ
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox
+            value={search}
+            onChange={filterBy(setSearch)}
+            placeholder="Tìm tên nhà tài trợ"
+          />
+          <Pick
+            label="Hạng"
+            value={tier}
+            onChange={filterBy(setTier)}
+            options={[{ value: "", label: "Tất cả" }, ...TIERS]}
+          />
+          <Segments
+            label="Lọc nhà tài trợ nổi bật"
+            value={featuredOnly}
+            onChange={filterBy(setFeaturedOnly)}
+            options={[
+              { value: false, label: "Mọi nhà tài trợ" },
+              { value: true, label: "Chỉ nổi bật" },
+            ]}
+          />
+          <Autocomplete
+            sx={{ width: 260, maxWidth: "100%" }}
+            size="small"
+            options={tournamentOptions}
+            loading={tLoading}
+            value={tournamentFilter}
+            onChange={(_, v) => filterBy(setTournamentFilter)(v)}
+            inputValue={tSearch}
+            onInputChange={(_, v) => setTSearch(v)}
+            filterOptions={(x) => x} // máy chủ đã lọc sẵn
+            openOnFocus
+            isOptionEqualToValue={(o, v) => o?._id === v?._id}
+            getOptionLabel={(o) => o?.name || ""}
+            renderOption={(props, option) => (
+              <li {...props} key={option._id}>
+                {option.name}
+              </li>
+            )}
+            noOptionsText={tLoading ? "Đang tải…" : "Không có giải nào"}
+            renderInput={(params) => <TextField {...params} placeholder="Lọc theo giải đấu" />}
+          />
+        </FilterBar>
+        <Section flush className="ct-flat">
+          {body}
+        </Section>
+      </div>
+      <Footer />
+
+      <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="md">
+        <DialogTitle>{editItem ? "Sửa nhà tài trợ" : "Thêm nhà tài trợ"}</DialogTitle>
+        <DialogContent dividers>
+          <div className="ct-form">
+            <div className="ct-4">
+              <Thumb
+                src={previewUrl || form.logoUrl}
+                w="100%"
+                h={130}
+                fit="contain"
+                icon="add_photo_alternate"
               />
-              <TextField
-                label="Tier"
-                select
-                value={tier}
-                onChange={(e) => setTier(e.target.value)}
-                size="small"
-                sx={{ width: 200 }}
+              {uploading ? <LinearProgress /> : null}
+            </div>
+            <div className="ct-8">
+              <Button
+                variant="outlined"
+                color="inherit"
+                startIcon={<Icon>upload</Icon>}
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
               >
-                <MenuItem value="">Tất cả</MenuItem>
-                {TIERS.map((t) => (
-                  <MenuItem key={t} value={t}>
-                    {t}
-                  </MenuItem>
-                ))}
-              </TextField>
-
-              {/* filter theo Giải đấu */}
-              <Autocomplete
-                sx={{ minWidth: 260 }}
-                size="small"
-                options={tournamentOptions}
-                loading={tLoading}
-                value={tournamentFilter}
-                onChange={(_, v) => setTournamentFilter(v)}
-                inputValue={tSearch}
-                onInputChange={(_, v) => setTSearch(v)}
-                filterOptions={(x) => x} // không lọc client, giữ nguyên list từ server
-                openOnFocus
-                isOptionEqualToValue={(o, v) => o?._id === v?._id}
-                getOptionLabel={(o) => o?.name || ""}
-                noOptionsText={tLoading ? "Đang tải..." : "Không có giải nào"}
-                renderInput={(params) => <TextField {...params} label="Lọc theo giải đấu" />}
-              />
-              {tournamentFilter && (
-                <Button
-                  size="small"
-                  variant="text"
-                  startIcon={<ClearIcon />}
-                  onClick={() => setTournamentFilter(null)}
-                >
-                  Bỏ lọc
-                </Button>
-              )}
-
-              <FormControlLabel
-                sx={{ ml: { xs: 0, sm: "auto" } }}
-                control={
-                  <Switch
-                    checked={featuredOnly}
-                    onChange={(e) => setFeaturedOnly(e.target.checked)}
-                  />
-                }
-                label="Featured only"
-              />
-            </Stack>
-
-            <Divider sx={{ my: 2 }} />
-            <div style={{ width: "100%" }}>
-              <DataGrid
-                autoHeight
-                rows={rows}
-                columns={columns}
-                loading={isFetching}
-                rowCount={rowCount}
-                pagination
-                paginationMode="server"
-                pageSizeOptions={[10, 20, 50, 100]}
-                paginationModel={paginationModel}
-                onPaginationModelChange={setPaginationModel}
-                rowHeight={64}
-                disableRowSelectionOnClick
+                {uploading ? "Đang tải ảnh lên…" : "Chọn logo từ máy"}
+              </Button>
+              <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={onPickFile} />
+              <p className="kit-sub" style={{ margin: "6px 0 12px" }}>
+                Nên dùng ảnh rõ nét, nền trong suốt. Ảnh được giữ tối đa {SPONSOR_LOGO_MAX_W} điểm
+                ảnh nên lên livestream không bị mờ.
+              </p>
+              <TextField
+                label="Hoặc dán đường dẫn ảnh"
+                value={form.logoUrl}
+                onChange={set("logoUrl")}
+                fullWidth
+                placeholder="https://…"
               />
             </div>
-          </Paper>
-        </Stack>
-
-        {/* FORM DIALOG */}
-        <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="sm">
-          <DialogTitle>{editItem ? "Cập nhật nhà tài trợ" : "Thêm nhà tài trợ"}</DialogTitle>
-          <DialogContent dividers>
-            <Stack spacing={2}>
-              {/* Preview 16:9 */}
-              <Box>
-                <Typography variant="caption" color="text.secondary">
-                  Logo 16:9 (preview) – lưu ảnh CHẤT LƯỢNG CAO (WebP, tối đa{" "}
-                  {SPONSOR_LOGO_MAX_W}px); phần thu nhỏ để hiển thị do live tự xử lý nên
-                  không bị mờ.
-                </Typography>
-                <Box
-                  sx={{
-                    mt: 0.5,
-                    position: "relative",
-                    width: "100%",
-                    aspectRatio: "16 / 9",
-                    borderRadius: 1,
-                    overflow: "hidden",
-                    bgcolor: "background.paper",
-                    border: (t) => `1px dashed ${t.palette.divider}`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {previewUrl || form.logoUrl ? (
-                    // eslint-disable-next-line
-                    <img
-                      src={previewUrl || form.logoUrl}
-                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                    />
-                  ) : (
-                    <Stack spacing={1} alignItems="center">
-                      <ImageIcon />
-                      <Typography variant="caption" color="text.secondary">
-                        Chưa có ảnh
-                      </Typography>
-                    </Stack>
-                  )}
-                </Box>
-              </Box>
-
-              {/* Upload & URL */}
-              <Stack
-                direction={{ xs: "column", sm: "row" }}
-                spacing={1.5}
-                alignItems={{ xs: "stretch", sm: "center" }}
-              >
-                <Button
-                  variant="outlined"
-                  startIcon={<UploadIcon />}
-                  component="label"
-                  disabled={uploading}
-                >
-                  {uploading ? "Đang upload…" : "Tải ảnh từ máy"}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    hidden
-                    onChange={onPickFile}
-                  />
-                </Button>
-                <TextField
-                  label="Logo URL"
-                  value={form.logoUrl}
-                  onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-                  fullWidth
-                  placeholder="https://..."
-                />
-              </Stack>
-              {uploading && <LinearProgress />}
-
-              <TextField
-                label="Tên"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                fullWidth
-                required
-              />
-              <TextField
-                label="Slug (tuỳ chọn)"
-                value={form.slug}
-                onChange={(e) => setForm({ ...form, slug: e.target.value })}
-                fullWidth
-              />
-              <TextField
-                label="Website URL"
-                value={form.websiteUrl}
-                onChange={(e) => setForm({ ...form, websiteUrl: e.target.value })}
-                fullWidth
-              />
-              <TextField
-                label="Link ref (ưu tiên)"
-                value={form.refLink}
-                onChange={(e) => setForm({ ...form, refLink: e.target.value })}
-                fullWidth
-              />
-              <TextField
-                label="Tier"
-                select
-                value={form.tier}
-                onChange={(e) => setForm({ ...form, tier: e.target.value })}
-                fullWidth
-              >
-                {TIERS.map((t) => (
-                  <MenuItem key={t} value={t}>
-                    {t}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                label="Mô tả"
-                value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
-                multiline
-                minRows={3}
-                fullWidth
-              />
-
-              {/* CHỌN NHIỀU GIẢI ĐẤU */}
-              <Autocomplete
-                multiple
-                disableCloseOnSelect
-                options={tournamentOptions}
-                loading={tLoading}
-                value={selectedTournaments}
-                onChange={(_, list) => {
-                  setSelectedTournaments(list);
-                  setForm((s) => ({
-                    ...s,
-                    tournamentIds: list.map((o) => o?._id).filter(Boolean),
-                  }));
-                }}
-                getOptionLabel={(o) => o?.name || ""}
-                isOptionEqualToValue={(o, v) => o?._id === v?._id}
-                renderOption={(props, option, { selected }) => (
-                  <li {...props}>
-                    <Checkbox icon={ICON_UNCHECK} checkedIcon={ICON_CHECKED} checked={selected} />
-                    {option.name}
-                  </li>
-                )}
-                renderInput={(params) => <TextField {...params} label="Áp dụng cho giải đấu" />}
-              />
-
-              {/* Chips đã chọn (xoá nhanh) */}
-              {!!selectedTournaments.length && (
-                <Stack direction="row" spacing={1} flexWrap="wrap">
-                  {selectedTournaments.map((t) => (
-                    <Chip
-                      key={t._id}
-                      label={t.name}
-                      onDelete={() => {
-                        const list = selectedTournaments.filter((x) => x._id !== t._id);
-                        setSelectedTournaments(list);
-                        setForm((s) => ({ ...s, tournamentIds: list.map((o) => o._id) }));
-                      }}
-                    />
-                  ))}
-                </Stack>
-              )}
-
-              <Stack direction="row" spacing={2}>
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={!!form.featured}
-                      onChange={(e) => setForm({ ...form, featured: e.target.checked })}
-                    />
-                  }
-                  label="Featured"
-                />
-                <TextField
-                  label="Weight (ưu tiên)"
-                  type="number"
-                  value={form.weight}
-                  onChange={(e) => setForm({ ...form, weight: Number(e.target.value) || 0 })}
-                  sx={{ width: 200 }}
-                />
-              </Stack>
-            </Stack>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setFormOpen(false)}>Huỷ</Button>
-            <Button
-              onClick={submitForm}
-              variant="contained"
-              disabled={!form.name?.trim() || saving}
+            <TextField
+              className="ct-8"
+              label="Tên nhà tài trợ"
+              value={form.name}
+              onChange={set("name")}
+              fullWidth
+              required
+            />
+            <TextField
+              className="ct-4"
+              label="Hạng"
+              select
+              value={form.tier}
+              onChange={set("tier")}
+              fullWidth
             >
-              {saving ? "Đang lưu…" : editItem ? "Cập nhật" : "Tạo mới"}
-            </Button>
-          </DialogActions>
-        </Dialog>
+              {TIERS.map((t) => (
+                <MenuItem key={t.value} value={t.value}>
+                  {t.label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              className="ct-6"
+              label="Trang web"
+              value={form.websiteUrl}
+              onChange={set("websiteUrl")}
+              fullWidth
+              placeholder="https://…"
+            />
+            <TextField
+              className="ct-6"
+              label="Đường dẫn giới thiệu"
+              value={form.refLink}
+              onChange={set("refLink")}
+              fullWidth
+              placeholder="https://…"
+              helperText="Có đường dẫn này thì bấm logo sẽ mở nó thay cho trang web."
+            />
+            <TextField
+              label="Mô tả"
+              value={form.description}
+              onChange={set("description")}
+              multiline
+              minRows={3}
+              fullWidth
+            />
+            <Autocomplete
+              multiple
+              disableCloseOnSelect
+              options={tournamentOptions}
+              loading={tLoading}
+              value={selectedTournaments}
+              onChange={(_, list) => {
+                setSelectedTournaments(list);
+                setForm((s) => ({ ...s, tournamentIds: list.map((o) => o?._id).filter(Boolean) }));
+              }}
+              getOptionLabel={(o) => o?.name || ""}
+              isOptionEqualToValue={(o, v) => o?._id === v?._id}
+              noOptionsText={tLoading ? "Đang tải…" : "Không có giải nào"}
+              renderOption={(props, option, { selected }) => (
+                <li {...props} key={option._id}>
+                  <Checkbox checked={selected} />
+                  {option.name}
+                </li>
+              )}
+              renderInput={(params) => (
+                <TextField {...params} label="Hiện ở các giải" placeholder="Chọn giải" />
+              )}
+            />
+            <TextField
+              className="ct-4"
+              label="Độ ưu tiên"
+              type="number"
+              value={form.weight}
+              onChange={set("weight")}
+              fullWidth
+              helperText="Số lớn hơn hiện trước."
+            />
+            <div className="ct-8">
+              <SwitchRow
+                label="Nhà tài trợ nổi bật"
+                hint="Được ưu tiên hiện ở những chỗ chỉ lấy nhà tài trợ nổi bật"
+                checked={form.featured}
+                onChange={(v) => setForm((s) => ({ ...s, featured: v }))}
+              />
+            </div>
+            <Fold title="Tên trên đường dẫn">
+              <TextField
+                label="Tên trên đường dẫn (không bắt buộc)"
+                value={form.slug}
+                onChange={set("slug")}
+                fullWidth
+                helperText="Để trống thì hệ thống tự tạo từ tên."
+              />
+            </Fold>
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" color="inherit" onClick={() => setFormOpen(false)}>
+            Huỷ
+          </Button>
+          <Button
+            onClick={submitForm}
+            variant="contained"
+            disabled={!form.name?.trim() || saving || uploading}
+          >
+            {saving ? "Đang lưu…" : editItem ? "Lưu thay đổi" : "Thêm nhà tài trợ"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
-        <Snackbar
-          open={snack.open}
-          autoHideDuration={2500}
-          onClose={() => setSnack((s) => ({ ...s, open: false }))}
-        >
-          <Alert severity={snack.severity} variant="filled">
-            {snack.message}
-          </Alert>
-        </Snackbar>
-
-        <ImageCropDialog
-          open={cropOpen}
-          file={cropFile}
-          uploading={uploading}
-          onCancel={() => {
-            setCropOpen(false);
-            setCropFile(null);
-          }}
-          onConfirm={(f) => {
-            setCropOpen(false);
-            setCropFile(null);
-            uploadLogoFile(f);
-          }}
-        />
-      </Box>
+      <ImageCropDialog
+        open={cropOpen}
+        file={cropFile}
+        uploading={uploading}
+        onCancel={closeCrop}
+        onConfirm={(f) => {
+          closeCrop();
+          uploadLogoFile(f);
+        }}
+      />
     </DashboardLayout>
   );
 }

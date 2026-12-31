@@ -312,9 +312,12 @@ export const tournamentsApiSlice = apiSlice.injectEndpoints({
         page = 1,
         limit = 10,
         sort = "round,order,-createdAt",
+        referee,
+        hasReferee,
+        q,
       }) => ({
         url: "/admin/matches",
-        params: { tournament, bracket, status, page, limit, sort },
+        params: { tournament, bracket, status, page, limit, sort, referee, hasReferee, q },
       }),
       // giữ data cũ khi đổi trang cho mượt
       keepUnusedDataFor: 30,

@@ -1,221 +1,262 @@
-import { useMemo } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Grid,
-  LinearProgress,
-  Stack,
-  Typography,
-} from "dreamspos/ui";
-import AutoStoriesIcon from "@mui/icons-material/AutoStories";
-import RefreshIcon from "@mui/icons-material/Refresh";
+// Bài kể chuyện giải: AI đọc kết quả các trận rồi viết tóm tắt, điểm nhấn và lời đăng mạng xã hội.
+/* eslint-disable react/prop-types */
 import { useParams } from "react-router-dom";
 import { toast } from "react-toastify";
-import PropTypes from "prop-types";
 
+import { Alert, Button, CircularProgress, LinearProgress } from "dreamspos/ui";
+import {
+  confirmDialog,
+  Empty,
+  Facts,
+  fmtDateTime,
+  fmtNumber,
+  Fold,
+  PageTop,
+  Section,
+  Stats,
+  Tag,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
+import TournamentTabs from "layouts/tournament/TournamentTabs";
 import {
   useGenerateBracketStoryMutation,
   useGetBracketStoryQuery,
 } from "slices/bracketStoryApiSlice";
+import "./bracketStory.css";
 
-function listify(value) {
-  if (!value) return [];
-  return Array.isArray(value) ? value.filter(Boolean) : [value].filter(Boolean);
+const listify = (value) => (Array.isArray(value) ? value : [value]).filter(Boolean);
+const errorText = (err, fallback) => err?.data?.message || err?.error || fallback;
+
+// Bản dựng sẵn của máy chủ còn lẫn vài chữ tiếng Anh, đổi lại khi hiện cho dễ đọc.
+const readable = (value) =>
+  String(value ?? "")
+    .replace(/^AI Bracket Story:\s*/i, "")
+    .replace(/\s*\((roundElim|knockout|group|round_robin|double_elim|swiss)\)/g, "")
+    .replace(/bản fallback/gi, "bản dựng sẵn")
+    .replace(/\bbản story\b/gi, (m) => (m[0] === "B" ? "Bài viết" : "bài viết"))
+    .replace(/\bstory\b/gi, "bài viết")
+    .replace(/\b(\d+) bracket\b/gi, "$1 giai đoạn")
+    .replace(/\bbracket\b/gi, "sơ đồ thi đấu");
+
+async function copy(text, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(done);
+  } catch {
+    toast.error("Trình duyệt không cho chép. Bôi đen đoạn chữ rồi chép tay.");
+  }
 }
 
-function formatDateTime(value) {
-  if (!value) return "Chưa có";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Chưa có";
-  return date.toLocaleString("vi-VN");
-}
-
-function StorySection({ title, items }) {
+function Points({ title, items, children }) {
   const rows = listify(items);
   return (
-    <Card sx={{ height: "100%" }}>
-      <CardContent>
-        <Typography variant="h6" fontWeight={700} gutterBottom>
-          {title}
-        </Typography>
-        <Stack spacing={1}>
-          {rows.length ? (
-            rows.map((item, index) => (
-              <Typography key={`${title}-${index}`} variant="body2" color="text.secondary">
-                {index + 1}. {String(item)}
-              </Typography>
-            ))
-          ) : (
-            <Typography variant="body2" color="text.secondary">
-              Chưa có dữ liệu.
-            </Typography>
-          )}
-        </Stack>
-      </CardContent>
-    </Card>
+    <Section title={title}>
+      {rows.length ? (
+        <ul className="bs-points">
+          {rows.map((item, index) => (
+            // eslint-disable-next-line react/no-array-index-key
+            <li key={index}>{readable(item)}</li>
+          ))}
+        </ul>
+      ) : (
+        <span className="kit-sub">Bài viết không có phần này.</span>
+      )}
+      {children}
+    </Section>
   );
 }
 
-StorySection.propTypes = {
-  title: PropTypes.string.isRequired,
-  items: PropTypes.oneOfType([
-    PropTypes.arrayOf(PropTypes.oneOfType([PropTypes.string, PropTypes.number])),
-    PropTypes.string,
-  ]),
-};
-
 export default function BracketStoryPage() {
   const { id } = useParams();
-  const { data, isLoading, isFetching, error } = useGetBracketStoryQuery(id, {
+  const { data, isLoading, isFetching, error, refetch } = useGetBracketStoryQuery(id, {
     skip: !id,
   });
   const [generateStory, { isLoading: isGenerating }] = useGenerateBracketStoryMutation();
 
   const doc = data?.story || null;
   const story = doc?.story || {};
-  const sourceSummary = data?.sourceSummary || doc?.sourceSummary || {};
-  const metrics = sourceSummary?.metrics || {};
-  const tournament = sourceSummary?.tournament || {};
+  const metrics = (data?.sourceSummary || doc?.sourceSummary || {})?.metrics || {};
   const hasStory = Boolean(doc?._id);
-  const busy = isLoading || isFetching || isGenerating;
-
-  const statusChips = useMemo(
-    () => [
-      { label: "Bracket", value: metrics.brackets ?? 0 },
-      { label: "Đăng ký", value: metrics.registrations ?? 0 },
-      { label: "Trận", value: metrics.totalMatches ?? 0 },
-      { label: "Đã xong", value: metrics.completedMatches ?? 0 },
-      { label: "Còn lại", value: metrics.pendingMatches ?? 0 },
-    ],
-    [metrics]
-  );
+  const byAi = doc?.source === "ai";
+  const pending = Number(metrics.pendingMatches || 0);
 
   const handleGenerate = async () => {
+    if (
+      hasStory &&
+      !(await confirmDialog({
+        title: "Viết lại bài?",
+        text: "AI đọc lại kết quả mới nhất và viết một bài khác. Trang này sẽ hiện bài mới thay cho bài đang xem.",
+        confirm: "Viết lại",
+      }))
+    )
+      return;
     try {
       const result = await generateStory({ tournamentId: id }).unwrap();
-      if (result?.story?.source === "ai") {
-        toast.success("Đã tạo AI Bracket Story");
-      } else {
-        toast.info("Đã tạo Bracket Story bằng fallback");
-      }
+      if (result?.story?.source === "ai") toast.success("AI đã viết xong bài.");
+      else toast.info("AI chưa trả lời được, hệ thống đã dựng một bài từ số liệu có sẵn.");
     } catch (err) {
-      toast.error(err?.data?.message || err?.error || "Không thể tạo Bracket Story");
+      toast.error(errorText(err, "Không viết được bài. Thử lại sau ít phút."));
     }
   };
+
+  const writeButton = (
+    <Button
+      variant="contained"
+      startIcon={isGenerating ? <CircularProgress size={18} color="inherit" /> : undefined}
+      onClick={handleGenerate}
+      disabled={isLoading || isFetching || isGenerating || !id}
+    >
+      {isGenerating ? "AI đang viết…" : hasStory ? "Viết lại bài" : "Viết bài bằng AI"}
+    </Button>
+  );
+
+  const title = readable(story.title) || "Bài viết về giải";
+  const summary = readable(story.summary);
+  const caption = readable(story.socialCaption);
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack direction={{ xs: "column", md: "row" }} spacing={2} justifyContent="space-between">
-          <Box>
-            <Typography variant="h4" fontWeight={800}>
-              AI Bracket Story
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {tournament.name || "Tổng hợp câu chuyện bracket theo dữ liệu giải đấu"}
-            </Typography>
-          </Box>
-          <Button
-            variant="contained"
-            startIcon={isGenerating ? <CircularProgress size={18} /> : <RefreshIcon />}
-            onClick={handleGenerate}
-            disabled={busy || !id}
+      <PageTop
+        desc="AI đọc kết quả các trận của giải rồi viết tóm tắt, điểm nhấn và lời đăng mạng xã hội."
+        actions={hasStory ? writeButton : null}
+      />
+      <TournamentTabs id={id} active="bracket-story" />
+      <div className="kit-stack">
+        {isGenerating ? <LinearProgress /> : null}
+
+        {error ? (
+          <Alert
+            severity="error"
+            action={
+              <Button size="small" color="inherit" onClick={refetch}>
+                Tải lại
+              </Button>
+            }
           >
-            {hasStory ? "Tạo lại story" : "Tạo AI Bracket Story"}
-          </Button>
-        </Stack>
-
-        {busy && <LinearProgress sx={{ mt: 2 }} />}
-
-        {error && (
-          <Alert severity="error" sx={{ mt: 2 }}>
-            {error?.data?.message || error?.error || "Không thể tải AI Bracket Story"}
+            {errorText(error, "Không tải được bài viết của giải này.")}
           </Alert>
-        )}
+        ) : null}
 
-        {!hasStory && !isLoading && !error && (
-          <Alert severity="info" sx={{ mt: 2 }}>
-            Chưa có story cho giải này. Bấm tạo để hệ thống đọc bracket, match và điểm số rồi dựng story.
-          </Alert>
-        )}
+        {isLoading ? (
+          <Section>
+            <LinearProgress />
+          </Section>
+        ) : null}
 
-        <Card sx={{ mt: 3 }}>
-          <CardContent>
-            <Stack spacing={2}>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Chip
-                  icon={<AutoStoriesIcon />}
-                  label={doc?.source === "ai" ? "Nguồn: AI" : "Nguồn: fallback"}
-                  color={doc?.source === "ai" ? "success" : "warning"}
-                  size="small"
-                />
-                <Chip label={`Model: ${doc?.model || "Chưa chạy"}`} size="small" />
-                <Chip label={`Tạo lúc: ${formatDateTime(doc?.createdAt)}`} size="small" />
-              </Stack>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                {statusChips.map((item) => (
-                  <Chip key={item.label} label={`${item.label}: ${item.value}`} size="small" />
-                ))}
-              </Stack>
-              {doc?.aiError && <Alert severity="warning">AI fallback: {doc.aiError}</Alert>}
-            </Stack>
-          </CardContent>
-        </Card>
+        {!isLoading && !error ? (
+          <Stats
+            items={[
+              { label: "Giai đoạn", value: fmtNumber(metrics.brackets) },
+              { label: "Đăng ký", value: fmtNumber(metrics.registrations) },
+              {
+                label: "Trận đã xong",
+                value: `${fmtNumber(metrics.completedMatches)}/${fmtNumber(metrics.totalMatches)}`,
+              },
+              { label: "Trận còn lại", value: fmtNumber(metrics.pendingMatches) },
+            ]}
+          />
+        ) : null}
 
-        {hasStory && (
+        {!isLoading && !error && !hasStory ? (
+          <Section>
+            <Empty
+              icon="auto_stories"
+              title="Giải này chưa có bài viết"
+              text={
+                pending
+                  ? `Còn ${fmtNumber(
+                      pending
+                    )} trận chưa xong. Viết bây giờ vẫn được, sau này có kết quả mới thì viết lại.`
+                  : "AI sẽ đọc các giai đoạn, trận đấu và điểm số để viết bài."
+              }
+              action={writeButton}
+            />
+          </Section>
+        ) : null}
+
+        {hasStory && !error ? (
           <>
-            <Card sx={{ mt: 3 }}>
-              <CardContent>
-                <Typography variant="h5" fontWeight={800} gutterBottom>
-                  {story.title || "AI Bracket Story"}
-                </Typography>
-                <Typography variant="body1" color="text.secondary">
-                  {story.summary || "Chưa có nội dung tóm tắt."}
-                </Typography>
-              </CardContent>
-            </Card>
+            {!byAi ? (
+              <Alert severity="warning">
+                AI chưa viết được bài này nên hệ thống dựng tạm từ số liệu có sẵn. Bấm “Viết lại
+                bài” để thử lại với AI.
+              </Alert>
+            ) : null}
 
-            <Grid container spacing={2} sx={{ mt: 1 }}>
-              <Grid item xs={12} md={6}>
-                <StorySection title="Tổng quan bracket" items={story.bracketOverview} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <StorySection title="Điểm nhấn chính" items={story.keyHighlights} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <StorySection title="Hành trình nổi bật" items={story.championPath} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <StorySection title="Trận đáng chú ý" items={story.notableMatches} />
-              </Grid>
-            </Grid>
+            <Section
+              title="Bài tóm tắt"
+              actions={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() =>
+                    copy([title, summary].filter(Boolean).join("\n\n"), "Đã chép bài tóm tắt.")
+                  }
+                >
+                  Chép
+                </Button>
+              }
+            >
+              <div className="bs-lead">
+                <h4>{title}</h4>
+                <p>{summary || "Bài viết không có phần tóm tắt."}</p>
+                <div className="bs-meta">
+                  <Tag tone={byAi ? "purple" : "warn"}>{byAi ? "AI viết" : "Dựng từ số liệu"}</Tag>
+                  <span>Viết lúc {fmtDateTime(doc?.createdAt, "chưa rõ")}</span>
+                </div>
+              </div>
+            </Section>
 
-            <Card sx={{ mt: 3 }}>
-              <CardContent>
-                <Typography variant="h6" fontWeight={700} gutterBottom>
-                  Caption chia sẻ
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {story.socialCaption || "Chưa có caption."}
-                </Typography>
-              </CardContent>
-            </Card>
+            <Section
+              title="Lời đăng mạng xã hội"
+              desc="Chép rồi dán vào bài đăng Facebook, Zalo."
+              actions={
+                caption ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => copy(caption, "Đã chép lời đăng.")}
+                  >
+                    Chép
+                  </Button>
+                ) : null
+              }
+            >
+              {caption ? (
+                <p className="bs-caption">{caption}</p>
+              ) : (
+                <span className="kit-sub">Bài viết không có phần này.</span>
+              )}
+            </Section>
 
-            <Box mt={2}>
-              <StorySection title="Ghi chú admin" items={story.adminNotes} />
-            </Box>
+            <div className="bs-grid">
+              <Points title="Điểm nhấn" items={story.keyHighlights} />
+              <Points title="Trận đáng chú ý" items={story.notableMatches} />
+              <Points title="Hành trình của đội nổi bật" items={story.championPath} />
+              <Points title="Từng giai đoạn" items={story.bracketOverview} />
+            </div>
+
+            <Points title="Ghi chú cho quản trị viên" items={story.adminNotes}>
+              <div className="bs-tech">
+                <Fold>
+                  <Facts
+                    rows={[
+                      ["Mô hình AI", doc?.model || "Chưa chạy"],
+                      ["Nguồn bài viết", doc?.source || "Chưa rõ"],
+                      doc?.aiError ? ["Lỗi AI trả về", doc.aiError] : null,
+                    ]}
+                  />
+                </Fold>
+              </div>
+            </Points>
           </>
-        )}
-      </Box>
+        ) : null}
+      </div>
       <Footer />
     </DashboardLayout>
   );

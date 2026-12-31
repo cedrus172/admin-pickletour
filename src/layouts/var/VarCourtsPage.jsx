@@ -1,35 +1,51 @@
-// layouts/var/VarCourtsPage.jsx — "Sân VAR": chuẩn bị sân trên máy phân tích trước ngày giải (job prepare) + soi thử.
-// Sau khi chuẩn bị xong, tên sân trên máy phân tích được dùng cho mọi lần Soi VAR nhanh của camera đó (Pickletour Studio).
+/* global process */
+// Sân VAR: chuẩn bị sân trên máy phân tích trước ngày giải rồi soi thử.
+// Chuẩn bị xong, tên sân trên máy phân tích được dùng cho mọi lần Soi VAR nhanh của camera đó (Pickletour Studio).
 import React from "react";
 import PropTypes from "prop-types";
+import Icon from "@mui/material/Icon";
 import { useSelector } from "react-redux";
-import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, Paper, Stack, TextField, Typography } from "dreamspos/ui";
-import SportsTennisIcon from "@mui/icons-material/SportsTennis";
 import { toast } from "react-toastify";
-
+import { Alert, Button, LinearProgress, TextField } from "dreamspos/ui";
+import {
+  Empty,
+  Facts,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Section,
+  Tag,
+  confirmDialog,
+  fmtBytes,
+  fmtDateTime,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useCancelVarCourtMutation,
-  useCreateVarCourtMutation,
   useDeleteVarCourtMutation,
   useGetVarChallengeQuery,
   useGetVarCourtsQuery,
   useTestVarCourtMutation,
 } from "slices/varCourtAdminApiSlice";
+import { LoadError, LoadingRows, OutLink, errText } from "../liveShared";
 
 const ACTIVE = ["uploading", "queued", "running"];
-const pct = (v) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
-const fmt = (d) => (d ? new Date(d).toLocaleString("vi-VN") : "");
-const mb = (b) => `${(b / 1024 / 1024).toFixed(0)} MB`;
+const pct = (v) => (v === null || v === undefined ? "chưa rõ" : `${Math.round(v * 100)}%`);
 const DETECTOR = {
-  active: "Bộ dò riêng: dùng cho mọi lần soi",
-  challenge: "Bộ dò riêng: dùng cho soi VAR",
-  rejected: "Bộ dò chung (bộ dò riêng không tốt hơn)",
-  too_little: "Bộ dò chung (video không đủ hình bám bóng)",
-  failed: "Bộ dò chung (luyện lỗi)",
+  active: "Dùng bộ riêng của sân cho mọi lần soi",
+  challenge: "Dùng bộ riêng của sân khi soi VAR",
+  rejected: "Dùng bộ chung, vì bộ riêng không tốt hơn",
+  too_little: "Dùng bộ chung, vì video không đủ hình thấy bóng",
+  failed: "Dùng bộ chung, vì luyện bộ riêng bị lỗi",
 };
-const CALL = { in: "TRONG SÂN", out: "NGOÀI SÂN", net: "KHÔNG QUA LƯỚI", unsure: "SÁT VẠCH — MÁY KHÔNG PHÂN XỬ ĐƯỢC" };
+const CALL = {
+  in: { label: "Trong sân", tone: "good" },
+  out: { label: "Ngoài sân", tone: "bad" },
+  net: { label: "Không qua lưới", tone: "bad" },
+  unsure: { label: "Sát vạch, máy không phân xử được", tone: "warn" },
+};
 const LINE = { left: "biên trái", right: "biên phải", far: "vạch cuối sân phía xa", near: "vạch cuối sân phía gần" };
 const cm = (m) => {
   if (m === null || m === undefined) return "?";
@@ -39,8 +55,8 @@ const cm = (m) => {
 function describe(r) {
   const line = LINE[r.nearestLine] || "vạch";
   const unc = r.uncertaintyM !== null && r.uncertaintyM !== undefined ? `, sai số ±${cm(r.uncertaintyM)}` : "";
-  if (r.call === "net") return "Bóng chạm sân ở phần sân của chính bên vừa đánh — không qua lưới.";
-  if (r.call === "unsure") return `Bóng cách ${line} khoảng ${cm(r.marginM)}${unc} — trọng tài quyết định.`;
+  if (r.call === "net") return "Bóng chạm sân ở phần sân của chính bên vừa đánh nên không qua lưới.";
+  if (r.call === "unsure") return `Bóng cách ${line} khoảng ${cm(r.marginM)}${unc}. Trọng tài quyết định.`;
   if (r.call === "out") return `Ngoài ${cm(r.marginM)} (${line})${unc}.`;
   return `Trong ${cm(r.marginM)} (cách ${line})${unc}.`;
 }
@@ -66,7 +82,7 @@ function uploadPrepare({ token, courtId, label, file, onProgress }) {
         data = {};
       }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new Error(`${data.message || `Không tải được video (HTTP ${xhr.status})`}${data.hint ? ` ${data.hint}` : ""}`));
+      else reject(new Error(`${data.message || `Không tải được video (mã lỗi ${xhr.status})`}${data.hint ? ` ${data.hint}` : ""}`));
     };
     xhr.onerror = () => reject(new Error("Mất kết nối khi tải video"));
     xhr.send(form);
@@ -75,46 +91,44 @@ function uploadPrepare({ token, courtId, label, file, onProgress }) {
 
 function TestResult({ id }) {
   const [done, setDone] = React.useState(false);
-  const { data } = useGetVarChallengeQuery(id, { pollingInterval: done ? 0 : 1500 });
+  const { data, error } = useGetVarChallengeQuery(id, { pollingInterval: done ? 0 : 1500 });
   React.useEffect(() => {
     if (data && (data.status === "done" || data.status === "failed")) setDone(true);
-  }, [data]);
+    else if (!data && error?.status === 404) setDone(true); // lần soi cũ đã bị dọn, thôi hỏi
+  }, [data, error]);
   if (!data) return null;
   if (data.status === "failed")
     return (
-      <Alert severity="error" sx={{ mt: 1 }}>
-        Soi thử: {data.error?.message} {data.error?.hint}
+      <Alert severity="error">
+        Soi thử không thành công. {data.error?.message} {data.error?.hint}
       </Alert>
     );
   if (data.status !== "done" || !data.result)
     return (
-      <Typography variant="body2" sx={{ mt: 1 }}>
-        Đang soi thử 25 giây giữa video chuẩn bị…
-      </Typography>
+      <Alert severity="info">
+        Đang soi thử 25 giây ở giữa video chuẩn bị, kết quả sẽ hiện ở đây.
+      </Alert>
     );
   const r = data.result;
+  const call = CALL[r.call] || { label: r.call, tone: "warn" };
   return (
-    <Paper variant="outlined" sx={{ mt: 1, p: 1.5, borderRadius: 2 }}>
-      <Typography variant="caption" color="text.secondary">
-        Soi thử — {data.label}
-      </Typography>
-      <Typography fontWeight={900} sx={{ color: r.call === "in" ? "success.main" : r.call === "unsure" ? "warning.main" : "error.main" }}>
-        {CALL[r.call] || r.call}
-      </Typography>
-      <Typography variant="body2">{describe(r)}</Typography>
-      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+    <Fold title={`Kết quả soi thử: ${call.label}`} open>
+      <div className="lv-call" data-tone={call.tone}>
+        {call.label}
+      </div>
+      <p className="kit-sub" style={{ margin: "2px 0 10px" }}>
+        {describe(r)}
+        {data.label ? ` (${data.label})` : ""}
+      </p>
+      <div className="lv-shots">
         {(data.zoomUrls || []).map((u) => (
           <a key={u} href={u} target="_blank" rel="noreferrer">
-            <img src={u} alt="Ảnh phóng to chỗ bóng chạm sân" style={{ width: 160, height: 160, objectFit: "cover", borderRadius: 6 }} />
+            <img src={u} alt="Ảnh phóng to chỗ bóng chạm sân" />
           </a>
         ))}
-      </Stack>
-      {data.replayUrl ? (
-        <Button size="small" href={data.replayUrl} target="_blank" sx={{ mt: 1 }}>
-          Xem đoạn mô phỏng
-        </Button>
-      ) : null}
-    </Paper>
+      </div>
+      <OutLink href={data.replayUrl}>Xem đoạn mô phỏng</OutLink>
+    </Fold>
   );
 }
 TestResult.propTypes = { id: PropTypes.string.isRequired };
@@ -127,139 +141,165 @@ function CourtCard({ c, onUpload, uploading }) {
   const fileRef = React.useRef(null);
   const p = c.prepare || {};
   const active = ACTIVE.includes(p.status);
-  const chip = active
-    ? { label: "Đang chuẩn bị", color: "info" }
-    : c.ready
-    ? { label: "Sẵn sàng", color: "success" }
-    : p.status === "failed"
-    ? { label: "Lỗi", color: "error" }
-    : { label: "Chưa có video", color: "default" };
+  let tag = { label: "Chưa có video", tone: "warn" };
+  if (active) tag = { label: "Đang chuẩn bị", tone: "info" };
+  else if (c.ready) tag = { label: "Sẵn sàng", tone: "good" };
+  else if (p.status === "failed") tag = { label: "Chuẩn bị lỗi", tone: "bad" };
   const run = async (fn, ok) => {
     try {
       const r = await fn();
       if (ok) toast.success(ok);
       return r;
     } catch (e) {
-      toast.error(e?.data?.message || e?.message || "Không thực hiện được");
+      toast.error(errText(e, "Không thực hiện được"));
       return null;
     }
   };
+  const doTest = async () => {
+    const r = await run(() => test({ id: c.id }).unwrap());
+    if (r?.challenge?.id) setTestId(r.challenge.id);
+  };
+  const doCancel = async () => {
+    const ok = await confirmDialog({
+      title: "Dừng chuẩn bị sân này?",
+      text: "Máy phân tích bỏ dở việc đang làm. Muốn dùng sân phải gửi lại video.",
+      confirm: "Dừng chuẩn bị",
+      danger: true,
+    });
+    if (ok) await run(() => cancel(c.id).unwrap(), "Đã dừng chuẩn bị");
+  };
+  const doRemove = async () => {
+    const ok = await confirmDialog({
+      title: `Xoá sân "${c.label}"?`,
+      text: "Sân không còn dùng được cho Soi VAR nhanh. Muốn dùng lại phải gửi video và chuẩn bị từ đầu.",
+      confirm: "Xoá sân",
+      danger: true,
+    });
+    if (ok) await run(() => remove(c.id).unwrap(), "Đã xoá sân");
+  };
+  const pick = () => fileRef.current?.click();
+  const sendLabel = c.ready || p.status === "failed" ? "Gửi video khác" : "Gửi video";
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-      <Stack direction={{ xs: "column", md: "row" }} spacing={1} justifyContent="space-between" alignItems={{ md: "center" }}>
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Typography fontWeight={900}>{c.label}</Typography>
-          <Chip size="small" color={chip.color} label={chip.label} />
-          <Typography variant="caption" color="text.secondary">
-            {c.owner?.name ? `của ${c.owner.name} · ` : ""}
-            {fmt(c.updatedAt)}
-          </Typography>
-        </Stack>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+    <li className="kit-item lv-job">
+      <div>
+        <div className="lv-name">{c.label}</div>
+        <div className="kit-sub">
+          {c.owner?.name ? `Của ${c.owner.name}, cập nhật` : "Cập nhật"} {fmtDateTime(c.updatedAt)}
+        </div>
+        {c.ready ? (
+          <div className="kit-sub">
+            Thấy bóng {pct(c.ballSeenAfter)} (trước khi học {pct(c.ballSeenBefore)}), khớp vạch sân{" "}
+            {pct(c.courtLineShare)}
+          </div>
+        ) : null}
+        {!active && !c.ready && p.status !== "failed" ? (
+          <div className="kit-sub">Gửi video của đúng camera sân này để máy học sân.</div>
+        ) : null}
+        {c.detectorWarning ? <div className="lv-warn">{c.detectorWarning}</div> : null}
+      </div>
+      <div className="lv-do">
+          <Tag tone={tag.tone}>{tag.label}</Tag>
           {c.canTest ? (
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={testing}
-              onClick={async () => {
-                const r = await run(() => test({ id: c.id }).unwrap());
-                if (r?.challenge?.id) setTestId(r.challenge.id);
-              }}
-            >
-              Soi thử
+            <Button size="small" variant="outlined" color="inherit" disabled={testing} onClick={doTest}>
+              {testing ? "Đang gửi…" : "Soi thử"}
             </Button>
           ) : null}
-          {!active ? (
-            <>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="video/*,.mkv,.ts"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (f) onUpload(c.id, null, f);
-                }}
-              />
-              <Button size="small" variant="outlined" disabled={uploading} onClick={() => fileRef.current?.click()}>
-                {c.ready || p.status === "failed" ? "Gửi video khác" : "Gửi video"}
-              </Button>
-            </>
-          ) : null}
-          {active && p.status !== "uploading" ? (
-            <Button size="small" color="warning" disabled={cancelling} onClick={() => run(() => cancel(c.id).unwrap(), "Đã huỷ chuẩn bị")}>
-              Huỷ chuẩn bị
+          {!active && !c.ready ? (
+            <Button size="small" variant="outlined" color="inherit" disabled={uploading} onClick={pick}>
+              {sendLabel}
             </Button>
           ) : null}
-          <Button
-            size="small"
-            color="error"
-            onClick={() => window.confirm(`Xoá sân "${c.label}" khỏi PickleTour?`) && run(() => remove(c.id).unwrap(), "Đã xoá")}
-          >
-            Xoá
-          </Button>
-        </Stack>
-      </Stack>
-
+          <MoreMenu
+            label={`Thao tác khác với ${c.label}`}
+            items={[
+              !active && c.ready
+                ? {
+                    label: sendLabel,
+                    hint: "Chuẩn bị lại khi đổi camera, vị trí hoặc độ phóng",
+                    icon: "upload",
+                    disabled: uploading,
+                    onClick: pick,
+                  }
+                : null,
+              active && p.status !== "uploading"
+                ? { label: "Dừng chuẩn bị", icon: "stop", disabled: cancelling, onClick: doCancel }
+                : null,
+              { label: "Xoá sân", icon: "delete", danger: true, onClick: doRemove },
+            ]}
+          />
+        <input
+        ref={fileRef}
+        type="file"
+        accept="video/*,.mkv,.ts"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) onUpload(c.id, null, f);
+        }}
+      />
+      </div>
       {active ? (
-        <Box sx={{ mt: 1 }}>
-          <Typography variant="body2">
+        <div>
+          <div>
             {p.stageText || "Đang chờ máy phân tích"}
-            {p.progress !== null && p.progress !== undefined ? ` · ${pct(p.progress)}` : ""}
-            {p.queue?.position > 0 ? ` · ${p.queue.position} việc đứng trước` : ""}
-          </Typography>
-          <LinearProgress variant="determinate" value={Math.round((p.progress || 0) * 100)} sx={{ my: 0.5 }} />
-          <Typography variant="caption" color="text.secondary">
-            Máy phân tích mất 1–3 giờ cho video 30 phút. Có thể rời trang và quay lại sau.
-          </Typography>
-        </Box>
-      ) : null}
-
-      {c.ready ? (
-        <Box sx={{ mt: 1 }}>
-          <Typography variant="body2">
-            Tên sân trên máy phân tích: <b>{c.analysisCourt}</b>
-            {c.size ? ` · hình ${c.size.width}×${c.size.height}` : ""}
-          </Typography>
-          {c.detector ? <Typography variant="body2">{DETECTOR[c.detector.status] || c.detector.status}</Typography> : null}
-          {c.detector?.message ? (
-            <Typography variant="body2" color="text.secondary">
-              “{c.detector.message}”
-            </Typography>
-          ) : null}
-          <Typography variant="body2" color="text.secondary">
-            Thấy bóng: {pct(c.ballSeenBefore)} với bộ dò chung → {pct(c.ballSeenAfter)} sau khi luyện · vạch sân khớp {pct(c.courtLineShare)}
-          </Typography>
-        </Box>
-      ) : null}
-      {c.detectorWarning ? (
-        <Alert severity="warning" sx={{ mt: 1 }}>
-          {c.detectorWarning}
-        </Alert>
+            {p.progress !== null && p.progress !== undefined ? `, xong ${pct(p.progress)}` : ""}
+            {p.queue?.position > 0 ? `, còn ${p.queue.position} việc đứng trước` : ""}
+          </div>
+          <LinearProgress
+            variant="determinate"
+            value={Math.round((p.progress || 0) * 100)}
+            sx={{ my: 0.75 }}
+          />
+          <span className="kit-sub">
+            Video 30 phút mất 1 đến 3 giờ. Có thể rời trang và quay lại sau.
+          </span>
+        </div>
       ) : null}
       {p.status === "failed" && p.error ? (
-        <Alert severity="error" sx={{ mt: 1 }}>
+        <Alert severity="error">
           {p.error.message} {p.error.hint}
-          {p.error.detail ? ` (Máy phân tích báo: ${p.error.detail})` : ""}
+          {p.error.detail ? ` Máy phân tích báo: ${p.error.detail}` : ""}
         </Alert>
       ) : null}
-      {p.video ? (
-        <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-          Video lần {p.attempt}: {p.video.name} · {Math.round(p.video.durationSec / 60)} phút · {p.video.width}×{p.video.height} · {mb(p.video.sizeBytes || 0)}
-          {p.video.available ? "" : " · đã dọn khỏi máy chủ"}
-        </Typography>
+      {testId ? <TestResult key={testId} id={testId} /> : null}
+      {c.ready || p.video ? (
+        <Fold>
+          <Facts
+            rows={[
+              c.ready ? ["Tên sân trên máy phân tích", c.analysisCourt] : null,
+              c.ready && c.size ? ["Kích thước hình", `${c.size.width}×${c.size.height}`] : null,
+              c.ready && c.detector
+                ? ["Cách tìm bóng", DETECTOR[c.detector.status] || c.detector.status]
+                : null,
+              c.ready && c.detector?.message ? ["Máy phân tích ghi", c.detector.message] : null,
+              p.video ? [`Video gửi lần ${p.attempt || 1}`, p.video.name] : null,
+              p.video
+                ? [
+                    "Thông tin video",
+                    `${Math.round((p.video.durationSec || 0) / 60)} phút, ${p.video.width}×${
+                      p.video.height
+                    }, ${fmtBytes(p.video.sizeBytes)}${
+                      p.video.available ? "" : ", đã dọn khỏi máy chủ"
+                    }`,
+                  ]
+                : null,
+            ]}
+          />
+        </Fold>
       ) : null}
-      {testId ? <TestResult id={testId} /> : null}
-    </Paper>
+    </li>
   );
 }
-CourtCard.propTypes = { c: PropTypes.object.isRequired, onUpload: PropTypes.func.isRequired, uploading: PropTypes.bool };
+CourtCard.propTypes = {
+  c: PropTypes.object.isRequired,
+  onUpload: PropTypes.func.isRequired,
+  uploading: PropTypes.bool,
+};
 
 export default function VarCourtsPage() {
   const { userInfo } = useSelector((state) => state.auth || {});
-  const { data, isLoading, refetch } = useGetVarCourtsQuery(undefined, { pollingInterval: 15000 });
-  const [createCourt] = useCreateVarCourtMutation();
+  const { data, isLoading, error, refetch } = useGetVarCourtsQuery(undefined, { pollingInterval: 15000 });
   const [label, setLabel] = React.useState("");
   const [upload, setUpload] = React.useState(null); // { sent, total, name }
   const newFileRef = React.useRef(null);
@@ -275,44 +315,64 @@ export default function VarCourtsPage() {
         file,
         onProgress: (sent, total) => setUpload({ sent, total, name: file.name }),
       });
-      toast.success("Đã gửi video — máy phân tích bắt đầu chuẩn bị sân");
+      toast.success("Đã gửi video, máy phân tích bắt đầu chuẩn bị sân");
       setLabel("");
     } catch (e) {
-      toast.error(e.message);
+      toast.error(errText(e));
     } finally {
       setUpload(null);
       refetch();
     }
   };
 
+  const sent = upload?.total ? Math.round((upload.sent / upload.total) * 100) : 0;
+
+  let list;
+  if (error && !data) list = <LoadError error={error} what="danh sách sân" onRetry={refetch} />;
+  else if (isLoading)
+    list = (
+      <Section flush className="tl-card">
+        <LoadingRows rows={3} />
+      </Section>
+    );
+  else if (!items.length)
+    list = (
+      <Section flush className="tl-card">
+        <Empty
+          icon="sports_tennis"
+          title="Chưa có sân VAR nào"
+          text="Đặt tên sân ở trên rồi gửi video của camera sân đó."
+        />
+      </Section>
+    );
+  else
+    list = (
+      <Section flush title={`Sân đã gửi (${items.length})`}>
+        <ul className="kit-list">
+          {items.map((c) => (
+            <CourtCard key={c.id} c={c} onUpload={onUpload} uploading={!!upload} />
+          ))}
+        </ul>
+      </Section>
+    );
+
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: { xs: 1, md: 3 }, maxWidth: 1100 }}>
-        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 0.5 }}>
-          <SportsTennisIcon color="primary" />
-          <Typography variant="h4">Sân VAR</Typography>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Chuẩn bị sân trên máy phân tích trước ngày giải: gửi một video dài của đúng camera sân → máy học vạch sân và luyện bộ dò bóng riêng → tên sân
-          dùng cho Soi VAR nhanh trong Pickletour Studio. Người dùng cũng tự chuẩn bị được trong Studio (Replay → Soi VAR nhanh → Chuẩn bị sân…).
-        </Typography>
-
-        <Alert severity="info" sx={{ mb: 2 }}>
-          <b>Yêu cầu với video chuẩn bị:</b>
-          <br />• Quay từ <b>đúng camera, vị trí, mức zoom và độ phân giải sẽ dùng ngày giải</b>. Vạch sân gắn với từng camera và kích thước hình — đổi một
-          trong các thứ đó thì sân phải chuẩn bị lại.
-          <br />• <b>Hình sạch</b>, không bảng điểm hay logo phủ lên.
-          <br />• <b>Có người đánh thật gần như liên tục, 10–30 phút</b> (tối thiểu 2,5 phút), cùng loại bóng và ánh sáng với ngày giải.
-          <br />• Máy mất khoảng 1–3 giờ cho video 30 phút — gửi trước ngày giải ít nhất nửa ngày.
-        </Alert>
-
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, mb: 2 }}>
-          <Typography fontWeight={800} sx={{ mb: 1 }}>
-            Chuẩn bị sân mới
-          </Typography>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-            <TextField size="small" fullWidth label="Tên sân (ví dụ: Thành Nam — sân 3, camera góc cao)" value={label} onChange={(e) => setLabel(e.target.value)} />
+      <PageTop desc="Cho máy học từng camera sân trước ngày giải, để Soi VAR nhanh trong Pickletour Studio nhận đúng vạch và bóng." />
+      <div className="kit-stack">
+        <Section
+          title="Chuẩn bị sân mới"
+          desc="Gửi trước ngày giải ít nhất nửa ngày. Video 30 phút mất 1 đến 3 giờ để máy học."
+        >
+          <div className="lv-form">
+            <TextField
+              fullWidth
+              label="Tên sân"
+              placeholder="Ví dụ: Thành Nam, sân 3, camera góc cao"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
             <input
               ref={newFileRef}
               type="file"
@@ -324,37 +384,51 @@ export default function VarCourtsPage() {
                 if (f) onUpload(null, label.trim() || f.name, f);
               }}
             />
-            <Button variant="contained" disabled={!!upload || !label.trim()} onClick={() => newFileRef.current?.click()} sx={{ color: "#fff !important", whiteSpace: "nowrap" }}>
-              Chọn video và gửi
-            </Button>
-          </Stack>
-          {upload ? (
-            <Box sx={{ mt: 1.5 }}>
-              <Typography variant="body2">
-                Đang tải {upload.name}: {upload.total ? Math.round((upload.sent / upload.total) * 100) : 0}% ({mb(upload.sent)} / {mb(upload.total)}) — giữ trang mở tới khi
-                tải xong.
-              </Typography>
-              <LinearProgress variant="determinate" value={upload.total ? (upload.sent / upload.total) * 100 : 0} />
-            </Box>
-          ) : null}
-        </Paper>
-
-        {isLoading ? (
-          <Box sx={{ py: 6, textAlign: "center" }}>
-            <CircularProgress />
-          </Box>
-        ) : items.length ? (
-          <Stack spacing={1.5}>
-            {items.map((c) => (
-              <CourtCard key={c.id} c={c} onUpload={onUpload} uploading={!!upload} />
-            ))}
-          </Stack>
-        ) : (
-          <Typography color="text.secondary" sx={{ py: 4, textAlign: "center" }}>
-            Chưa có sân VAR nào.
-          </Typography>
-        )}
-      </Box>
+            <div className="kit-row">
+              <Button
+                variant="contained"
+                startIcon={<Icon>upload</Icon>}
+                disabled={!!upload || !label.trim()}
+                onClick={() => newFileRef.current?.click()}
+              >
+                Chọn video và gửi
+              </Button>
+              {!label.trim() && !upload ? <span className="kit-sub">Nhập tên sân trước.</span> : null}
+            </div>
+            {upload ? (
+              <div>
+                <div className="lv-wrapany">
+                  Đang gửi {upload.name}: {sent}% ({fmtBytes(upload.sent)} trong {fmtBytes(upload.total)}).
+                  Giữ trang này mở tới khi gửi xong.
+                </div>
+                <LinearProgress variant="determinate" value={sent} sx={{ mt: 0.75 }} />
+              </div>
+            ) : null}
+          </div>
+          <div className="lv-fold">
+            <Fold title="Video thế nào thì dùng được" open={!isLoading && !items.length}>
+              <ul className="lv-notes">
+                <li>
+                  Quay từ <strong>đúng camera, vị trí, độ phóng và độ phân giải sẽ dùng ngày giải</strong>. Đổi
+                  một trong các thứ này thì phải chuẩn bị lại.
+                </li>
+                <li>
+                  <strong>Hình sạch</strong>, không có bảng điểm hay logo phủ lên.
+                </li>
+                <li>
+                  <strong>Có người đánh thật gần như liên tục, 10 đến 30 phút</strong> (ít nhất 2,5 phút), cùng
+                  loại bóng và ánh sáng với ngày giải.
+                </li>
+                <li>
+                  Người dùng cũng tự chuẩn bị được trong Studio: mở Replay, chọn Soi VAR nhanh, rồi Chuẩn bị sân.
+                </li>
+              </ul>
+            </Fold>
+          </div>
+        </Section>
+        {list}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

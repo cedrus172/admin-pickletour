@@ -1,46 +1,34 @@
-// Nguồn video đã lưu (RTSP/HLS/RTMP) — quản trị thư viện nguồn dùng lại khi Auto-Live.
-// Dùng API /tournament-auto-live/rtsp-sources (list/create/update/delete/test/bulk-credentials).
+// Nguồn video đã lưu (RTSP, HLS, RTMP): thư viện dùng lại khi phát trực tiếp theo sân.
+// Dùng API /tournament-auto-live/rtsp-sources (list, create, update, delete, test, bulk-credentials).
 import { useMemo, useState } from "react";
-import {
-  Card,
-  Box,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TextField,
-  MenuItem,
-  Button,
-  IconButton,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Tooltip,
-  Chip,
-  Checkbox,
-  CircularProgress,
-  Typography,
-} from "dreamspos/ui";
-import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/DeleteOutline";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import VideocamIcon from "@mui/icons-material/Videocam";
-import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import ErrorIcon from "@mui/icons-material/ErrorOutline";
-import KeyIcon from "@mui/icons-material/VpnKey";
-import ToggleOnIcon from "@mui/icons-material/ToggleOn";
-import ToggleOffIcon from "@mui/icons-material/ToggleOff";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Skeleton,
+  TextField,
+} from "dreamspos/ui";
+import {
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Tag,
+  confirmDialog,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import MDBox from "components/MDBox";
-import MDTypography from "components/MDTypography";
+import Footer from "examples/Footer";
 
 import {
   useListRtspSourcesAllQuery,
@@ -51,35 +39,41 @@ import {
   useBulkUpdateRtspCredentialsMutation,
   useBulkSetRtspDisabledMutation,
 } from "slices/tournamentAutoLiveApiSlice";
+import {
+  CORNERS,
+  Choice,
+  DEFAULT_LAYOUT,
+  LayoutPicker,
+  SecretInput,
+  TRANSPORTS,
+  hasSecret,
+  maskUrl,
+} from "./liveParts";
 
-const TRANSPORTS = [
-  { value: "tcp", label: "TCP (mặc định)" },
-  { value: "udp", label: "UDP" },
-  { value: "udp_multicast", label: "UDP multicast" },
-  { value: "http", label: "HTTP" },
+const EMPTY_FORM = { label: "", url: "", transport: "tcp", note: "", layout: DEFAULT_LAYOUT };
+const EMPTY_BULK = { user: "", pass: "", ip: "", port: "" };
+const ON_OFF = [
+  { value: "", label: "Tất cả" },
+  { value: "on", label: "Đang bật" },
+  { value: "off", label: "Đã tắt" },
 ];
+const errorText = (e, fallback) => e?.data?.message || e?.error || fallback;
+const cornerLabel = (v) => (CORNERS.find((c) => c.value === v)?.label || v || "").toLowerCase();
 
-const CORNERS = [
-  { value: "top-left", label: "Trên · trái" },
-  { value: "top-right", label: "Trên · phải" },
-  { value: "bottom-left", label: "Dưới · trái" },
-  { value: "bottom-right", label: "Dưới · phải" },
-];
-
-const cornerLabel = (v) => CORNERS.find((c) => c.value === v)?.label || v;
-
-const EMPTY_FORM = {
-  label: "",
-  url: "",
-  transport: "tcp",
-  note: "",
-  scoreboard: "top-left",
-  brand: "top-right",
-  sponsor: "bottom-right",
+const layoutText = (l) => {
+  if (
+    !l ||
+    Object.keys(DEFAULT_LAYOUT).every((k) => (l[k] || DEFAULT_LAYOUT[k]) === DEFAULT_LAYOUT[k])
+  ) {
+    return "chữ và logo ở vị trí mặc định";
+  }
+  return `bảng điểm ${cornerLabel(l.scoreboard)}; logo ${cornerLabel(
+    l.brand
+  )}; tài trợ ${cornerLabel(l.sponsor)}`;
 };
 
-// Chia nguồn theo venue, suy từ tên gợi nhớ: "Lã Vọng - Sân 1" hoặc "Sân 1 - Thành Nam Ninh Bình".
-// Tên không có " - " (vd "S25 Ultra") vào nhóm "Khác".
+// Chia nguồn theo cụm sân, suy từ tên: "Lã Vọng - Sân 1" hoặc "Sân 1 - Thành Nam Ninh Bình".
+// Tên không có " - " (ví dụ "S25 Ultra") vào nhóm "Khác".
 const OTHER_VENUE = "Khác";
 const isCourtPart = (p) => /^sân(\s|\d|$)/i.test(p);
 function splitRtspLabel(label) {
@@ -110,47 +104,96 @@ function groupRtspByVenue(list) {
     .map((g) => ({ ...g, items: g.items.sort((x, y) => viCompare(x.court, y.court)) }));
 }
 
+/* ── Kết quả thử kết nối gần nhất ── */
+// eslint-disable-next-line react/prop-types
+function TestResult({ result, testing }) {
+  if (testing) return <Tag tone="info">Đang thử</Tag>;
+  if (!result) return <span className="kit-sub">Chưa thử kết nối</span>;
+  /* eslint-disable react/prop-types */
+  if (!result.ok) {
+    return (
+      <>
+        <Tag tone="bad">Không kết nối được</Tag>
+        {result.error ? <div className="al-err">{maskUrl(result.error)}</div> : null}
+      </>
+    );
+  }
+  const info = result.info || {};
+  const detail = [
+    info.codec,
+    info.width && info.height ? `${info.width}×${info.height}` : "",
+    info.fps ? `${info.fps} khung hình mỗi giây` : "",
+    `${fmtNumber(result.ms)} ms`,
+  ];
+  /* eslint-enable react/prop-types */
+  return (
+    <>
+      <Tag tone="good">Kết nối tốt</Tag>
+      <div className="kit-sub">{detail.filter(Boolean).join(" · ")}</div>
+    </>
+  );
+}
+
 export default function RtspSourcesPage() {
-  const { data: sources = [], isLoading, isFetching, refetch } = useListRtspSourcesAllQuery();
+  const {
+    data: sources = [],
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useListRtspSourcesAllQuery();
   const [bulkDisable, { isLoading: toggling }] = useBulkSetRtspDisabledMutation();
   const [createSource, { isLoading: creating }] = useCreateRtspSourceMutation();
   const [updateSource, { isLoading: updating }] = useUpdateRtspSourceMutation();
   const [deleteSource] = useDeleteRtspSourceMutation();
-  const [testSources, { isLoading: testing }] = useTestRtspSourcesMutation();
+  const [testSources] = useTestRtspSourcesMutation();
   const [bulkCreds, { isLoading: bulkSaving }] = useBulkUpdateRtspCredentialsMutation();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [err, setErr] = useState("");
-  const [confirmDel, setConfirmDel] = useState(null);
 
-  const [selected, setSelected] = useState([]); // ids đã tick
-  const [results, setResults] = useState({}); // id -> { ok, info, error, ms }
+  const [q, setQ] = useState("");
+  const [state, setState] = useState("");
+  const [ticked, setTicked] = useState([]); // mã các nguồn đã đánh dấu
+  const [results, setResults] = useState({}); // mã nguồn -> { ok, info, error, ms }
+  const [testingIds, setTestingIds] = useState([]);
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [bulk, setBulk] = useState({ user: "", pass: "", ip: "", port: "" });
+  const [bulk, setBulk] = useState(EMPTY_BULK);
   const [bulkErr, setBulkErr] = useState("");
 
   const saving = creating || updating;
-  const setField = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const setBulkField = (k) => (e) => setBulk((b) => ({ ...b, [k]: e.target.value }));
+  const testing = testingIds.length > 0;
+  const setF = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const setB = (patch) => setBulk((b) => ({ ...b, ...patch }));
 
-  const rows = useMemo(
-    () => [...sources].sort((a, b) => (a.label || "").localeCompare(b.label || "")),
-    [sources],
-  );
-  const groups = useMemo(() => groupRtspByVenue(rows), [rows]);
+  const groups = useMemo(() => {
+    const words = q.trim().toLowerCase();
+    return groupRtspByVenue(
+      sources.filter(
+        (s) =>
+          (!state || (state === "off") === Boolean(s.disabled)) &&
+          (!words ||
+            [s.label, s.note, maskUrl(s.url)].some((x) =>
+              String(x || "")
+                .toLowerCase()
+                .includes(words)
+            ))
+      )
+    );
+  }, [sources, q, state]);
 
-  const allIds = rows.map((r) => r._id);
-  const allChecked = allIds.length > 0 && selected.length === allIds.length;
-  const someChecked = selected.length > 0 && !allChecked;
+  // Chỉ thao tác trên nguồn đang nhìn thấy, để bộ lọc không giấu mất nguồn đã đánh dấu
+  const visibleIds = groups.flatMap((g) => g.items.map((it) => it.source._id));
+  const selected = visibleIds.filter((id) => ticked.includes(id));
   const selectedSet = new Set(selected);
+  const allChecked = visibleIds.length > 0 && selected.length === visibleIds.length;
 
   const toggleOne = (id) =>
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
-  const toggleAll = () => setSelected(allChecked ? [] : allIds);
-  const toggleGroup = (ids) =>
-    setSelected((s) =>
+    setTicked((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const toggleMany = (ids) =>
+    setTicked((s) =>
       ids.every((id) => s.includes(id))
         ? s.filter((x) => !ids.includes(x))
         : [...s, ...ids.filter((id) => !s.includes(id))]
@@ -162,7 +205,6 @@ export default function RtspSourcesPage() {
     setErr("");
     setDialogOpen(true);
   };
-
   const openEdit = (s) => {
     setEditingId(s._id);
     setForm({
@@ -170,9 +212,11 @@ export default function RtspSourcesPage() {
       url: s.url || "",
       transport: s.transport || "tcp",
       note: s.note || "",
-      scoreboard: s.layout?.scoreboard || "top-left",
-      brand: s.layout?.brand || "top-right",
-      sponsor: s.layout?.sponsor || "bottom-right",
+      layout: {
+        scoreboard: s.layout?.scoreboard || DEFAULT_LAYOUT.scoreboard,
+        brand: s.layout?.brand || DEFAULT_LAYOUT.brand,
+        sponsor: s.layout?.sponsor || DEFAULT_LAYOUT.sponsor,
+      },
     });
     setErr("");
     setDialogOpen(true);
@@ -180,47 +224,48 @@ export default function RtspSourcesPage() {
 
   const onSave = async () => {
     setErr("");
-    if (!form.label.trim()) return setErr("Chưa nhập tên gợi nhớ");
-    if (!form.url.trim()) return setErr("Chưa nhập link nguồn (RTSP/HLS/RTMP)");
+    if (!form.label.trim()) return setErr("Chưa nhập tên nguồn.");
+    if (!form.url.trim()) return setErr("Chưa nhập đường dẫn video.");
     const body = {
       label: form.label.trim(),
       url: form.url.trim(),
       transport: form.transport,
       note: form.note.trim(),
-      layout: { scoreboard: form.scoreboard, brand: form.brand, sponsor: form.sponsor },
+      layout: form.layout,
     };
     try {
       if (editingId) await updateSource({ id: editingId, ...body }).unwrap();
       else await createSource(body).unwrap();
       setDialogOpen(false);
+      toast.success(editingId ? "Đã lưu nguồn video" : "Đã thêm nguồn video");
       refetch();
     } catch (e) {
-      setErr(e?.data?.message || e?.error || "Lưu thất bại");
+      setErr(`Chưa lưu được nguồn video. ${errorText(e, "")}`);
     }
     return undefined;
   };
 
-  const onDelete = async () => {
-    if (!confirmDel) return;
+  const onDelete = async (s) => {
+    const ok = await confirmDialog({
+      title: "Xoá nguồn video?",
+      text: `"${s.label}" sẽ mất khỏi thư viện và không khôi phục được. Nếu chỉ muốn tạm ẩn, hãy tắt nguồn.`,
+      confirm: "Xoá nguồn",
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await deleteSource(confirmDel._id).unwrap();
-      setConfirmDel(null);
+      await deleteSource(s._id).unwrap();
+      setTicked((ids) => ids.filter((id) => id !== s._id));
+      toast.success("Đã xoá nguồn video");
       refetch();
     } catch (e) {
-      setErr(e?.data?.message || "Xoá thất bại");
-      setConfirmDel(null);
+      toast.error(errorText(e, "Chưa xoá được nguồn video"));
     }
   };
 
-  const runTest = async (ids) => {
-    const list = ids && ids.length ? ids : selected;
+  const runTest = async (list) => {
     if (!list.length) return;
-    // Xoá kết quả cũ của các id sắp test để hiện spinner.
-    setResults((r) => {
-      const next = { ...r };
-      list.forEach((id) => delete next[id]);
-      return next;
-    });
+    setTestingIds((ids) => [...ids, ...list]);
     try {
       const res = await testSources({ ids: list }).unwrap();
       const map = {};
@@ -229,14 +274,16 @@ export default function RtspSourcesPage() {
       });
       setResults((r) => ({ ...r, ...map }));
     } catch (e) {
-      setErr(e?.data?.message || "Test thất bại");
+      toast.error(errorText(e, "Chưa thử được kết nối"));
+    } finally {
+      setTestingIds((ids) => ids.filter((id) => !list.includes(id)));
     }
   };
 
   const applyBulk = async () => {
     setBulkErr("");
     if (!bulk.user.trim() && !bulk.pass && !bulk.ip.trim() && !bulk.port.trim()) {
-      return setBulkErr("Nhập ít nhất 1 trong: user / pass / ip / port");
+      return setBulkErr("Nhập ít nhất một trong bốn ô.");
     }
     try {
       const res = await bulkCreds({
@@ -247,407 +294,357 @@ export default function RtspSourcesPage() {
         port: bulk.port,
       }).unwrap();
       setBulkOpen(false);
-      setBulk({ user: "", pass: "", ip: "", port: "" });
+      setBulk(EMPTY_BULK);
       refetch();
-      // Test lại ngay các nguồn vừa đổi để xác nhận.
-      runTest(selected);
-      setErr(`Đã đổi thông tin ${res?.count ?? selected.length} nguồn.`);
+      toast.success(`Đã đổi ${res?.count ?? selected.length} nguồn, đang thử lại kết nối`);
+      runTest(selected); // thử lại ngay các nguồn vừa đổi để xác nhận
     } catch (e) {
-      setBulkErr(e?.data?.message || "Đổi thông tin thất bại");
+      setBulkErr(`Chưa đổi được thông tin. ${errorText(e, "")}`);
     }
     return undefined;
   };
 
-  // Bật/tắt hàng loạt nguồn đã tick (nguồn tắt bị ẩn khỏi danh sách chọn khi live).
-  const applyDisabled = async (disabled) => {
-    if (!selected.length) return;
+  // Nguồn tắt bị ẩn khỏi danh sách chọn khi phát trực tiếp
+  const applyDisabled = async (ids, disabled) => {
+    if (!ids.length) return;
+    if (disabled && ids.length > 1) {
+      const ok = await confirmDialog({
+        title: `Tắt ${ids.length} nguồn video?`,
+        text: "Các nguồn này không còn trong danh sách chọn khi bắt đầu phát. Có thể bật lại bất cứ lúc nào.",
+        items: sources.filter((s) => ids.includes(s._id)).map((s) => s.label),
+        confirm: "Tắt nguồn",
+      });
+      if (!ok) return;
+    }
     try {
-      const res = await bulkDisable({ ids: selected, disabled }).unwrap();
+      const res = await bulkDisable({ ids, disabled }).unwrap();
       refetch();
-      setErr(`Đã ${disabled ? "tắt" : "bật"} ${res?.count ?? selected.length} nguồn.`);
+      toast.success(`Đã ${disabled ? "tắt" : "bật"} ${res?.count ?? ids.length} nguồn`);
     } catch (e) {
-      setErr(e?.data?.message || (disabled ? "Tắt nguồn thất bại" : "Bật nguồn thất bại"));
+      toast.error(errorText(e, disabled ? "Chưa tắt được nguồn" : "Chưa bật được nguồn"));
     }
   };
 
-  const renderResult = (id) => {
-    if (testing && selectedSet.has(id) && !results[id]) {
-      return <CircularProgress size={16} color="info" />;
-    }
-    const r = results[id];
-    if (!r) return <Typography variant="caption" sx={{ opacity: 0.5 }}>—</Typography>;
-    if (r.ok) {
-      const info = r.info || {};
-      const dim = info.width && info.height ? `${info.width}×${info.height}` : "";
-      const label = [info.codec, dim, info.fps ? `${info.fps}fps` : ""].filter(Boolean).join(" · ") || "OK";
-      return (
-        <Tooltip title={`Kết nối OK · ${r.ms}ms`}>
-          <Chip
-            size="small"
-            color="success"
-            icon={<CheckCircleIcon />}
-            label={label}
-            sx={{ maxWidth: 220 }}
-          />
-        </Tooltip>
-      );
-    }
-    return (
-      <Tooltip title={r.error || "Lỗi"}>
-        <Chip size="small" color="error" icon={<ErrorIcon />} label="Không kết nối" />
-      </Tooltip>
+  const addButton = (
+    <Button variant="contained" startIcon={<Icon>add</Icon>} onClick={openAdd}>
+      Thêm nguồn
+    </Button>
+  );
+
+  let body;
+  if (error) {
+    body = (
+      <div className="kit-card-body">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetch}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được danh sách nguồn video. {errorText(error, "")}
+        </Alert>
+      </div>
     );
-  };
+  } else if (isLoading) {
+    body = (
+      <div className="kit-card-body" aria-busy="true">
+        <Skeleton height={48} />
+        <Skeleton height={48} />
+        <Skeleton height={48} />
+      </div>
+    );
+  } else if (!sources.length) {
+    body = (
+      <Empty
+        icon="videocam"
+        title="Chưa có nguồn video nào"
+        text="Lưu đường dẫn camera một lần, sau đó chọn theo tên mỗi khi phát trực tiếp."
+      />
+    );
+  } else if (!groups.length) {
+    body = (
+      <Empty
+        icon="search_off"
+        title="Không có nguồn phù hợp"
+        text="Thử từ khoá hoặc bộ lọc khác."
+      />
+    );
+  } else {
+    body = groups.map((g) => {
+      const ids = g.items.map((it) => it.source._id);
+      const picked = ids.filter((id) => selectedSet.has(id)).length;
+      return (
+        <div key={g.venue}>
+          <label className="al-group">
+            <input
+              type="checkbox"
+              checked={picked === ids.length}
+              ref={(el) => {
+                if (el) el.indeterminate = picked > 0 && picked < ids.length;
+              }}
+              onChange={() => toggleMany(ids)}
+            />
+            {g.venue}
+            <span>{ids.length} nguồn</span>
+          </label>
+          <ul className="kit-list">
+            {g.items.map(({ source: s }) => (
+              <li key={s._id} className="kit-item al-src" data-off={s.disabled ? "" : undefined}>
+                <label className="al-pick">
+                  <input
+                    type="checkbox"
+                    aria-label={`Chọn ${s.label}`}
+                    checked={selectedSet.has(s._id)}
+                    onChange={() => toggleOne(s._id)}
+                  />
+                </label>
+                <div>
+                  <div className="kit-row">
+                    <span className="kit-item-name">{s.label}</span>
+                    {s.disabled ? <Tag>Đã tắt</Tag> : null}
+                  </div>
+                  <div className="al-code">{maskUrl(s.url)}</div>
+                  <div className="kit-sub">
+                    Truyền {TRANSPORTS.find((t) => t.value === s.transport)?.label || s.transport}
+                    {" · "}
+                    {layoutText(s.layout)}
+                  </div>
+                  {s.note ? <div className="kit-sub">Ghi chú: {s.note}</div> : null}
+                </div>
+                <div>
+                  <TestResult result={results[s._id]} testing={testingIds.includes(s._id)} />
+                </div>
+                <MoreMenu
+                  items={[
+                    {
+                      label: "Thử kết nối",
+                      icon: "network_check",
+                      onClick: () => runTest([s._id]),
+                      disabled: testingIds.includes(s._id),
+                    },
+                    { label: "Sửa", icon: "edit", onClick: () => openEdit(s) },
+                    {
+                      label: s.disabled ? "Bật nguồn" : "Tắt nguồn",
+                      icon: s.disabled ? "toggle_on" : "toggle_off",
+                      onClick: () => applyDisabled([s._id], !s.disabled),
+                    },
+                    "-",
+                    { label: "Xoá", icon: "delete", danger: true, onClick: () => onDelete(s) },
+                  ]}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    });
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Card sx={{ p: { xs: 2, md: 2.5 } }}>
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", sm: "center" }}
-            spacing={1.5}
-            mb={2}
-          >
-            <Box>
-              <MDTypography variant="h5" fontWeight="bold">
-                Nguồn video đã lưu
-              </MDTypography>
-              <MDTypography variant="button" color="text">
-                Thư viện link RTSP / HLS / RTMP có tên để chọn nhanh khi bắt đầu Auto-Live.
-              </MDTypography>
-            </Box>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {selected.length > 0 && (
-                <>
-                  <Button
-                    variant="outlined"
-                    color="info"
-                    startIcon={testing ? <CircularProgress size={16} color="inherit" /> : <NetworkCheckIcon />}
-                    onClick={() => runTest(selected)}
-                    disabled={testing}
-                  >
-                    Test kết nối ({selected.length})
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="warning"
-                    startIcon={<KeyIcon />}
-                    onClick={() => {
-                      setBulkErr("");
-                      setBulkOpen(true);
-                    }}
-                  >
-                    Đổi user/pass/ip/port ({selected.length})
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="success"
-                    startIcon={<ToggleOnIcon />}
-                    onClick={() => applyDisabled(false)}
-                    disabled={toggling}
-                  >
-                    Bật ({selected.length})
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    color="error"
-                    startIcon={<ToggleOffIcon />}
-                    onClick={() => applyDisabled(true)}
-                    disabled={toggling}
-                  >
-                    Tắt ({selected.length})
-                  </Button>
-                </>
-              )}
-              <Tooltip title="Tải lại">
-                <span>
-                  <IconButton onClick={refetch} disabled={isFetching}>
-                    <RefreshIcon />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              <Button variant="contained" color="info" startIcon={<AddIcon />} onClick={openAdd}>
-                Thêm nguồn
+      <PageTop
+        desc="Đường dẫn camera có đặt tên, để chọn nhanh khi bắt đầu phát trực tiếp theo sân."
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={refetch}
+              disabled={isFetching}
+            >
+              Tải lại
+            </Button>
+            {addButton}
+          </>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar
+          onClear={
+            q || state
+              ? () => {
+                  setQ("");
+                  setState("");
+                }
+              : undefined
+          }
+        >
+          <SearchBox value={q} onChange={setQ} placeholder="Tìm theo tên, ghi chú, địa chỉ" />
+          <Pick label="Trạng thái" value={state} onChange={setState} options={ON_OFF} />
+        </FilterBar>
+        {selected.length ? (
+          <div className="al-bulk" role="region" aria-label="Thao tác với nguồn đã chọn">
+            <span>Đã chọn {selected.length} nguồn</span>
+            <div className="kit-row">
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => runTest(selected)}
+                disabled={testing}
+              >
+                {testing ? "Đang thử" : "Thử kết nối"}
               </Button>
-            </Stack>
-          </Stack>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => {
+                  setBulkErr("");
+                  setBulkOpen(true);
+                }}
+              >
+                Đổi mật khẩu, địa chỉ
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={toggling}
+                onClick={() => applyDisabled(selected, false)}
+              >
+                Bật
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={toggling}
+                onClick={() => applyDisabled(selected, true)}
+              >
+                Tắt
+              </Button>
+              <Button size="small" color="inherit" onClick={() => setTicked([])}>
+                Bỏ chọn
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <Section
+          flush
+          title={sources.length ? `${visibleIds.length} nguồn video` : "Nguồn video"}
+          actions={
+            visibleIds.length && !allChecked ? (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => setTicked(visibleIds)}
+              >
+                Chọn tất cả
+              </Button>
+            ) : null
+          }
+        >
+          {body}
+        </Section>
+      </div>
+      <Footer />
 
-          {isLoading ? (
-            <MDBox display="flex" justifyContent="center" py={5}>
-              <CircularProgress color="info" />
-            </MDBox>
-          ) : rows.length === 0 ? (
-            <MDBox textAlign="center" py={6} sx={{ color: "var(--dp-sub)" }}>
-              <VideocamIcon sx={{ fontSize: 48, opacity: 0.5 }} />
-              <MDTypography variant="body2" color="text" mt={1}>
-                Chưa có nguồn video nào. Bấm “Thêm nguồn” để lưu link dùng lại.
-              </MDTypography>
-            </MDBox>
-          ) : (
-            <TableContainer>
-              <Table>
-                <TableHead sx={{ display: "table-header-group" }}>
-                  <TableRow>
-                    <TableCell padding="checkbox">
-                      <Checkbox
-                        color="info"
-                        checked={allChecked}
-                        indeterminate={someChecked}
-                        onChange={toggleAll}
-                      />
-                    </TableCell>
-                    <TableCell>Tên gợi nhớ</TableCell>
-                    <TableCell>Link nguồn</TableCell>
-                    <TableCell>Transport</TableCell>
-                    <TableCell>Kết nối</TableCell>
-                    <TableCell>Overlay</TableCell>
-                    <TableCell>Ghi chú</TableCell>
-                    <TableCell align="right">Thao tác</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {groups.map((g) => {
-                    const groupIds = g.items.map((it) => it.source._id);
-                    const groupChecked = groupIds.every((id) => selectedSet.has(id));
-                    const groupSome = !groupChecked && groupIds.some((id) => selectedSet.has(id));
-                    return [
-                      <TableRow key={`venue-${g.venue}`}>
-                        <TableCell padding="checkbox">
-                          <Checkbox
-                            color="info"
-                            checked={groupChecked}
-                            indeterminate={groupSome}
-                            onChange={() => toggleGroup(groupIds)}
-                          />
-                        </TableCell>
-                        <TableCell colSpan={7}>
-                          <MDTypography variant="button" fontWeight="bold">
-                            {g.venue}
-                          </MDTypography>
-                          <Typography
-                            component="span"
-                            variant="caption"
-                            sx={{ ml: 1, color: "var(--dp-sub)" }}
-                          >
-                            {g.items.length} nguồn
-                          </Typography>
-                        </TableCell>
-                      </TableRow>,
-                      ...g.items.map(({ source: s }) => (
-                        <TableRow
-                          key={s._id}
-                          hover
-                          selected={selectedSet.has(s._id)}
-                          sx={s.disabled ? { opacity: 0.5 } : undefined}
-                        >
-                          <TableCell padding="checkbox">
-                            <Checkbox
-                              color="info"
-                              checked={selectedSet.has(s._id)}
-                              onChange={() => toggleOne(s._id)}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <MDTypography variant="button" fontWeight="medium">
-                              {s.label}
-                            </MDTypography>
-                            {s.disabled ? (
-                              <Chip size="small" label="Đã tắt" color="error" variant="outlined" sx={{ ml: 1 }} />
-                            ) : null}
-                          </TableCell>
-                          <TableCell sx={{ maxWidth: 320 }}>
-                            <Typography
-                              variant="caption"
-                              sx={{
-                                fontFamily: "monospace",
-                                wordBreak: "break-all",
-                                color: "var(--dp-sub)",
-                              }}
-                            >
-                              {s.url}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Chip size="small" label={s.transport} variant="outlined" color="info" />
-                          </TableCell>
-                          <TableCell>{renderResult(s._id)}</TableCell>
-                          <TableCell>
-                            <Typography variant="caption" sx={{ color: "var(--dp-sub)" }}>
-                              {cornerLabel(s.layout?.scoreboard)} · {cornerLabel(s.layout?.brand)} ·{" "}
-                              {cornerLabel(s.layout?.sponsor)}
-                            </Typography>
-                          </TableCell>
-                          <TableCell sx={{ maxWidth: 200 }}>
-                            <Typography variant="caption" sx={{ color: "var(--dp-sub)" }}>
-                              {s.note || "—"}
-                            </Typography>
-                          </TableCell>
-                          <TableCell align="right">
-                            <Tooltip title="Test kết nối">
-                              <IconButton size="small" color="info" onClick={() => runTest([s._id])}>
-                                <NetworkCheckIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                            <Tooltip title="Sửa">
-                              <IconButton size="small" color="info" onClick={() => openEdit(s)}>
-                                <EditIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                            <Tooltip title="Xoá">
-                              <IconButton size="small" color="error" onClick={() => setConfirmDel(s)}>
-                                <DeleteIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                          </TableCell>
-                        </TableRow>
-                      )),
-                    ];
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-
-          {err ? (
-            <Typography variant="caption" sx={{ color: "var(--dp-text)", mt: 1, display: "block" }}>
-              {err}
-            </Typography>
-          ) : null}
-        </Card>
-      </MDBox>
-
-      {/* Dialog thêm / sửa */}
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editingId ? "Sửa nguồn video" : "Thêm nguồn video"}</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={2} mt={0.5}>
+        <DialogContent>
+          <div className="al-form">
             <TextField
-              label="Tên gợi nhớ"
+              size="small"
+              fullWidth
+              label="Tên nguồn"
               value={form.label}
-              onChange={setField("label")}
-              fullWidth
-              placeholder="VD: Sân 1 — Camera trước"
+              onChange={(e) => setF({ label: e.target.value })}
+              placeholder="Lã Vọng - Sân 1"
+              helperText='Đặt theo mẫu "Cụm sân - Tên sân" để tự xếp vào đúng nhóm.'
             />
-            <TextField
-              label="Link nguồn (RTSP / HLS / RTMP)"
+            <SecretInput
+              key={editingId || "new"}
+              label="Đường dẫn video"
               value={form.url}
-              onChange={setField("url")}
-              fullWidth
+              onChange={(url) => setF({ url })}
+              plain={!hasSecret(form.url)}
               placeholder="rtsp://… hoặc https://…/index.m3u8"
+              hint="Nhận RTSP, HLS và RTMP. Đường dẫn có mật khẩu sẽ được che."
             />
-            <TextField select label="Transport" value={form.transport} onChange={setField("transport")} fullWidth>
-              {TRANSPORTS.map((t) => (
-                <MenuItem key={t.value} value={t.value}>
-                  {t.label}
-                </MenuItem>
-              ))}
-            </TextField>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <TextField select label="Bảng điểm" value={form.scoreboard} onChange={setField("scoreboard")} fullWidth>
-                {CORNERS.map((c) => (
-                  <MenuItem key={c.value} value={c.value}>
-                    {c.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField select label="Logo PickleTour" value={form.brand} onChange={setField("brand")} fullWidth>
-                {CORNERS.map((c) => (
-                  <MenuItem key={c.value} value={c.value}>
-                    {c.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField select label="Tài trợ" value={form.sponsor} onChange={setField("sponsor")} fullWidth>
-                {CORNERS.map((c) => (
-                  <MenuItem key={c.value} value={c.value}>
-                    {c.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Stack>
+            <Choice
+              label="Cách truyền RTSP"
+              value={form.transport}
+              onChange={(transport) => setF({ transport })}
+              options={TRANSPORTS}
+              hint='Đổi sang UDP khi đầu thu báo lỗi "461 Unsupported Transport".'
+            />
+            <h6>Vị trí chữ và logo trên hình</h6>
+            <LayoutPicker layout={form.layout} onChange={(layout) => setF({ layout })} />
             <TextField
-              label="Ghi chú"
-              value={form.note}
-              onChange={setField("note")}
+              size="small"
               fullWidth
               multiline
               minRows={2}
+              label="Ghi chú"
+              value={form.note}
+              onChange={(e) => setF({ note: e.target.value })}
             />
-            {err ? (
-              <Typography variant="caption" color="error">
-                {err}
-              </Typography>
-            ) : null}
-          </Stack>
+          </div>
         </DialogContent>
+        {err ? (
+          <Alert severity="error" sx={{ mx: 2.5, mb: 1.5 }}>
+            {err}
+          </Alert>
+        ) : null}
         <DialogActions>
-          <Button onClick={() => setDialogOpen(false)} color="secondary">
+          <Button variant="outlined" color="inherit" onClick={() => setDialogOpen(false)}>
             Huỷ
           </Button>
-          <Button onClick={onSave} variant="contained" color="info" disabled={saving}>
-            {saving ? "Đang lưu…" : "Lưu"}
+          <Button variant="contained" onClick={onSave} disabled={saving}>
+            {saving ? "Đang lưu" : "Lưu nguồn"}
           </Button>
         </DialogActions>
       </Dialog>
 
-      {/* Đổi user/pass/ip/port hàng loạt */}
       <Dialog open={bulkOpen} onClose={() => setBulkOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Đổi user / pass / ip / port ({selected.length} nguồn)</DialogTitle>
-        <DialogContent dividers>
-          <Typography variant="body2" sx={{ mb: 2, color: "var(--dp-sub)" }}>
-            Áp dụng cho {selected.length} nguồn đã chọn, chỉ đổi 4 thông tin dưới — giữ nguyên
-            channel / path. Field để trống = giữ giá trị cũ của từng nguồn. Mật khẩu có ký tự đặc
-            biệt (@, :, …) sẽ được tự mã hoá trong link RTSP.
-          </Typography>
-          <Stack spacing={2}>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <TextField label="User" value={bulk.user} onChange={setBulkField("user")} fullWidth placeholder="admin" />
-              <TextField
-                label="Password"
-                value={bulk.pass}
-                onChange={setBulkField("pass")}
-                fullWidth
-                placeholder="có @ cũng được"
-              />
-            </Stack>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <TextField label="IP / Host" value={bulk.ip} onChange={setBulkField("ip")} fullWidth placeholder="192.168.1.10" />
-              <TextField label="Port" value={bulk.port} onChange={setBulkField("port")} fullWidth placeholder="554" />
-            </Stack>
-            {bulkErr ? (
-              <Typography variant="caption" color="error">
-                {bulkErr}
-              </Typography>
-            ) : null}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setBulkOpen(false)} color="secondary">
-            Huỷ
-          </Button>
-          <Button onClick={applyBulk} variant="contained" color="warning" disabled={bulkSaving}>
-            {bulkSaving ? "Đang đổi…" : "Đổi & kiểm tra lại"}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Xác nhận xoá */}
-      <Dialog open={Boolean(confirmDel)} onClose={() => setConfirmDel(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>Xoá nguồn video?</DialogTitle>
+        <DialogTitle>Đổi mật khẩu, địa chỉ của {selected.length} nguồn</DialogTitle>
         <DialogContent>
-          <Typography variant="body2">
-            Xoá “{confirmDel?.label}”? Thao tác không thể hoàn tác.
-          </Typography>
+          <div className="al-form">
+            <p className="kit-sub" style={{ margin: 0 }}>
+              Ô nào để trống thì từng nguồn giữ giá trị cũ. Kênh và phần còn lại của đường dẫn không
+              đổi. Mật khẩu có ký tự đặc biệt (@, :) được tự mã hoá.
+            </p>
+            <div className="al-two">
+              <TextField
+                size="small"
+                fullWidth
+                label="Tài khoản"
+                placeholder="admin"
+                value={bulk.user}
+                onChange={(e) => setB({ user: e.target.value })}
+              />
+              <SecretInput label="Mật khẩu" value={bulk.pass} onChange={(pass) => setB({ pass })} />
+              <TextField
+                size="small"
+                fullWidth
+                label="Địa chỉ camera hoặc đầu thu"
+                placeholder="192.168.1.10"
+                value={bulk.ip}
+                onChange={(e) => setB({ ip: e.target.value })}
+              />
+              <TextField
+                size="small"
+                fullWidth
+                label="Cổng"
+                placeholder="554"
+                value={bulk.port}
+                onChange={(e) => setB({ port: e.target.value })}
+              />
+            </div>
+            {bulkErr ? <Alert severity="error">{bulkErr}</Alert> : null}
+          </div>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmDel(null)} color="secondary">
+          <Button variant="outlined" color="inherit" onClick={() => setBulkOpen(false)}>
             Huỷ
           </Button>
-          <Button onClick={onDelete} variant="contained" color="error">
-            Xoá
+          <Button variant="contained" onClick={applyBulk} disabled={bulkSaving}>
+            {bulkSaving ? "Đang đổi" : "Đổi và thử lại kết nối"}
           </Button>
         </DialogActions>
       </Dialog>

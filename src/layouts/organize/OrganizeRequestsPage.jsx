@@ -1,139 +1,255 @@
-// layouts/organize/OrganizeRequestsPage.jsx — "Yêu cầu tổ chức giải": người dùng gửi từ nút "Tổ chức giải" (web + app).
-// Admin gọi lại, cập nhật trạng thái (người gửi nhận thông báo) và ghi chú.
-import React from "react";
-import PropTypes from "prop-types";
-import { Box, Button, Chip, CircularProgress, Paper, Stack, TextField, Typography } from "dreamspos/ui";
-import PhoneIcon from "@mui/icons-material/Phone";
-import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
+// Yêu cầu tổ chức giải: người dùng gửi từ nút "Tổ chức giải" trên web và ứng dụng. Quản trị viên gọi
+// lại, chuyển trạng thái (người gửi nhận thông báo) và ghi chú nội bộ.
+/* eslint-disable react/prop-types */
+import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 
+import { Alert, Button, LinearProgress } from "dreamspos/ui";
+import {
+  confirmDialog,
+  Empty,
+  FilterBar,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+  MoreMenu,
+  PageTop,
+  promptDialog,
+  SearchBox,
+  Section,
+  Segments,
+  StatusTag,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import { useGetOrganizeRequestsQuery, useUpdateOrganizeRequestMutation } from "slices/organizeAdminApiSlice";
+import Footer from "examples/Footer";
+import {
+  useGetOrganizeRequestsQuery,
+  useUpdateOrganizeRequestMutation,
+} from "slices/organizeAdminApiSlice";
+import "./organizeRequests.css";
 
 const STATUS = {
-  new: { label: "Chờ liên hệ", color: "warning" },
-  contacted: { label: "Đã liên hệ", color: "info" },
-  organizing: { label: "Đang tổ chức", color: "primary" },
-  done: { label: "Hoàn tất", color: "success" },
-  cancelled: { label: "Đã huỷ", color: "default" },
+  new: { label: "Chờ liên hệ", tone: "warn", icon: "schedule" },
+  contacted: { label: "Đã liên hệ", tone: "info", icon: "call" },
+  organizing: { label: "Đang tổ chức", tone: "purple", icon: "emoji_events" },
+  done: { label: "Hoàn tất", tone: "good", icon: "check_circle" },
+  cancelled: { label: "Đã huỷ", tone: "default", icon: "cancel" },
 };
-const fmt = (d) => (d ? new Date(d).toLocaleString("vi-VN") : "");
+// Bước kế tiếp thường gặp, đặt thành nút; các trạng thái khác nằm trong menu ba chấm
+const NEXT = {
+  new: ["contacted", "Đánh dấu đã liên hệ"],
+  contacted: ["organizing", "Bắt đầu tổ chức"],
+  organizing: ["done", "Đánh dấu hoàn tất"],
+};
 
-function RequestCard({ r }) {
+function RequestRow({ r }) {
   const [update, { isLoading }] = useUpdateOrganizeRequestMutation();
-  const [note, setNote] = React.useState(r.adminNote || "");
-  React.useEffect(() => setNote(r.adminNote || ""), [r.adminNote]);
   const save = async (body, ok) => {
     try {
       await update({ id: r._id, ...body }).unwrap();
-      if (ok) toast.success(ok);
+      toast.success(ok);
     } catch (e) {
-      toast.error(e?.data?.message || "Không cập nhật được");
+      toast.error(e?.data?.message || "Không lưu được thay đổi. Thử lại sau ít phút.");
     }
   };
-  const st = STATUS[r.status] || STATUS.new;
+  const moveTo = async (status) => {
+    const { label } = STATUS[status];
+    const ok = await confirmDialog({
+      title: `Chuyển sang “${label}”?`,
+      text: `Người gửi yêu cầu “${r.name}” sẽ nhận được thông báo.`,
+      confirm: `Chuyển sang ${label.toLowerCase()}`,
+      danger: status === "cancelled",
+    });
+    if (ok) save({ status }, `Đã chuyển sang “${label}” và báo người gửi.`);
+  };
+  const editNote = async () => {
+    const note = await promptDialog({
+      title: "Ghi chú nội bộ",
+      text: `Yêu cầu ${r.code}. Chỉ quản trị viên thấy ghi chú này.`,
+      label: "Ghi chú",
+      value: r.adminNote || "",
+      multiline: true,
+    });
+    if (note !== null) save({ adminNote: note }, "Đã lưu ghi chú.");
+  };
+  const next = NEXT[r.status];
+  const sender = r.user?.name
+    ? [`${r.user.name}${r.user.nickname ? ` (${r.user.nickname})` : ""}`, r.user.phone]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, borderLeft: "5px solid", borderLeftColor: r.status === "new" ? "warning.main" : "divider" }}>
-      <Stack direction={{ xs: "column", md: "row" }} spacing={1} justifyContent="space-between" alignItems={{ md: "center" }}>
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Typography fontWeight={900}>{r.code}</Typography>
-          <Chip size="small" color={st.color} label={st.label} />
-          <Typography variant="caption" color="text.secondary">
-            {fmt(r.createdAt)}
-          </Typography>
-        </Stack>
-        <Button size="small" variant="contained" startIcon={<PhoneIcon />} href={`tel:${r.phone}`} sx={{ color: "#fff !important" }}>
-          {r.contactName ? `${r.contactName} · ` : ""}
-          {r.phone}
-        </Button>
-      </Stack>
-      <Typography variant="h6" fontWeight={800} sx={{ mt: 1 }}>
-        {r.name}
-      </Typography>
-      <Typography variant="body2">📍 {r.location}</Typography>
-      {r.timeText ? <Typography variant="body2">🗓 {r.timeText}</Typography> : null}
-      <Stack direction="row" spacing={0.75} sx={{ mt: 0.75 }} flexWrap="wrap" useFlexGap>
-        {(r.events || []).map((e) => (
-          <Chip key={e} size="small" variant="outlined" label={e} />
-        ))}
-        {r.teams ? <Chip size="small" label={`${r.teams} đội dự kiến`} /> : null}
-      </Stack>
-      {r.note ? (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1, whiteSpace: "pre-wrap" }}>
-          Ghi chú: {r.note}
-        </Typography>
-      ) : null}
-      {r.user?.name ? (
-        <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-          Tài khoản gửi: {r.user.name}
-          {r.user.nickname ? ` (${r.user.nickname})` : ""}
-          {r.user.phone ? ` · ${r.user.phone}` : ""}
-        </Typography>
-      ) : null}
-      <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
-        {Object.entries(STATUS)
-          .filter(([k]) => k !== r.status)
-          .map(([k, v]) => (
-            <Button key={k} size="small" variant="outlined" disabled={isLoading} onClick={() => save({ status: k }, `Đã chuyển sang "${v.label}" và báo người gửi`)}>
-              {v.label}
-            </Button>
-          ))}
-      </Stack>
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mt: 1.5 }}>
-        <TextField size="small" fullWidth label="Ghi chú nội bộ (chỉ admin thấy)" value={note} onChange={(e) => setNote(e.target.value)} />
-        <Button variant="outlined" disabled={isLoading} onClick={() => save({ adminNote: note }, "Đã lưu ghi chú")}>
-          Lưu
-        </Button>
-      </Stack>
-    </Paper>
+    <li className="kit-item or-item">
+      <div className="or-body">
+        <div className="or-line">
+          <span className="kit-item-name">{r.name}</span>
+          <StatusTag map={STATUS} value={r.status || "new"} />
+        </div>
+        <span>{[r.location, r.timeText].filter(Boolean).join(" · ")}</span>
+        <span className="kit-sub">
+          {[(r.events || []).join(", "), r.teams ? `dự kiến ${fmtNumber(r.teams)} đội` : ""]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        {r.note ? (
+          <p className="or-note">
+            <b>Người gửi ghi</b>
+            {r.note}
+          </p>
+        ) : null}
+        <span className="kit-sub" title={fmtDateTime(r.createdAt)}>
+          {`Mã ${r.code} · gửi ${fmtRelative(r.createdAt)}`}
+        </span>
+      </div>
+      <div className="or-body">
+        <strong>{r.contactName || "Không ghi tên liên hệ"}</strong>
+        {r.phone ? <a className="or-tel" href={`tel:${r.phone}`}>{r.phone}</a> : null}
+        {sender ? <span className="kit-sub">Tài khoản gửi: {sender}</span> : null}
+        {r.adminNote ? (
+          <p className="or-note">
+            <b>Ghi chú nội bộ</b>
+            {r.adminNote}
+          </p>
+        ) : null}
+        <button type="button" className="kit-link" disabled={isLoading} onClick={editNote}>
+          {r.adminNote ? "Sửa ghi chú" : "Thêm ghi chú nội bộ"}
+        </button>
+      </div>
+      <div className="or-do">
+        {next ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={isLoading}
+            onClick={() => moveTo(next[0])}
+          >
+            {next[1]}
+          </Button>
+        ) : null}
+        <MoreMenu
+          label="Chuyển trạng thái khác"
+          items={[
+            r.phone && {
+              label: `Gọi ${r.phone}`,
+              icon: "call",
+              onClick: () => {
+                window.location.href = `tel:${r.phone}`;
+              },
+            },
+            "-",
+            ...Object.entries(STATUS)
+              .filter(([k]) => k !== r.status)
+              .map(([k, v]) => ({
+                label: `Chuyển sang ${v.label.toLowerCase()}`,
+                icon: v.icon,
+                danger: k === "cancelled",
+                disabled: isLoading,
+                onClick: () => moveTo(k),
+              })),
+          ]}
+        />
+      </div>
+    </li>
   );
 }
-RequestCard.propTypes = { r: PropTypes.object.isRequired };
 
 export default function OrganizeRequestsPage() {
-  const [status, setStatus] = React.useState("");
-  const [q, setQ] = React.useState("");
-  const { data, isLoading } = useGetOrganizeRequestsQuery({ status, q }, { pollingInterval: 60000 });
+  const [status, setStatus] = useState("");
+  const [typed, setTyped] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(typed.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
+  const { data, currentData, isFetching, error, refetch } = useGetOrganizeRequestsQuery(
+    { status, q },
+    { pollingInterval: 60000 }
+  );
   const counts = data?.counts || {};
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const list = currentData?.requests || [];
+  const filtering = Boolean(status || typed);
+  const clear = () => {
+    setStatus("");
+    setTyped("");
+  };
+
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: { xs: 1, md: 3 }, maxWidth: 1100 }}>
-        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 0.5 }}>
-          <EmojiEventsIcon color="warning" />
-          <Typography variant="h4">Yêu cầu tổ chức giải</Typography>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Người dùng gửi từ nút &quot;Tổ chức giải&quot; ở trang Giải đấu (web + app). Gọi lại theo SĐT, rồi cập nhật trạng thái — người gửi nhận
-          thông báo.
-        </Typography>
-        <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} sx={{ mb: 2 }} alignItems={{ md: "center" }}>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip label={`Tất cả (${total})`} color={!status ? "primary" : "default"} onClick={() => setStatus("")} />
-            {Object.entries(STATUS).map(([k, v]) => (
-              <Chip key={k} label={`${v.label} (${counts[k] || 0})`} color={status === k ? "primary" : "default"} onClick={() => setStatus(k)} />
-            ))}
-          </Stack>
-          <TextField size="small" label="Tìm mã, tên giải, SĐT…" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240 }} />
-        </Stack>
-        {isLoading ? (
-          <Box sx={{ py: 6, textAlign: "center" }}>
-            <CircularProgress />
-          </Box>
-        ) : (data?.requests || []).length ? (
-          <Stack spacing={1.5}>
-            {data.requests.map((r) => (
-              <RequestCard key={r._id} r={r} />
-            ))}
-          </Stack>
-        ) : (
-          <Typography color="text.secondary" sx={{ py: 4, textAlign: "center" }}>
-            Chưa có yêu cầu nào.
-          </Typography>
-        )}
-      </Box>
+      <PageTop desc="Người dùng gửi từ nút “Tổ chức giải” trên web và ứng dụng. Gọi lại cho họ rồi chuyển trạng thái, người gửi sẽ nhận được thông báo." />
+      <div className="kit-stack">
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <Segments
+            label="Trạng thái"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: "", label: "Tất cả", count: total },
+              ...Object.entries(STATUS).map(([value, v]) => ({
+                value,
+                label: v.label,
+                count: counts[value] || 0,
+              })),
+            ]}
+          />
+          <SearchBox
+            value={typed}
+            onChange={setTyped}
+            placeholder="Tìm mã, tên giải, số điện thoại"
+            onEnter={() => setQ(typed.trim())}
+          />
+        </FilterBar>
+
+        {error ? (
+          <Alert
+            severity="error"
+            action={
+              <Button size="small" color="inherit" onClick={refetch}>
+                Tải lại
+              </Button>
+            }
+          >
+            {error?.data?.message || "Không tải được danh sách yêu cầu."}
+          </Alert>
+        ) : null}
+
+        {!error || list.length ? (
+          <Section flush className="or-card">
+            {isFetching && !currentData ? <LinearProgress /> : null}
+            {list.length ? (
+              <ul className="kit-list">
+                {list.map((r) => (
+                  <RequestRow key={r._id} r={r} />
+                ))}
+              </ul>
+            ) : null}
+            {currentData && !list.length ? (
+              <Empty
+                icon={filtering ? "search_off" : "inbox"}
+                title={filtering ? "Không có yêu cầu nào khớp" : "Chưa có yêu cầu nào"}
+                text={
+                  filtering
+                    ? "Thử đổi trạng thái hoặc xoá chữ đang tìm."
+                    : "Khi có người bấm “Tổ chức giải”, yêu cầu sẽ hiện ở đây."
+                }
+                action={
+                  filtering ? (
+                    <Button variant="outlined" color="inherit" onClick={clear}>
+                      Xoá lọc
+                    </Button>
+                  ) : null
+                }
+              />
+            ) : null}
+          </Section>
+        ) : null}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

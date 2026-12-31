@@ -1,0 +1,57 @@
+/* Hộp thư: thư mục | danh sách | đọc thư. Màn hẹp: đọc thư thay chỗ danh sách. Lớp bắt đầu bằng mb- */
+.mb-card > .kit-card-flush { padding: 0; }
+.mb-grid { display: grid; grid-template-columns: 208px minmax(260px, 340px) minmax(0, 1fr); height: calc(100vh - 230px); min-height: 480px; }
+.mb-grid > * { min-width: 0; min-height: 0; overflow-y: auto; }
+.mb-side { padding: 14px 12px; border-right: 1px solid var(--dp-line); }
+.mb-side > label, .mb-side > .kit-pick { width: 100%; }
+.mb-side ul, .mb-list { list-style: none; margin: 0; padding: 0; }
+.mb-side ul { margin-top: 12px; display: grid; gap: 2px; }
+.mb-folder { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--dp-text); text-align: left; }
+.mb-folder:hover { background: var(--dp-muted-bg); }
+.mb-folder[aria-current] { background: var(--dp-muted-bg); font-weight: 700; }
+.mb-folder > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mb-folder .material-icons-round { color: var(--dp-sub); }
+html:not(#\9 ) .mb-folder .material-icons-round { font-size: 19px !important; }
+.mb-folder[aria-current] .material-icons-round { color: var(--kit-pri); }
+.mb-folder b { font-size: 13px; color: var(--kit-pri); }
+.mb-mails { display: flex; flex-direction: column; border-right: 1px solid var(--dp-line); }
+.mb-search { position: sticky; top: 0; z-index: 1; padding: 14px 14px 10px; background: var(--dp-card); }
+.mb-search > * { width: 100%; max-width: none; }
+.mb-list { flex: 1; }
+.mb-list li + li { border-top: 1px solid var(--dp-line); }
+.mb-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; padding: 11px 14px; border: 0; background: none; color: var(--dp-text); text-align: left; }
+.mb-item:hover { background: var(--dp-muted-bg); }
+.mb-item[data-on] { background: var(--dp-muted-bg); box-shadow: inset 3px 0 0 var(--dp-primary); }
+.mb-item[data-unread] :is(.mb-who, .mb-sub) { font-weight: 700; color: var(--dp-text); }
+.mb-item:focus-visible, .mb-folder:focus-visible { outline: 2px solid var(--dp-primary); outline-offset: -2px; }
+.mb-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-when { font-size: 13px; color: var(--dp-sub); font-variant-numeric: tabular-nums; }
+.mb-sub { grid-column: 1 / -1; font-size: 14px; color: var(--dp-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-sub .material-icons-round { font-size: 15px; vertical-align: -2px; margin-right: 3px; }
+.mb-pages { position: sticky; bottom: 0; display: flex; align-items: center; gap: 4px; padding: 8px 10px 8px 14px; border-top: 1px solid var(--dp-line); background: var(--dp-card); font-size: 13.5px; color: var(--dp-sub); }
+.mb-pages > span { flex: 1; }
+.mb-read { padding: 16px 20px 20px; }
+.mb-back { display: none; margin-bottom: 14px; }
+.mb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mb-subject { margin: 16px 0 12px; font-size: 19px; font-weight: 700; color: var(--dp-text); overflow-wrap: anywhere; }
+.mb-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0 0 16px; padding-bottom: 16px; border-bottom: 1px solid var(--dp-line); font-size: 14px; }
+.mb-head dt { font-weight: 400; color: var(--dp-sub); }
+.mb-head dd { margin: 0; color: var(--dp-text); overflow-wrap: anywhere; }
+.mb-files { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.mb-html { display: block; width: 100%; min-height: 50vh; border: 0; border-radius: 6px; background: #fff; }
+@media (max-width: 1150px) {
+  .mb-grid { grid-template-columns: 190px minmax(0, 1fr); }
+  .mb-pane { display: none; }
+  .mb-mails { border-right: 0; }
+  .mb-grid[data-reading] .mb-mails { display: none; }
+  .mb-grid[data-reading] .mb-pane { display: block; }
+  .mb-back { display: block; }
+}
+@media (max-width: 700px) {
+  .mb-grid { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; }
+  .mb-side { border-right: 0; border-bottom: 1px solid var(--dp-line); }
+  .mb-side ul { display: flex; overflow-x: auto; }
+  .mb-folder { width: auto; white-space: nowrap; }
+  .mb-grid[data-reading] .mb-side { display: none; }
+  .mb-read { padding: 14px 16px 16px; }
+}

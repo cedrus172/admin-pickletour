@@ -1,82 +1,56 @@
+// Máy chủ phát lại video: bật phát lại qua kho lưu trữ và quản lý các kho R2 chứa bản ghi.
+/* eslint-disable react/prop-types */
 import * as React from "react";
-import PropTypes from "prop-types";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Fab,
-  Grid,
-  Paper,
-  Snackbar,
-  Stack,
-  Switch,
   TextField,
-  Typography,
-  Zoom,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SaveIcon from "@mui/icons-material/Save";
-import AddIcon from "@mui/icons-material/Add";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import {
+  Empty,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Section,
+  Stats,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtBytes,
+  fmtDateTime,
+  fmtNumber,
+  statusOf,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useGetAdminLivePlaybackConfigQuery,
   useUpdateAdminLivePlaybackConfigMutation,
 } from "slices/adminLivePlaybackApiSlice";
+import { Health, LoadError, LoadingRows, errText } from "./liveShared";
 
-function capacityLabel(bytes) {
-  const value = Number(bytes || 0);
-  if (!Number.isFinite(value) || value <= 0) return "-";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let size = value;
-  let unit = 0;
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024;
-    unit += 1;
-  }
-  return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
-
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString("vi-VN");
-}
-
-function getHealthChipProps(runtimeTarget) {
-  const status = String(runtimeTarget?.healthStatus || "unknown").toLowerCase();
-  if (status === "alive") {
-    return {
-      label: "R2 sống",
-      color: "success",
-    };
-  }
-  if (status === "dead") {
-    return {
-      label: "R2 chết",
-      color: "error",
-    };
-  }
-  if (status === "disabled") {
-    return {
-      label: "Bỏ qua probe",
-      color: "default",
-    };
-  }
-  return {
-    label: "Chưa rõ",
-    color: "default",
-  };
-}
+const GB = 1024 ** 3;
+// Mã lỗi hay gặp của Cloudflare R2
+const STORE_ERROR = {
+  AccessDenied: "Kho từ chối khoá này.",
+  InvalidAccessKeyId: "Mã truy cập không đúng.",
+  SignatureDoesNotMatch: "Khoá bí mật không đúng.",
+  NoSuchBucket: "Không có thùng chứa tên này.",
+  ENOTFOUND: "Không tìm thấy địa chỉ kết nối.",
+};
+const HEALTH = {
+  alive: { label: "Hoạt động", tone: "good" },
+  dead: { label: "Không kết nối được", tone: "bad" },
+  disabled: { label: "Đang tắt", tone: "default" },
+  unknown: { label: "Chưa kiểm tra", tone: "warn" },
+};
 
 function normalizeStorageTargetsForForm(targets = []) {
   return (Array.isArray(targets) ? targets : []).map((target) => ({
@@ -88,6 +62,7 @@ function normalizeStorageTargetsForForm(targets = []) {
     endpoint: target.endpoint || "",
     accessKeyId: target.accessKeyId || "",
     secretAccessKey: target.secretAccessKey || "",
+    hasSecretAccessKey: Boolean(target.hasSecretAccessKey),
     bucketName: target.bucketName || "",
     capacityBytes:
       target.capacityBytes == null || Number(target.capacityBytes || 0) <= 0
@@ -141,154 +116,237 @@ function validateStorageTargetDraft(target, existingTargets = []) {
       Boolean(trimmedId) &&
       Boolean(trimmedEndpoint) &&
       Boolean(trimmedAccessKeyId) &&
-      Boolean(trimmedSecretAccessKey) &&
+      Boolean(trimmedSecretAccessKey || target?.hasSecretAccessKey) &&
       Boolean(trimmedBucketName) &&
       !idTaken,
   };
+}
+
+const toForm = (data) => ({
+  enabled: Boolean(data?.config?.enabled),
+  delaySeconds: Number(data?.config?.delaySeconds || 60),
+  manifestName: data?.config?.manifestName || "live-manifest.json",
+  globalPublicBaseUrl: data?.config?.globalPublicBaseUrl || "",
+  storageTargets: normalizeStorageTargetsForForm(data?.storageTargets),
+});
+
+/** Thêm hoặc sửa một kho. Chỉ đổi bản nháp trên trang, chưa gửi lên máy chủ. */
+function StoreDialog({ initial, others, isNew, onClose, onDone }) {
+  const [t, setT] = React.useState(initial);
+  const [gb, setGb] = React.useState(() =>
+    Number(initial.capacityBytes) > 0
+      ? String(Number((Number(initial.capacityBytes) / GB).toFixed(2)))
+      : ""
+  );
+  const [gbTouched, setGbTouched] = React.useState(false);
+  const check = validateStorageTargetDraft(t, others);
+  const field = (key, label, extra = {}) => (
+    <TextField
+      fullWidth
+      label={label}
+      value={t[key]}
+      onChange={(e) => setT((x) => ({ ...x, [key]: e.target.value }))}
+      {...extra}
+    />
+  );
+  const done = () => {
+    const clean = Object.fromEntries(
+      Object.entries(t).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v])
+    );
+    if (gbTouched) clean.capacityBytes = Number(gb) > 0 ? String(Math.round(Number(gb) * GB)) : "";
+    onDone(clean);
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md">
+      <DialogTitle>{isNew ? "Thêm kho lưu video" : `Sửa kho ${initial.label || initial.id}`}</DialogTitle>
+      <DialogContent dividers>
+        <div className="lv-form" style={{ maxWidth: "none" }}>
+          <SwitchRow
+            label="Dùng kho này"
+            hint="Tắt thì hệ thống không ghi thêm video vào kho."
+            checked={Boolean(t.enabled)}
+            onChange={(v) => setT((x) => ({ ...x, enabled: v }))}
+          />
+          <div className="lv-two">
+            {field("label", "Tên gọi", { placeholder: "Ví dụ: Kho chính" })}
+            {field("id", "Mã kho", {
+              required: true,
+              error: check.idTaken,
+              helperText: check.idTaken
+                ? "Mã này đã có, chọn mã khác."
+                : "Không trùng với kho khác. Ví dụ: r2-02",
+            })}
+            {field("bucketName", "Tên thùng chứa (bucket)", { required: true })}
+            <TextField
+              fullWidth
+              type="number"
+              label="Dung lượng (GB)"
+              value={gb}
+              onChange={(e) => {
+                setGb(e.target.value);
+                setGbTouched(true);
+              }}
+              helperText="Để trống nếu không giới hạn."
+            />
+            {field("accountName", "Tài khoản Cloudflare", { placeholder: "Để nhớ kho thuộc tài khoản nào" })}
+          </div>
+          {field("endpoint", "Địa chỉ kết nối", {
+            required: true,
+            placeholder: "https://xxx.r2.cloudflarestorage.com",
+          })}
+          <div className="lv-two">
+            {field("accessKeyId", "Mã truy cập", { required: true, autoComplete: "off" })}
+            {field("secretAccessKey", "Khoá bí mật", {
+              required: !t.hasSecretAccessKey,
+              helperText: t.hasSecretAccessKey ? "Đã có khoá. Để trống nếu không đổi." : undefined,
+              type: "password",
+              autoComplete: "new-password",
+            })}
+          </div>
+          {field("publicBaseUrl", "Địa chỉ xem công khai", {
+            placeholder: "https://pickletour.vn/cdn/r2-01",
+            helperText: "Để trống thì dùng địa chỉ chung ở phần Cài đặt phát lại.",
+          })}
+          {field("publicDevUrl", "Địa chỉ thử của Cloudflare", { placeholder: "https://pub-xxxx.r2.dev" })}
+        </div>
+      </DialogContent>
+      <DialogActions>
+        {check.canSubmit ? null : (
+          <span className="kit-sub" style={{ marginRight: "auto" }}>
+            {check.idTaken ? "Mã kho bị trùng." : "Điền đủ các ô có dấu *."}
+          </span>
+        )}
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Huỷ
+        </Button>
+        <Button variant="contained" onClick={done} disabled={!check.canSubmit}>
+          {isNew ? "Thêm vào danh sách" : "Xong"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function StoreRow({ target, runtime, fallbackUrl, onEdit, onRemove }) {
+  const name = target.label || target.id || "Kho chưa có tên";
+  let st = statusOf(HEALTH, String(runtime?.healthStatus || "unknown").toLowerCase());
+  if (!runtime) st = { label: "Chưa lưu", tone: "warn" };
+  else if (!target.enabled) st = HEALTH.disabled;
+  const url = runtime?.effectivePublicBaseUrl || target.publicBaseUrl || fallbackUrl;
+  let detail = runtime?.healthMessage || "";
+  if (!detail && runtime && !runtime.healthProbeable) detail = "Kho chưa đủ thông tin nên không kiểm tra được.";
+  return (
+    <li className="kit-item lv-job">
+      <div>
+        <div className="lv-name">{name}</div>
+        <div className="kit-sub">
+          {[
+            target.bucketName ? `thùng ${target.bucketName}` : "chưa có thùng chứa",
+            Number(target.capacityBytes) > 0 ? fmtBytes(Number(target.capacityBytes)) : "không giới hạn dung lượng",
+            target.accountName ? `tài khoản ${target.accountName}` : "",
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        </div>
+        {runtime?.healthStatus === "dead" ? (
+          <div className="lv-err">
+            {STORE_ERROR[runtime.healthErrorCode] || errText({ message: detail }) || "Không rõ lý do."} Kiểm
+            tra địa chỉ kết nối và khoá.
+          </div>
+        ) : null}
+        {runtime && target.enabled && !runtime.runtimeUsable ? (
+          <div className="lv-err">Chưa dùng được vì thiếu thông tin. Bấm Sửa để điền nốt.</div>
+        ) : null}
+      </div>
+      <div className="lv-do">
+        <Tag tone={st.tone}>{st.label}</Tag>
+        <Button size="small" variant="outlined" color="inherit" onClick={onEdit}>
+          Sửa
+        </Button>
+        <MoreMenu
+          label={`Thao tác khác với ${name}`}
+          items={[{ label: "Bỏ kho khỏi danh sách", icon: "delete", danger: true, onClick: onRemove }]}
+        />
+      </div>
+      <Fold>
+        <dl className="kit-facts">
+          {[
+            ["Mã kho", target.id],
+            ["Địa chỉ xem đang dùng", url || "Chưa có"],
+            ["Địa chỉ thử của Cloudflare", target.publicDevUrl],
+            ["Tệp danh sách mẫu", runtime?.manifestExampleUrl],
+            ["Kiểm tra lúc", runtime ? fmtDateTime(runtime.healthCheckedAt, "Chưa kiểm tra") : ""],
+            ["Thời gian trả lời", runtime?.healthLatencyMs != null ? `${runtime.healthLatencyMs} ms` : ""],
+            ["Ghi chú kiểm tra", errText({ message: detail })],
+            ["Mã lỗi", runtime?.healthErrorCode],
+          ]
+            .filter(([, v]) => v)
+            .map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd className="lv-wrapany">{v}</dd>
+              </div>
+            ))}
+        </dl>
+      </Fold>
+    </li>
+  );
 }
 
 export default function AdminLivePlaybackPage() {
   const [healthRefreshToken, setHealthRefreshToken] = React.useState(0);
   const queryArg = React.useMemo(
     () =>
-      healthRefreshToken > 0
-        ? {
-            forceHealth: true,
-            refreshToken: healthRefreshToken,
-          }
-        : undefined,
+      healthRefreshToken > 0 ? { forceHealth: true, refreshToken: healthRefreshToken } : undefined,
     [healthRefreshToken]
   );
-  const { data, isFetching } = useGetAdminLivePlaybackConfigQuery(queryArg);
+  const { data, error, isFetching, refetch } = useGetAdminLivePlaybackConfigQuery(queryArg);
   const [updateConfig, { isLoading: isSaving }] = useUpdateAdminLivePlaybackConfigMutation();
-
-  const [form, setForm] = React.useState({
-    enabled: false,
-    delaySeconds: 60,
-    manifestName: "live-manifest.json",
-    globalPublicBaseUrl: "",
-    storageTargets: [],
-  });
-  const [snack, setSnack] = React.useState({
-    open: false,
-    message: "",
-    severity: "success",
-  });
-  const [createDialog, setCreateDialog] = React.useState({
-    open: false,
-    target: createEmptyStorageTarget(),
-  });
-  const createTargetValidation = React.useMemo(
-    () => validateStorageTargetDraft(createDialog.target, form.storageTargets),
-    [createDialog.target, form.storageTargets]
-  );
-
-  const saveBtnRef = React.useRef(null);
-  const [showFab, setShowFab] = React.useState(false);
+  const [form, setForm] = React.useState(() => toForm(null));
+  const [edit, setEdit] = React.useState(null); // { index, target }
 
   React.useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setShowFab(!entry.isIntersecting);
-      },
-      { threshold: 0 }
-    );
-    if (saveBtnRef.current) {
-      observer.observe(saveBtnRef.current);
-    }
-    return () => observer.disconnect();
-  }, []);
-
-  React.useEffect(() => {
-    if (!data?.config) return;
-    setForm({
-      enabled: Boolean(data.config.enabled),
-      delaySeconds: Number(data.config.delaySeconds || 60),
-      manifestName: data.config.manifestName || "live-manifest.json",
-      globalPublicBaseUrl: data.config.globalPublicBaseUrl || "",
-      storageTargets: normalizeStorageTargetsForForm(data.storageTargets),
-    });
+    if (data?.config) setForm(toForm(data));
   }, [data]);
 
-  const onStorageTargetChange = React.useCallback((targetId, field, value) => {
-    setForm((prev) => ({
-      ...prev,
-      storageTargets: prev.storageTargets.map((target) =>
-        target.id === targetId ? { ...target, [field]: value } : target
-      ),
-    }));
-  }, []);
+  const dirty = Boolean(data?.config) && JSON.stringify(form) !== JSON.stringify(toForm(data));
+  const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
+  const setTargets = (fn) =>
+    setForm((prev) => ({ ...prev, storageTargets: fn(prev.storageTargets) }));
 
-  const handleAddTarget = React.useCallback(() => {
-    setCreateDialog({
-      open: true,
-      target: createEmptyStorageTarget(form.storageTargets),
-    });
-  }, [form.storageTargets]);
-
-  const handleCloseCreateDialog = React.useCallback(() => {
-    setCreateDialog((prev) => ({
-      ...prev,
-      open: false,
-    }));
-  }, []);
-
-  const handleCreateTargetFieldChange = React.useCallback((field, value) => {
-    setCreateDialog((prev) => ({
-      ...prev,
-      target: {
-        ...prev.target,
-        [field]: value,
-      },
-    }));
-  }, []);
-
-  const handleConfirmCreateTarget = React.useCallback(() => {
-    if (!createTargetValidation.canSubmit) {
-      setSnack({
-        open: true,
-        message: "?i?n ?? ID, endpoint, access key, secret key, bucket v? kh?ng tr?ng ID.",
-        severity: "error",
+  const recheck = async () => {
+    if (dirty) {
+      const ok = await confirmDialog({
+        title: "Bỏ các thay đổi chưa lưu?",
+        text: "Kiểm tra lại sẽ tải số liệu mới từ máy chủ và xoá những gì bạn vừa sửa trên trang này.",
+        confirm: "Bỏ thay đổi",
+        danger: true,
       });
-      return;
+      if (!ok) return;
+      setForm(toForm(data));
     }
-
-    setForm((prev) => ({
-      ...prev,
-      storageTargets: [
-        ...prev.storageTargets,
-        {
-          ...createDialog.target,
-          id: createTargetValidation.trimmedId,
-          endpoint: String(createDialog.target.endpoint || "").trim(),
-          accessKeyId: String(createDialog.target.accessKeyId || "").trim(),
-          secretAccessKey: String(createDialog.target.secretAccessKey || "").trim(),
-          bucketName: String(createDialog.target.bucketName || "").trim(),
-          label: String(createDialog.target.label || "").trim(),
-          accountName: String(createDialog.target.accountName || "").trim(),
-          publicDevUrl: String(createDialog.target.publicDevUrl || "").trim(),
-          publicBaseUrl: String(createDialog.target.publicBaseUrl || "").trim(),
-        },
-      ],
-    }));
-    setCreateDialog({
-      open: false,
-      target: createEmptyStorageTarget(form.storageTargets),
-    });
-  }, [createDialog.target, createTargetValidation, form.storageTargets]);
-
-  const handleDeleteTarget = React.useCallback((targetId) => {
-    setForm((prev) => ({
-      ...prev,
-      storageTargets: prev.storageTargets.filter((target) => target.id !== targetId),
-    }));
-  }, []);
-
-  const handleRefresh = React.useCallback(() => {
     setHealthRefreshToken(Date.now());
-  }, []);
+  };
 
-  const handleSave = React.useCallback(async () => {
+  const removeTarget = async (index) => {
+    const t = form.storageTargets[index];
+    const ok = await confirmDialog({
+      title: `Bỏ kho "${t.label || t.id}"?`,
+      text: "Video đã ghi trong kho không bị xoá, nhưng hệ thống không dùng kho này nữa. Có hiệu lực sau khi bấm Lưu thay đổi.",
+      confirm: "Bỏ kho",
+      danger: true,
+    });
+    if (ok) setTargets((list) => list.filter((_, i) => i !== index));
+  };
+
+  const doneEdit = (target) => {
+    setTargets((list) =>
+      edit.index < 0 ? [...list, target] : list.map((x, i) => (i === edit.index ? target : x))
+    );
+    setEdit(null);
+  };
+
+  const handleSave = async () => {
     try {
       await updateConfig({
         enabled: Boolean(form.enabled),
@@ -310,683 +368,234 @@ export default function AdminLivePlaybackPage() {
           publicBaseUrl: String(target.publicBaseUrl || "").trim(),
         })),
       }).unwrap();
-      setSnack({
-        open: true,
-        message: "Đã lưu cấu hình live playback và R2 recording targets.",
-        severity: "success",
-      });
-    } catch (error) {
-      setSnack({
-        open: true,
-        message: error?.data?.message || error?.message || "Lưu cấu hình thất bại",
-        severity: "error",
-      });
+      toast.success("Đã lưu cài đặt phát lại");
+    } catch (e) {
+      toast.error(errText(e, "Chưa lưu được cài đặt"));
     }
-  }, [form, updateConfig]);
+  };
+
+  const summary = data?.summary || {};
+  const dead = Number(summary.deadTargetCount || 0);
+  const usable = Number(summary.runtimeTargetCount || 0);
+  const saved = data?.storageTargets || [];
+
+  let health;
+  if (dead) {
+    health = (
+      <Health
+        tone="bad"
+        title={`${dead} kho không kết nối được`}
+        text="Xem lý do ở từng kho bên dưới, bấm Sửa để thay địa chỉ hoặc khoá, rồi lưu."
+      />
+    );
+  } else if (summary.enabled && !usable) {
+    health = (
+      <Health
+        tone="bad"
+        title="Đang bật phát lại nhưng chưa có kho nào dùng được"
+        text="Người xem sẽ không xem lại được từ kho. Thêm kho lưu video ở bên dưới."
+      />
+    );
+  } else if (!summary.enabled) {
+    health = (
+      <Health
+        tone="info"
+        title="Phát lại từ kho đang tắt"
+        text={
+          usable
+            ? "Các kho vẫn sẵn sàng. Bật ở phần Cài đặt phát lại khi cần."
+            : "Muốn dùng, hãy thêm kho lưu video rồi bật ở phần Cài đặt phát lại."
+        }
+      />
+    );
+  } else {
+    health = (
+      <Health
+        tone="good"
+        title="Phát lại từ kho đang hoạt động"
+        text={`${usable} kho dùng được, hình chậm ${summary.delaySeconds || 60} giây so với trực tiếp.`}
+      />
+    );
+  }
+
+  // Danh sách kho đang lấy từ máy chủ: cho lưu ngay để chuyển sang quản lý trên trang này
+  const fromServer = summary.storageTargetsSource === "env" && form.storageTargets.length > 0;
+  const saveBtn = (
+    <Button
+      variant="contained"
+      startIcon={<Icon>save</Icon>}
+      onClick={handleSave}
+      disabled={isSaving || !(dirty || fromServer)}
+    >
+      {isSaving ? "Đang lưu…" : "Lưu thay đổi"}
+    </Button>
+  );
+
+  let body;
+  if (error && !data) body = <LoadError error={error} what="cài đặt phát lại" onRetry={refetch} />;
+  else if (!data)
+    body = (
+      <Section flush className="tl-card">
+        <LoadingRows />
+      </Section>
+    );
+  else
+    body = (
+      <>
+        {health}
+        <Stats
+          items={[
+            { label: "Kho đã khai báo", value: fmtNumber(summary.targetCount || 0) },
+            { label: "Dùng được", value: fmtNumber(usable) },
+            {
+              label: "Đang hoạt động",
+              value: fmtNumber(summary.healthyTargetCount || 0),
+              note: `Kiểm tra lúc ${fmtDateTime(summary.healthCheckedAt)}`,
+            },
+            {
+              label: "Không kết nối được",
+              value: fmtNumber(dead),
+              tone: dead ? "bad" : undefined,
+              note: summary.unprobeableTargetCount
+                ? `${summary.unprobeableTargetCount} kho chưa kiểm tra được`
+                : undefined,
+            },
+          ]}
+        />
+        <Section
+          flush
+          title="Kho lưu video"
+          desc="Nơi chứa bản ghi các trận để người xem xem lại."
+          actions={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>add</Icon>}
+              onClick={() =>
+                setEdit({ index: -1, target: createEmptyStorageTarget(form.storageTargets) })
+              }
+            >
+              Thêm kho
+            </Button>
+          }
+        >
+          {form.storageTargets.length ? (
+            <ul className="kit-list">
+              {form.storageTargets.map((t, i) => (
+                <StoreRow
+                  // eslint-disable-next-line react/no-array-index-key
+                  key={`${t.id}-${i}`}
+                  target={t}
+                  runtime={saved.find((x) => x.id === t.id) || null}
+                  fallbackUrl={form.globalPublicBaseUrl}
+                  onEdit={() => setEdit({ index: i, target: t })}
+                  onRemove={() => removeTarget(i)}
+                />
+              ))}
+            </ul>
+          ) : (
+            <Empty
+              icon="storage"
+              title="Chưa có kho nào"
+              text={
+                saved.length
+                  ? "Nếu lưu khi danh sách trống, hệ thống quay về dùng kho khai báo sẵn trên máy chủ."
+                  : "Bấm Thêm kho để khai báo kho đầu tiên."
+              }
+            />
+          )}
+        </Section>
+        <Section title="Cài đặt phát lại">
+          <div className="lv-form">
+            <SwitchRow
+              label="Cho xem lại từ kho"
+              hint="Người xem có thêm một nguồn để xem khi nguồn chính gặp lỗi."
+              checked={Boolean(form.enabled)}
+              onChange={(v) => set({ enabled: v })}
+            />
+            <TextField
+              fullWidth
+              type="number"
+              label="Chậm hơn trực tiếp (giây)"
+              value={form.delaySeconds}
+              onChange={(e) => set({ delaySeconds: e.target.value })}
+              inputProps={{ min: 15, max: 600 }}
+              helperText="Từ 15 đến 600 giây. Càng lâu càng ít giật."
+            />
+            <TextField
+              fullWidth
+              label="Địa chỉ xem chung"
+              placeholder="https://pickletour.vn/cdn"
+              value={form.globalPublicBaseUrl}
+              onChange={(e) => set({ globalPublicBaseUrl: e.target.value })}
+              helperText="Dùng cho kho chưa có địa chỉ xem riêng."
+            />
+          </div>
+          <div className="lv-fold">
+            <Fold>
+              <div className="lv-form">
+                <TextField
+                  fullWidth
+                  label="Tên tệp danh sách"
+                  value={form.manifestName}
+                  onChange={(e) => set({ manifestName: e.target.value })}
+                  helperText="Thường là live-manifest.json. Chỉ đổi khi người lập trình yêu cầu."
+                />
+                <span className="kit-sub">
+                  {summary.storageTargetsSource && summary.storageTargetsSource !== "env"
+                    ? "Danh sách kho đang lấy từ trang này."
+                    : "Danh sách kho đang lấy từ khai báo sẵn trên máy chủ. Lưu ở đây thì hệ thống dùng danh sách trên trang này thay thế."}{" "}
+                  Bỏ hết kho rồi lưu sẽ quay về khai báo trên máy chủ.
+                </span>
+              </div>
+            </Fold>
+          </div>
+        </Section>
+      </>
+    );
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2}>
-          <Paper sx={{ p: 3 }}>
-            <Stack
-              direction={{ xs: "column", md: "row" }}
-              justifyContent="space-between"
-              spacing={2}
+      <PageTop
+        desc="Kho chứa video đã ghi và cách phát lại cho người xem. Chỉ quản trị cấp cao sửa được."
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" onClick={recheck} disabled={isFetching}>
+              {isFetching ? "Đang kiểm tra…" : "Kiểm tra lại các kho"}
+            </Button>
+            {saveBtn}
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {dirty ? (
+          <div className="lv-savebar">
+            <Alert
+              severity="warning"
+              action={
+                <Button size="small" variant="outlined" color="inherit" onClick={handleSave} disabled={isSaving}>
+                  Lưu
+                </Button>
+              }
             >
-              <Box>
-                <Typography variant="h4">Live Playback CDN</Typography>
-                <Typography variant="body2" color="text.secondary" mt={1}>
-                  Quản lý Server 2 và danh sách recording storage targets thay cho
-                  `R2_RECORDINGS_TARGETS_JSON`. Chỉ dành cho admin + super user.
-                </Typography>
-              </Box>
-              <Stack direction="row" spacing={1}>
-                <Button
-                  variant="outlined"
-                  startIcon={<RefreshIcon />}
-                  onClick={handleRefresh}
-                  disabled={isFetching}
-                >
-                  Refresh
-                </Button>
-                <Button
-                  ref={saveBtnRef}
-                  variant="contained"
-                  startIcon={<SaveIcon />}
-                  onClick={handleSave}
-                  disabled={isSaving}
-                >
-                  Lưu cấu hình
-                </Button>
-              </Stack>
-            </Stack>
-          </Paper>
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={3}>
-              <Card>
-                <CardContent>
-                  <Typography variant="overline" color="text.secondary">
-                    Multi-source
-                  </Typography>
-                  <Typography variant="h4">{data?.summary?.enabled ? "ON" : "OFF"}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <Card>
-                <CardContent>
-                  <Typography variant="overline" color="text.secondary">
-                    Delay
-                  </Typography>
-                  <Typography variant="h4">{data?.summary?.delaySeconds || 60}s</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <Card>
-                <CardContent>
-                  <Typography variant="overline" color="text.secondary">
-                    Configured Targets
-                  </Typography>
-                  <Typography variant="h4">{data?.summary?.targetCount || 0}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Source: {data?.summary?.storageTargetsSource || "env"}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <Card>
-                <CardContent>
-                  <Typography variant="overline" color="text.secondary">
-                    Runtime Targets
-                  </Typography>
-                  <Typography variant="h4">{data?.summary?.runtimeTargetCount || 0}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <Card>
-                <CardContent>
-                  <Typography variant="overline" color="text.secondary">
-                    R2 sống
-                  </Typography>
-                  <Typography variant="h4">{data?.summary?.healthyTargetCount || 0}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Checked: {formatDateTime(data?.summary?.healthCheckedAt)}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <Card>
-                <CardContent>
-                  <Typography variant="overline" color="text.secondary">
-                    R2 chết
-                  </Typography>
-                  <Typography variant="h4">{data?.summary?.deadTargetCount || 0}</Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Unprobeable: {data?.summary?.unprobeableTargetCount || 0}
-                  </Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-
-          <Paper sx={{ p: 3 }}>
-            <Stack spacing={2}>
-              <Typography variant="h6">Global Settings</Typography>
-              <FormRow
-                label="Bật multi-source playback"
-                control={
-                  <Switch
-                    checked={Boolean(form.enabled)}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, enabled: event.target.checked }))
-                    }
-                  />
-                }
-              />
-              <TextField
-                label="Delay seconds"
-                type="number"
-                value={form.delaySeconds}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, delaySeconds: event.target.value }))
-                }
-                inputProps={{ min: 15, max: 600 }}
-              />
-              <TextField
-                label="Manifest name"
-                value={form.manifestName}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, manifestName: event.target.value }))
-                }
-                helperText="Ví dụ: live-manifest.json"
-              />
-              <TextField
-                label="Global public CDN base URL"
-                value={form.globalPublicBaseUrl}
-                onChange={(event) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    globalPublicBaseUrl: event.target.value,
-                  }))
-                }
-                helperText="Fallback chung nếu target chưa có publicBaseUrl riêng. Ví dụ: https://pickletour.vn/cdn"
-              />
-            </Stack>
-          </Paper>
-
-          <Paper sx={{ p: 3 }}>
-            <Stack spacing={2}>
-              <Stack
-                direction={{ xs: "column", md: "row" }}
-                justifyContent="space-between"
-                spacing={2}
-              >
-                <Box>
-                  <Typography variant="h6">Recording Storage Targets</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Quản lý trực tiếp danh sách target thay cho `R2_RECORDINGS_TARGETS_JSON`.
-                  </Typography>
-                </Box>
-                <Button variant="contained" startIcon={<AddIcon />} onClick={handleAddTarget}>
-                  Thêm target
-                </Button>
-              </Stack>
-
-              <Alert severity="info">
-                Nếu lưu danh sách target tại đây, backend sẽ ưu tiên cấu hình DB thay cho env. Xóa
-                hết target rồi lưu sẽ quay về fallback từ env.
-              </Alert>
-
-              {(data?.storageTargets || []).length === 0 && form.storageTargets.length === 0 ? (
-                <Alert severity="warning">
-                  Chưa có target nào trong DB hoặc env. Hãy thêm target đầu tiên tại đây.
-                </Alert>
-              ) : null}
-
-              {form.storageTargets.map((target) => {
-                const runtimeTarget =
-                  (data?.storageTargets || []).find((item) => item.id === target.id) || null;
-                const healthChip = getHealthChipProps(runtimeTarget);
-                const effectivePublicBaseUrl =
-                  runtimeTarget?.effectivePublicBaseUrl ||
-                  target.publicBaseUrl ||
-                  form.globalPublicBaseUrl ||
-                  "";
-                return (
-                  <Box key={target.id} sx={{ border: "1px solid #eee", borderRadius: 2, p: 2 }}>
-                    <Stack spacing={2}>
-                      <Stack
-                        direction={{ xs: "column", md: "row" }}
-                        justifyContent="space-between"
-                        spacing={1}
-                      >
-                        <Box>
-                          <Typography variant="subtitle1" fontWeight={700}>
-                            {target.label || target.id || "New target"}
-                          </Typography>
-                          {target.accountName ? (
-                            <Typography variant="body2" color="text.secondary">
-                              Account: {target.accountName}
-                            </Typography>
-                          ) : null}
-                          {target.publicDevUrl ? (
-                            <Typography
-                              variant="body2"
-                              color="text.secondary"
-                              sx={{ wordBreak: "break-all" }}
-                            >
-                              Public dev URL: {target.publicDevUrl}
-                            </Typography>
-                          ) : null}
-                          <Typography variant="body2" color="text.secondary">
-                            `{target.id || "no-id"}` • bucket `{target.bucketName || "—"}` •{" "}
-                            {capacityLabel(target.capacityBytes)}
-                          </Typography>
-                        </Box>
-                        <Stack direction="row" spacing={1} flexWrap="wrap">
-                          <Chip
-                            size="small"
-                            label={target.enabled ? "Enabled" : "Disabled"}
-                            color={target.enabled ? "success" : "default"}
-                          />
-                          <Chip
-                            size="small"
-                            label={runtimeTarget?.runtimeUsable ? "Runtime usable" : "Draft"}
-                            color={runtimeTarget?.runtimeUsable ? "info" : "default"}
-                          />
-                          <Chip size="small" label={healthChip.label} color={healthChip.color} />
-                          <Button
-                            color="error"
-                            variant="outlined"
-                            startIcon={<DeleteOutlineIcon />}
-                            onClick={() => handleDeleteTarget(target.id)}
-                          >
-                            Xóa
-                          </Button>
-                        </Stack>
-                      </Stack>
-
-                      <Grid container spacing={2}>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="ID"
-                            value={target.id}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "id", event.target.value)
-                            }
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="Label"
-                            value={target.label}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "label", event.target.value)
-                            }
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="Account name"
-                            value={target.accountName}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "accountName", event.target.value)
-                            }
-                            helperText="Vi du: CF free 01"
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="Bucket name"
-                            value={target.bucketName}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "bucketName", event.target.value)
-                            }
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="Capacity bytes"
-                            type="number"
-                            value={target.capacityBytes}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "capacityBytes", event.target.value)
-                            }
-                            helperText="Ví dụ: 10737418240"
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={6}>
-                          <TextField
-                            label="Endpoint"
-                            value={target.endpoint}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "endpoint", event.target.value)
-                            }
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="Access key ID"
-                            value={target.accessKeyId}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "accessKeyId", event.target.value)
-                            }
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <TextField
-                            label="Secret access key"
-                            type="password"
-                            value={target.secretAccessKey}
-                            onChange={(event) =>
-                              onStorageTargetChange(
-                                target.id,
-                                "secretAccessKey",
-                                event.target.value
-                              )
-                            }
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={9}>
-                          <TextField
-                            label="publicBaseUrl"
-                            value={target.publicBaseUrl}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "publicBaseUrl", event.target.value)
-                            }
-                            helperText="Ví dụ: https://pickletour.vn/cdn/r2-01"
-                            fullWidth
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <FormRow
-                            label="Enabled"
-                            control={
-                              <Switch
-                                checked={Boolean(target.enabled)}
-                                onChange={(event) =>
-                                  onStorageTargetChange(target.id, "enabled", event.target.checked)
-                                }
-                              />
-                            }
-                          />
-                        </Grid>
-                        <Grid item xs={12}>
-                          <TextField
-                            label="publicDevUrl"
-                            value={target.publicDevUrl}
-                            onChange={(event) =>
-                              onStorageTargetChange(target.id, "publicDevUrl", event.target.value)
-                            }
-                            helperText="Vi du: https://pub-xxxx.r2.dev"
-                            fullWidth
-                          />
-                        </Grid>
-                      </Grid>
-
-                      <Grid container spacing={2}>
-                        <Grid item xs={12} md={4}>
-                          <Typography variant="caption" color="text.secondary">
-                            Effective publicBaseUrl
-                          </Typography>
-                          <Typography variant="body2">{effectivePublicBaseUrl || "—"}</Typography>
-                        </Grid>
-                        <Grid item xs={12} md={4}>
-                          <Typography variant="caption" color="text.secondary">
-                            Manifest preview
-                          </Typography>
-                          <Typography variant="body2" sx={{ wordBreak: "break-all" }}>
-                            {runtimeTarget?.manifestExampleUrl || "—"}
-                          </Typography>
-                        </Grid>
-                        <Grid item xs={12} md={4}>
-                          <Typography variant="caption" color="text.secondary">
-                            Runtime status
-                          </Typography>
-                          <Typography variant="body2">
-                            {runtimeTarget?.runtimeUsable
-                              ? "Đang usable trong runtime"
-                              : "Chưa đủ field hoặc đang disabled"}
-                          </Typography>
-                        </Grid>
-                      </Grid>
-
-                      <Box
-                        sx={{
-                          border: "1px dashed rgba(0,0,0,0.12)",
-                          borderRadius: 2,
-                          px: 2,
-                          py: 1.5,
-                        }}
-                      >
-                        <Grid container spacing={2}>
-                          <Grid item xs={12} md={4}>
-                            <Typography variant="caption" color="text.secondary">
-                              R2 health
-                            </Typography>
-                            <Typography variant="body2">
-                              {runtimeTarget?.healthStatus === "alive"
-                                ? "Sống"
-                                : runtimeTarget?.healthStatus === "dead"
-                                ? "Chết"
-                                : runtimeTarget?.healthStatus === "disabled"
-                                ? "Bỏ qua (disabled)"
-                                : "Chưa rõ"}
-                              {runtimeTarget?.healthLatencyMs != null
-                                ? ` • ${runtimeTarget.healthLatencyMs}ms`
-                                : ""}
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={12} md={4}>
-                            <Typography variant="caption" color="text.secondary">
-                              Health checked at
-                            </Typography>
-                            <Typography variant="body2">
-                              {formatDateTime(runtimeTarget?.healthCheckedAt)}
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={12} md={4}>
-                            <Typography variant="caption" color="text.secondary">
-                              Probe mode
-                            </Typography>
-                            <Typography variant="body2">
-                              {runtimeTarget?.healthProbeable ? "Probe trực tiếp R2" : "Bỏ qua"}
-                            </Typography>
-                          </Grid>
-                          <Grid item xs={12}>
-                            <Typography variant="caption" color="text.secondary">
-                              Health detail
-                            </Typography>
-                            <Typography
-                              variant="body2"
-                              color={
-                                runtimeTarget?.healthStatus === "dead"
-                                  ? "error.main"
-                                  : "text.primary"
-                              }
-                              sx={{ wordBreak: "break-word" }}
-                            >
-                              {runtimeTarget?.healthMessage ||
-                                (runtimeTarget?.healthProbeable
-                                  ? "Không có thông điệp probe"
-                                  : "Đã bỏ qua probe vì target chưa đủ thông tin")}
-                              {runtimeTarget?.healthErrorCode
-                                ? ` (${runtimeTarget.healthErrorCode})`
-                                : ""}
-                            </Typography>
-                          </Grid>
-                        </Grid>
-                      </Box>
-                    </Stack>
-                  </Box>
-                );
-              })}
-            </Stack>
-          </Paper>
-        </Stack>
-      </Box>
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={2600}
-        onClose={() => setSnack((prev) => ({ ...prev, open: false }))}
-      >
-        <Alert
-          severity={snack.severity}
-          onClose={() => setSnack((prev) => ({ ...prev, open: false }))}
-        >
-          {snack.message}
-        </Alert>
-      </Snackbar>
-      <Dialog open={createDialog.open} onClose={handleCloseCreateDialog} fullWidth maxWidth="md">
-        <DialogTitle>Thêm Recording Storage Target</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={2} sx={{ pt: 0.5 }}>
-            <Alert severity="info">
-              Target mới sẽ chỉ có hiệu lực sau khi bạn bấm `Lưu cấu hình` ở trang này.
+              Có thay đổi chưa lưu.
             </Alert>
-            <Grid container spacing={2}>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="ID"
-                  value={createDialog.target.id}
-                  onChange={(event) => handleCreateTargetFieldChange("id", event.target.value)}
-                  error={Boolean(createDialog.target.id) && createTargetValidation.idTaken}
-                  helperText={
-                    createTargetValidation.idTaken ? "ID already exists" : "Example: r2-02"
-                  }
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="Label"
-                  value={createDialog.target.label}
-                  onChange={(event) => handleCreateTargetFieldChange("label", event.target.value)}
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="Account name"
-                  value={createDialog.target.accountName}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("accountName", event.target.value)
-                  }
-                  helperText="Optional"
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="Bucket name"
-                  value={createDialog.target.bucketName}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("bucketName", event.target.value)
-                  }
-                  helperText="Required"
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="Capacity bytes"
-                  type="number"
-                  value={createDialog.target.capacityBytes}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("capacityBytes", event.target.value)
-                  }
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <TextField
-                  label="Endpoint"
-                  value={createDialog.target.endpoint}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("endpoint", event.target.value)
-                  }
-                  helperText="Example: https://xxx.r2.cloudflarestorage.com"
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="Access key ID"
-                  value={createDialog.target.accessKeyId}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("accessKeyId", event.target.value)
-                  }
-                  helperText="Required"
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <TextField
-                  label="Secret access key"
-                  type="password"
-                  value={createDialog.target.secretAccessKey}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("secretAccessKey", event.target.value)
-                  }
-                  helperText="Required"
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={9}>
-                <TextField
-                  label="publicBaseUrl"
-                  value={createDialog.target.publicBaseUrl}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("publicBaseUrl", event.target.value)
-                  }
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <FormRow
-                  label="Enabled"
-                  control={
-                    <Switch
-                      checked={Boolean(createDialog.target.enabled)}
-                      onChange={(event) =>
-                        handleCreateTargetFieldChange("enabled", event.target.checked)
-                      }
-                    />
-                  }
-                />
-              </Grid>
-              <Grid item xs={12}>
-                <TextField
-                  label="publicDevUrl"
-                  value={createDialog.target.publicDevUrl}
-                  onChange={(event) =>
-                    handleCreateTargetFieldChange("publicDevUrl", event.target.value)
-                  }
-                  helperText="Optional"
-                  fullWidth
-                />
-              </Grid>
-            </Grid>
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleCloseCreateDialog}>Huỷ</Button>
-          <Button
-            variant="contained"
-            onClick={handleConfirmCreateTarget}
-            disabled={!createTargetValidation.canSubmit}
-          >
-            Thêm target
-          </Button>
-        </DialogActions>
-      </Dialog>
-      <Zoom in={showFab}>
-        <Fab
-          variant="extended"
-          color="info"
-          aria-label="save"
-          onClick={handleSave}
-          disabled={isSaving}
-          sx={{
-            position: "fixed",
-            bottom: 32,
-            right: 32,
-            zIndex: 9999,
-          }}
-        >
-          <SaveIcon sx={{ mr: 1 }} />
-          LƯU CẤU HÌNH
-        </Fab>
-      </Zoom>
+          </div>
+        ) : null}
+        {body}
+      </div>
+      {edit ? (
+        <StoreDialog
+          initial={edit.target}
+          isNew={edit.index < 0}
+          others={form.storageTargets.filter((_, i) => i !== edit.index)}
+          onClose={() => setEdit(null)}
+          onDone={doneEdit}
+        />
+      ) : null}
+      <Footer />
     </DashboardLayout>
   );
 }
-
-function FormRow({ label, control }) {
-  return (
-    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-      <Typography variant="body1">{label}</Typography>
-      {control}
-    </Stack>
-  );
-}
-
-FormRow.propTypes = {
-  label: PropTypes.string.isRequired,
-  control: PropTypes.node.isRequired,
-};

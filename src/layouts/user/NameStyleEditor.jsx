@@ -13,7 +13,6 @@ import {
   FormControlLabel,
   IconButton,
   Chip,
-  InputAdornment,
   Tooltip,
   Divider,
   GlobalStyles,
@@ -21,7 +20,6 @@ import {
 import ColorLensIcon from "@mui/icons-material/ColorLens";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import MDTypography from "components/MDTypography";
 
 const RAINBOW = [
@@ -46,11 +44,11 @@ const DEFAULTS = {
 };
 
 const PRESETS = [
-  { label: "🌈 Cầu vồng", colors: RAINBOW, animated: true, speed: 6 },
+  { label: "Cầu vồng", colors: RAINBOW, animated: true, speed: 6 },
   { label: "Hoàng hôn", colors: ["#ff512f", "#dd2476"], animated: false },
   { label: "Biển xanh", colors: ["#2193b0", "#6dd5ed"], animated: false },
-  { label: "Vàng gold", colors: ["#f7971e", "#ffd200"], animated: true, speed: 5 },
-  { label: "Tím neon", colors: ["#8e2de2", "#4a00e0"], animated: true, speed: 6 },
+  { label: "Vàng kim", colors: ["#f7971e", "#ffd200"], animated: true, speed: 5 },
+  { label: "Tím rực", colors: ["#8e2de2", "#4a00e0"], animated: true, speed: 6 },
   { label: "Lửa", colors: ["#f83600", "#f9d423"], animated: true, speed: 5 },
 ];
 
@@ -127,16 +125,10 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
   };
 
   const preview = buildPreviewStyle(ns);
-  const sample = sampleName || "Tên VĐV";
+  const sample = sampleName || "Tên hiển thị";
 
   return (
-    <Box
-      sx={{
-        mt: 1.5,
-        pt: 1.5,
-        borderTop: "1px dashed #e0e0e0",
-      }}
-    >
+    <Box>
       <GlobalStyles
         styles={{
           "@keyframes pkNameShine": {
@@ -145,18 +137,6 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
           },
         }}
       />
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1}
-        sx={{ mb: 1 }}
-      >
-        <AutoAwesomeIcon fontSize="small" color="warning" />
-        <MDTypography variant="button" fontWeight="medium">
-          Hiệu ứng tên hiển thị
-        </MDTypography>
-      </Stack>
-
       {/* Preview */}
       <Box
         sx={{
@@ -199,7 +179,7 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
       >
         <MenuItem value="none">Không (tên thường)</MenuItem>
         <MenuItem value="solid">Một màu</MenuItem>
-        <MenuItem value="gradient">Nhiều màu / Cầu vồng</MenuItem>
+        <MenuItem value="gradient">Nhiều màu, cầu vồng</MenuItem>
       </TextField>
 
       {ns.effect === "solid" && (
@@ -254,7 +234,7 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
               <Stack key={i} direction="row" alignItems="center" spacing={0.25}>
                 <ColorInput value={c} onChange={(val) => setColorAt(i, val)} />
                 {(ns.colors || []).length > 2 && (
-                  <IconButton size="small" onClick={() => removeColor(i)}>
+                  <IconButton size="small" aria-label="Bỏ màu này" onClick={() => removeColor(i)}>
                     <DeleteOutlineIcon fontSize="inherit" />
                   </IconButton>
                 )}
@@ -262,7 +242,7 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
             ))}
             {(ns.colors || []).length < 7 && (
               <Tooltip title="Thêm màu">
-                <IconButton size="small" onClick={addColor}>
+                <IconButton size="small" aria-label="Thêm màu" onClick={addColor}>
                   <AddIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
@@ -295,7 +275,7 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
           {ns.animated && (
             <Box sx={{ px: 0.5, mb: 1 }}>
               <MDTypography variant="caption" color="text" display="block">
-                Tốc độ: {ns.speed || 6}s / vòng
+                Tốc độ: {ns.speed || 6} giây mỗi vòng
               </MDTypography>
               <Slider
                 size="small"
@@ -329,7 +309,7 @@ export default function NameStyleEditor({ value, onChange, sampleName }) {
                 onChange={(e) => set({ selfOnly: e.target.checked })}
               />
             }
-            label="Chỉ mình VĐV thấy màu (người khác thấy tên thường)"
+            label="Chỉ chính người này thấy màu, người khác thấy tên thường"
           />
         </>
       )}

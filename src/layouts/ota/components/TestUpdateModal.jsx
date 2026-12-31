@@ -1,260 +1,113 @@
-import React, { useState } from "react";
-import PropTypes from "prop-types";
+/* eslint-disable react/prop-types */
+import { useState } from "react";
 import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  TextField,
-  Box,
-  Typography,
-  IconButton,
   Alert,
-  Paper,
-  Divider,
-  Chip,
-  CircularProgress,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  TextField,
 } from "dreamspos/ui";
-import { Close, PlayArrow, CheckCircle, Info } from "@mui/icons-material";
+import { Facts, Fold, fmtBytes } from "dreamspos/kit";
 import { useLazyCheckOtaUpdateQuery } from "../../../slices/otaApiSlice";
-
-const formatBytes = (bytes) => {
-  if (!bytes) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
-};
+import { errText } from "../../settings/parts";
 
 export default function TestUpdateModal({ open, onClose, platform }) {
-  const [checkUpdate, { data: result, isLoading, error, isFetching }] =
-    useLazyCheckOtaUpdateQuery();
-
-  const [formData, setFormData] = useState({
-    bundleVersion: "",
-    appVersion: "1.0.0",
-  });
-
-  const handleChange = (event) => {
-    const { name, value } = event.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleTest = () => {
-    checkUpdate({
-      platform,
-      bundleVersion: formData.bundleVersion,
-      appVersion: formData.appVersion,
-    });
-  };
+  const [checkUpdate, { data: result, isFetching, error }] = useLazyCheckOtaUpdateQuery();
+  const [form, setForm] = useState({ bundleVersion: "", appVersion: "1.0.0" });
+  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
+  const system = platform === "android" ? "Android" : "iOS";
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>
-        <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Typography variant="h6">
-            Test hot-updater - {platform === "android" ? "Android" : "iOS"}
-          </Typography>
-          <IconButton onClick={onClose} size="small">
-            <Close />
-          </IconButton>
-        </Box>
-      </DialogTitle>
-
-      <DialogContent dividers>
-        <Alert severity="info" sx={{ mb: 3 }}>
-          Giả lập request check update từ app để test logic hot-updater thật.
-        </Alert>
-
-        <Box display="flex" gap={2} mb={3}>
+      <DialogTitle>Thử kiểm tra cập nhật trên {system}</DialogTitle>
+      <DialogContent className="ht">
+        <p className="ht-lead">
+          Hỏi máy chủ giống như app đang hỏi, để biết một phiên bản app sẽ nhận bản cập nhật nào.
+          Không phát hành gì.
+        </p>
+        <div className="ht-form">
           <TextField
             fullWidth
-            label="Bundle ID hiện tại"
-            name="bundleVersion"
-            value={formData.bundleVersion}
-            onChange={handleChange}
-            placeholder="Bỏ trống nếu máy chưa có bundle OTA"
-            helperText="ID bundle đang có trên device, không phải version native"
-          />
-          <TextField
-            fullWidth
-            label="App Version"
-            name="appVersion"
-            value={formData.appVersion}
-            onChange={handleChange}
+            label="Phiên bản app"
+            value={form.appVersion}
+            onChange={set("appVersion")}
             placeholder="1.0.25"
-            helperText="Version native app"
+            helperText="Số phiên bản tải từ App Store hoặc Google Play."
           />
-        </Box>
-
-        <Button
-          fullWidth
-          variant="contained"
-          onClick={handleTest}
-          disabled={isLoading || isFetching}
-          startIcon={
-            isLoading || isFetching ? <CircularProgress size={20} color="inherit" /> : <PlayArrow />
-          }
-          sx={{ mb: 3 }}
-        >
-          {isLoading || isFetching ? "Đang kiểm tra..." : "Kiểm tra update"}
-        </Button>
-
-        <Divider sx={{ my: 2 }} />
-
-        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-          Kết quả:
-        </Typography>
-
-        {error && (
-          <Alert severity="error">{error.data?.error || "Có lỗi xảy ra khi kiểm tra update"}</Alert>
-        )}
-
-        {result && (
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <TextField
+            fullWidth
+            label="Mã bản cập nhật đang có"
+            value={form.bundleVersion}
+            onChange={set("bundleVersion")}
+            helperText="Để trống nếu máy chưa nhận bản cập nhật nào."
+          />
+        </div>
+        {error ? (
+          <Alert severity="error" className="ht-gap">
+            Chưa kiểm tra được. {errText(error)}
+          </Alert>
+        ) : result ? (
+          <div className="ht-gap">
+            <Alert severity={result.updateAvailable ? "success" : "info"}>
+              {result.updateAvailable
+                ? "Có bản cập nhật cho máy này."
+                : "Không có bản cập nhật. App đã mới nhất, hoặc chưa có bản nào cho phiên bản app này."}
+            </Alert>
             {result.updateAvailable ? (
-              <Box>
-                <Box display="flex" alignItems="center" gap={1} mb={2}>
-                  <CheckCircle color="success" />
-                  <Typography fontWeight="medium" color="success.main">
-                    Có bundle mới từ hot-updater
-                  </Typography>
-                </Box>
-
-                <Box display="flex" flexDirection="column" gap={1.5}>
-                  <Box display="flex" justifyContent="space-between">
-                    <Typography variant="body2" color="text.secondary">
-                      Bundle ID:
-                    </Typography>
-                    <Chip label={result.bundleId || "-"} size="small" color="primary" />
-                  </Box>
-
-                  <Box display="flex" justifyContent="space-between">
-                    <Typography variant="body2" color="text.secondary">
-                      Phiên bản app đích:
-                    </Typography>
-                    <Typography variant="body2">
-                      {result.targetAppVersion || result.version || "-"}
-                    </Typography>
-                  </Box>
-
-                  <Box display="flex" justifyContent="space-between">
-                    <Typography variant="body2" color="text.secondary">
-                      Kênh:
-                    </Typography>
-                    <Chip label={result.channel || "production"} size="small" variant="outlined" />
-                  </Box>
-
-                  <Box display="flex" justifyContent="space-between">
-                    <Typography variant="body2" color="text.secondary">
-                      Kích thước:
-                    </Typography>
-                    <Typography variant="body2">{formatBytes(result.size)}</Typography>
-                  </Box>
-
-                  <Box display="flex" justifyContent="space-between">
-                    <Typography variant="body2" color="text.secondary">
-                      Bắt buộc:
-                    </Typography>
-                    <Chip
-                      label={result.mandatory ? "Có" : "Không"}
-                      size="small"
-                      color={result.mandatory ? "error" : "default"}
+              <>
+                <div className="ht-gap">
+                  <Facts
+                    rows={[
+                      ["Cho phiên bản app", result.targetAppVersion || result.version || "Không rõ"],
+                      [
+                        "Kênh",
+                        !result.channel || result.channel === "production"
+                          ? "Người dùng thật"
+                          : result.channel,
+                      ],
+                      ["Dung lượng", fmtBytes(result.size, "Không rõ")],
+                      ["Bắt buộc cập nhật", result.mandatory ? "Có" : "Không"],
+                      result.description && ["Ghi chú", result.description],
+                    ]}
+                  />
+                </div>
+                <div className="ht-sect">
+                  <Fold>
+                    <Facts
+                      rows={[
+                        ["Mã bản cập nhật", result.bundleId || "Không có"],
+                        result.hash && ["Mã kiểm tra tệp", result.hash],
+                        result.downloadUrl && ["Địa chỉ tải", result.downloadUrl],
+                        result.status && ["Máy chủ trả lời", result.status],
+                      ]}
                     />
-                  </Box>
-
-                  {result.description && (
-                    <Box>
-                      <Typography variant="body2" color="text.secondary">
-                        Mô tả:
-                      </Typography>
-                      <Typography variant="body2">{result.description}</Typography>
-                    </Box>
-                  )}
-
-                  {result.hash && (
-                    <Box>
-                      <Typography variant="body2" color="text.secondary" gutterBottom>
-                        Mã băm file:
-                      </Typography>
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          fontFamily: "monospace",
-                          bgcolor: "action.hover",
-                          p: 1,
-                          borderRadius: 1,
-                          display: "block",
-                          wordBreak: "break-all",
-                        }}
-                      >
-                        {result.hash}
-                      </Typography>
-                    </Box>
-                  )}
-
-                  {result.downloadUrl && (
-                    <Box>
-                      <Typography variant="body2" color="text.secondary" gutterBottom>
-                        Đường dẫn tải:
-                      </Typography>
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          fontFamily: "monospace",
-                          bgcolor: "action.hover",
-                          p: 1,
-                          borderRadius: 1,
-                          display: "block",
-                          wordBreak: "break-all",
-                        }}
-                      >
-                        {result.downloadUrl}
-                      </Typography>
-                    </Box>
-                  )}
-
-                  {result.status && (
-                    <Box display="flex" justifyContent="space-between">
-                      <Typography variant="body2" color="text.secondary">
-                        Trạng thái worker:
-                      </Typography>
-                      <Typography variant="caption" fontFamily="monospace">
-                        {result.status}
-                      </Typography>
-                    </Box>
-                  )}
-                </Box>
-              </Box>
-            ) : (
-              <Box display="flex" alignItems="center" gap={1}>
-                <Info color="info" />
-                <Typography color="text.secondary">
-                  Không có bundle mới phù hợp. App đang ở bản mới nhất hoặc target app version
-                  không khớp.
-                </Typography>
-              </Box>
-            )}
-          </Paper>
-        )}
-
-        {!result && !error && (
-          <Paper variant="outlined" sx={{ p: 3, textAlign: "center", bgcolor: "action.hover" }}>
-            <Typography color="text.secondary">Nhấn &quot;Kiểm tra update&quot; để test</Typography>
-          </Paper>
-        )}
+                  </Fold>
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : null}
       </DialogContent>
-
-      <DialogActions sx={{ p: 2 }}>
-        <Button onClick={onClose}>Đóng</Button>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+        <Button
+          variant="contained"
+          disabled={isFetching}
+          onClick={() =>
+            checkUpdate({
+              platform,
+              bundleVersion: form.bundleVersion,
+              appVersion: form.appVersion,
+            })
+          }
+        >
+          {isFetching ? "Đang kiểm tra…" : "Kiểm tra"}
+        </Button>
       </DialogActions>
     </Dialog>
   );
 }
-
-TestUpdateModal.propTypes = {
-  open: PropTypes.bool.isRequired,
-  onClose: PropTypes.func.isRequired,
-  platform: PropTypes.string.isRequired,
-};

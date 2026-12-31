@@ -1,228 +1,146 @@
 // src/layouts/match/AdminMatchLogsPanel.jsx
-import { useMemo, useState, useEffect } from "react";
+// Diễn biến trận: từng lần bấm của trọng tài, mới nhất ở trên.
+import { useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Paper,
-  Stack,
-  Typography,
-  IconButton,
-  Tooltip,
-  Divider,
-  Switch,
-  FormControlLabel,
-  Chip,
-} from "dreamspos/ui";
-import { DataGrid } from "dreamspos/ui/DataGrid";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-dayjs.extend(relativeTime);
+import { toast } from "react-toastify";
+import { Button, Pagination, Skeleton } from "dreamspos/ui";
+import { Empty, Fold, Segments, StatusTag, fmtDate, fmtRelative } from "dreamspos/kit";
+import { LOG_TYPE, logText } from "./matchText";
 
-const TYPE_COLOR = {
-  point: "success",
-  undo: "default",
-  start: "info",
-  finish: "info",
-  forfeit: "warning",
-  serve: "secondary",
-  sideout: "secondary",
-  rotate: "secondary",
-};
+const PAGE = 50;
+const clock = (v) =>
+  new Date(v).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export default function AdminMatchLogsPanel({ logs = [], onRefresh, auto, setAuto }) {
-  const [copied, setCopied] = useState(false);
+export default function AdminMatchLogsPanel({ logs, names }) {
+  const [order, setOrder] = useState("desc");
+  const [page, setPage] = useState(1);
 
-  const rows = useMemo(
-    () =>
-      (logs || []).map((r, i) => ({
-        id: r._id || `${r.at || ""}-${i}`, // DataGrid cần 'id'
-        idx: r.idx ?? i,
-        at: r.at || null,
-        type: r.type,
-        by: r.by || null,
-        payload: r.payload ?? null,
-      })),
-    [logs]
-  );
+  if (!logs) {
+    return (
+      <div className="md-note" aria-busy="true">
+        <Skeleton height={36} />
+        <Skeleton height={36} />
+      </div>
+    );
+  }
+  if (!logs.length) {
+    return (
+      <Empty
+        icon="history"
+        title="Chưa có diễn biến nào"
+        text="Khi trọng tài chấm trận, từng lần ghi điểm, hoàn tác và đổi giao sẽ hiện ở đây."
+      />
+    );
+  }
 
-  const columns = useMemo(
-    () => [
-      {
-        field: "idx",
-        headerName: "#",
-        width: 70,
-        sortable: false,
-        headerAlign: "left",
-        align: "left",
-      },
-      {
-        field: "at",
-        headerName: "Time",
-        width: 210,
-        valueGetter: (params) => params.row.at,
-        renderCell: (params) => {
-          const v = params.value;
-          return v ? (
-            <Stack sx={{ lineHeight: 1.1 }}>
-              <Typography variant="body2">{dayjs(v).format("YYYY-MM-DD HH:mm:ss")}</Typography>
-              <Typography variant="caption" color="text.secondary">
-                {dayjs(v).fromNow()}
-              </Typography>
-            </Stack>
-          ) : (
-            <Typography variant="body2" color="text.secondary">
-              —
-            </Typography>
-          );
-        },
-        sortable: true,
-      },
-      {
-        field: "type",
-        headerName: "Type",
-        width: 140,
-        sortable: false,
-        renderCell: (params) => (
-          <Chip
-            size="small"
-            label={params.value || "—"}
-            color={TYPE_COLOR[params.value] || "default"}
-          />
-        ),
-      },
-      {
-        field: "by",
-        headerName: "By",
-        width: 260,
-        sortable: false,
-        renderCell: (params) =>
-          params.value ? (
-            <Stack sx={{ lineHeight: 1.1 }}>
-              <Typography variant="body2">
-                {params.value.nickname || params.value.name || "—"}
-              </Typography>
-              {params.value.name && (
-                <Typography variant="caption" color="text.secondary">
-                  {params.value.name}
-                </Typography>
-              )}
-            </Stack>
-          ) : (
-            <Typography variant="body2" color="text.secondary">
-              —
-            </Typography>
-          ),
-      },
-      {
-        field: "payload",
-        headerName: "Payload",
-        flex: 1,
-        minWidth: 280,
-        sortable: false,
-        renderCell: (params) => (
-          <Box
-            component="pre"
-            sx={{
-              m: 0,
-              fontFamily: "monospace",
-              fontSize: "0.8125rem",
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-            }}
-          >
-            {params.value ? JSON.stringify(params.value) : "—"}
-          </Box>
-        ),
-      },
-    ],
-    []
-  );
-
-  const pretty = useMemo(() => JSON.stringify(logs || [], null, 2), [logs]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1200);
-    return () => clearTimeout(t);
-  }, [copied]);
+  const time = (r) => new Date(r.at || 0).getTime() || 0;
+  const rows = logs
+    .map((r, i) => ({ ...r, no: r.idx ?? i }))
+    .sort((a, b) => (time(a) - time(b) || a.no - b.no) * (order === "desc" ? -1 : 1));
+  const pages = Math.ceil(rows.length / PAGE);
+  const at = Math.min(page, pages);
+  const raw = JSON.stringify(logs, null, 2);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(raw);
+      toast.success("Đã chép dữ liệu gốc");
+    } catch {
+      toast.error("Trình duyệt không cho chép. Bôi đen rồi chép tay.");
+    }
+  };
 
   return (
-    <Paper sx={{ p: 2 }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-        <Typography variant="h6">Live log</Typography>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <FormControlLabel
-            control={<Switch checked={!!auto} onChange={(e) => setAuto?.(e.target.checked)} />}
-            label="Auto refresh"
-          />
-          <Tooltip title="Refresh">
-            <IconButton onClick={onRefresh}>
-              <RefreshIcon />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title={copied ? "Copied!" : "Copy JSON"}>
-            <IconButton
-              onClick={() => {
-                navigator.clipboard.writeText(pretty);
-                setCopied(true);
-              }}
-            >
-              <ContentCopyIcon />
-            </IconButton>
-          </Tooltip>
-        </Stack>
-      </Stack>
-
-      <Divider sx={{ mb: 1 }} />
-
-      {/* DataGrid canh header/body tuyệt đối, không lệch khi có scrollbar */}
-      <Box sx={{ height: 480, width: "100%" }}>
-        <DataGrid
-          rows={rows}
-          columns={columns}
-          density="compact"
-          disableColumnMenu
-          sortingOrder={["desc", "asc"]}
-          initialState={{
-            sorting: { sortModel: [{ field: "at", sort: "desc" }] },
+    <>
+      <div className="md-bar">
+        <span className="kit-sub">{rows.length} lần bấm</span>
+        <Segments
+          label="Thứ tự"
+          value={order}
+          onChange={(v) => {
+            setOrder(v);
+            setPage(1);
           }}
-          pageSizeOptions={[50, 100]}
-          getRowHeight={() => "auto"} // cho phép dòng cao khi payload dài
-          disableRowSelectionOnClick
-          sx={{
-            "& .MuiDataGrid-cell": { alignItems: "start" },
-            "& .MuiDataGrid-columnHeaders": { position: "sticky", top: 0, zIndex: 1 },
-          }}
+          options={[
+            { value: "desc", label: "Mới trước" },
+            { value: "asc", label: "Cũ trước" },
+          ]}
         />
-      </Box>
-    </Paper>
+      </div>
+      <table className="kit-table md-log">
+        <thead>
+          <tr>
+            <th>Lúc</th>
+            <th>Việc</th>
+            <th>Chi tiết</th>
+            <th>Người bấm</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice((at - 1) * PAGE, at * PAGE).map((r) => (
+            <tr key={r._id || `${r.at}-${r.no}`}>
+              <td className="kit-num">
+                {r.at ? (
+                  <>
+                    {clock(r.at)}
+                    <div className="kit-sub">
+                      {fmtDate(r.at)}, {fmtRelative(r.at)}
+                    </div>
+                  </>
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td>
+                <StatusTag map={LOG_TYPE} value={r.type} />
+              </td>
+              <td className="md-wide">{logText(r, names) || "—"}</td>
+              <td>
+                {r.by?.nickname || r.by?.name || "—"}
+                {r.by?.nickname && r.by?.name && r.by.name !== r.by.nickname ? (
+                  <div className="kit-sub">{r.by.name}</div>
+                ) : null}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pages > 1 ? (
+        <div className="kit-pager">
+          <span>
+            Trang {at} trong {pages}
+          </span>
+          <Pagination count={pages} page={at} onChange={(_, v) => setPage(v)} size="small" />
+        </div>
+      ) : null}
+      <div style={{ padding: "0 20px 12px" }}>
+        <Fold title="Dữ liệu gốc">
+          <div className="kit-stack">
+            <div>
+              <Button size="small" variant="outlined" color="inherit" onClick={copy}>
+                Chép dữ liệu gốc
+              </Button>
+            </div>
+            <pre className="md-raw">{raw}</pre>
+          </div>
+        </Fold>
+      </div>
+    </>
   );
 }
 
+const side = PropTypes.shape({ text: PropTypes.string, known: PropTypes.bool });
 AdminMatchLogsPanel.propTypes = {
   logs: PropTypes.arrayOf(
     PropTypes.shape({
       _id: PropTypes.string,
       idx: PropTypes.number,
-      type: PropTypes.string.isRequired,
-      at: PropTypes.oneOfType([PropTypes.string, PropTypes.instanceOf(Date)]),
-      by: PropTypes.shape({
-        _id: PropTypes.string,
-        name: PropTypes.string,
-        nickname: PropTypes.string,
-        avatar: PropTypes.string,
-      }),
+      type: PropTypes.string,
+      at: PropTypes.string,
+      by: PropTypes.shape({ name: PropTypes.string, nickname: PropTypes.string }),
+      // eslint-disable-next-line react/forbid-prop-types
       payload: PropTypes.any,
     })
   ),
-  onRefresh: PropTypes.func.isRequired,
-  auto: PropTypes.bool,
-  setAuto: PropTypes.func,
+  names: PropTypes.shape({ A: side, B: side }).isRequired,
 };
-
-AdminMatchLogsPanel.defaultProps = {
-  logs: [],
-  auto: true,
-};
+AdminMatchLogsPanel.defaultProps = { logs: undefined };

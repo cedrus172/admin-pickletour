@@ -1,146 +1,55 @@
 /* eslint-disable react/prop-types */
-// Access analytics — số lượt truy cập gần đây (1/7/30 ngày) + chi tiết ai truy cập.
-import { useEffect, useMemo, useState } from "react";
+// Thống kê truy cập: bao nhiêu người đăng nhập trong 1, 7, 30 ngày và họ là ai.
+import { useEffect, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { Button } from "dreamspos/ui";
 import {
-  Avatar,
-  Box,
-  Button,
-  Card,
-  CardActionArea,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControl,
-  Grid,
-  IconButton,
-  InputLabel,
-  MenuItem,
-  Pagination,
-  Select,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TextField,
-  Tooltip,
-  Typography,
-} from "dreamspos/ui";
-import CloseIcon from "@mui/icons-material/Close";
-import RefreshIcon from "@mui/icons-material/Refresh";
+  Empty,
+  FilterBar,
+  PageTop,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  Tag,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
 import {
   useGetAccessAnalyticsSummaryQuery,
   useGetAccessAnalyticsUsersQuery,
 } from "slices/adminApiSlice";
+import { CHANNEL_LABEL, LoadError, Pager, Person, RowsLoading, deviceOf } from "./ndShared";
 
 const PAGE_SIZE = 30;
+const WINDOWS = [
+  { days: 1, key: "d1", label: "24 giờ qua" },
+  { days: 7, key: "d7", label: "7 ngày qua" },
+  { days: 30, key: "d30", label: "30 ngày qua" },
+];
+const CHANNELS = ["web", "mobile", "admin", "unknown"];
 
-const fmtDate = (v) => {
-  if (!v) return "-";
-  const d = new Date(v);
-  if (!Number.isFinite(d.getTime())) return "-";
-  return d.toLocaleString("vi-VN");
-};
-
-const fmtRelative = (v) => {
-  if (!v) return "-";
-  const d = new Date(v);
-  if (!Number.isFinite(d.getTime())) return "-";
-  const diff = Date.now() - d.getTime();
-  const m = Math.round(diff / 60000);
-  if (m < 1) return "vừa xong";
-  if (m < 60) return `${m} phút trước`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} giờ trước`;
-  const dy = Math.round(h / 24);
-  if (dy < 30) return `${dy} ngày trước`;
-  return d.toLocaleDateString("vi-VN");
-};
-
-const channelLabel = {
-  web: "Web",
-  mobile: "App",
-  admin: "Admin",
-  unknown: "Khác",
-};
-const channelColor = {
-  web: "info",
-  mobile: "success",
-  admin: "warning",
-  unknown: "default",
-};
-
-function SummaryCard({ title, subtitle, data, loading, active, onClick }) {
-  const total = data?.uniqueUsers ?? 0;
-  const logins = data?.totalLogins ?? 0;
-  const byChannel = data?.byChannel || {};
-  return (
-    <Card
-      sx={{
-        borderRadius: 3,
-        boxShadow: active ? 6 : 1,
-        border: (t) =>
-          active ? `2px solid ${t.palette.primary.main}` : "1px solid transparent",
-        transition: "box-shadow .2s, border-color .2s",
-        height: "100%",
-      }}
-    >
-      <CardActionArea onClick={onClick} sx={{ p: 2.5, height: "100%" }}>
-        <Stack spacing={1.5} sx={{ height: "100%" }}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Typography variant="subtitle2" color="text.secondary" fontWeight={700}>
-              {title}
-            </Typography>
-            <Chip
-              size="small"
-              label="Xem chi tiết"
-              color={active ? "primary" : "default"}
-              variant={active ? "filled" : "outlined"}
-            />
-          </Stack>
-          <Typography variant="h3" fontWeight={800} lineHeight={1.1}>
-            {loading ? "…" : total.toLocaleString("vi-VN")}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            {subtitle} · Tổng lượt đăng nhập: {loading ? "…" : logins.toLocaleString("vi-VN")}
-          </Typography>
-          <Stack direction="row" flexWrap="wrap" gap={0.75}>
-            {["web", "mobile", "admin", "unknown"].map((k) => {
-              const c = byChannel[k];
-              if (!c || (!c.uniqueUsers && !c.totalLogins)) return null;
-              return (
-                <Chip
-                  key={k}
-                  size="small"
-                  color={channelColor[k]}
-                  variant="outlined"
-                  label={`${channelLabel[k]}: ${c.uniqueUsers}`}
-                />
-              );
-            })}
-          </Stack>
-        </Stack>
-      </CardActionArea>
-    </Card>
+const noteOf = (d) => {
+  if (!d) return "";
+  const parts = CHANNELS.filter((k) => d.byChannel?.[k]?.uniqueUsers || d.byChannel?.[k]?.totalLogins).map(
+    (k) => `${CHANNEL_LABEL[k]} ${fmtNumber(d.byChannel[k].uniqueUsers)}`
   );
-}
+  return [`${fmtNumber(d.totalLogins)} lượt đăng nhập`, parts.join(", ")]
+    .filter(Boolean)
+    .join(". ");
+};
 
 export default function AccessAnalyticsPage() {
-  const [selectedDays, setSelectedDays] = useState(0); // 0 = chưa mở chi tiết
+  const [days, setDays] = useState(1);
   const [channel, setChannel] = useState("");
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState("");
   const [keyword, setKeyword] = useState("");
 
-  // Debounce keyword
   useEffect(() => {
     const t = setTimeout(() => {
       setKeyword(searchInput.trim());
@@ -149,249 +58,173 @@ export default function AccessAnalyticsPage() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const {
-    data: summary,
-    isFetching: loadingSummary,
-    refetch: refetchSummary,
-  } = useGetAccessAnalyticsSummaryQuery();
-
-  const {
-    data: usersData,
-    isFetching: loadingUsers,
-  } = useGetAccessAnalyticsUsersQuery(
-    selectedDays
-      ? { days: selectedDays, channel, page, pageSize: PAGE_SIZE, keyword }
-      : { days: 7 },
-    { skip: !selectedDays },
-  );
-
-  const items = usersData?.items || [];
-  const totalPages = usersData?.totalPages || 1;
-
-  const open = selectedDays > 0;
-  const dialogTitle = useMemo(() => {
-    if (!selectedDays) return "";
-    return `Người truy cập ${selectedDays} ngày gần nhất`;
-  }, [selectedDays]);
-
-  const openDetail = (days) => {
-    setSelectedDays(days);
+  const summary = useGetAccessAnalyticsSummaryQuery();
+  const users = useGetAccessAnalyticsUsersQuery({
+    days,
+    channel,
+    page,
+    pageSize: PAGE_SIZE,
+    keyword,
+  });
+  const items = users.data?.items || [];
+  const total = users.data?.total || 0;
+  const filtering = Boolean(keyword || channel);
+  const clear = () => {
+    setSearchInput("");
     setChannel("");
     setPage(1);
-    setSearchInput("");
-    setKeyword("");
   };
-  const closeDetail = () => setSelectedDays(0);
+  const windowLabel = WINDOWS.find((w) => w.days === days).label;
+
+  let body;
+  if (users.isError) {
+    body = <LoadError what="danh sách người truy cập" error={users.error} onRetry={users.refetch} />;
+  } else if (!users.data) {
+    body = <RowsLoading />;
+  } else if (!items.length) {
+    body = (
+      <Empty
+        icon="person_search"
+        title={filtering ? "Không có ai khớp" : "Chưa có ai đăng nhập"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc."
+            : `Không có lượt đăng nhập nào trong ${windowLabel.toLowerCase()}.`
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <div style={{ overflowX: "auto" }}>
+          <table className="kit-table nd-stack" style={{ opacity: users.isFetching ? 0.6 : 1 }}>
+            <thead>
+              <tr>
+                <th>Tài khoản</th>
+                <th>Đăng nhập lần cuối</th>
+                <th className="kit-end">Số lần</th>
+                <th>Vào từ</th>
+                <th>Thiết bị</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((r, i) => {
+                const u = r.user;
+                return (
+                  <tr key={u?._id || `${i}-${r.lastLoginAt}`}>
+                    <td className="nd-wide" style={{ minWidth: 200 }}>
+                      <Person
+                        user={u}
+                        size="sm"
+                        name={u?.nickname || u?.name || r.loginKey || "Không rõ tài khoản"}
+                        sub={[u?.phone, u?.email].filter(Boolean).join(" · ") || r.loginKey}
+                      />
+                    </td>
+                    <td>
+                      {fmtRelative(r.lastLoginAt)}
+                      <div className="nd-sub kit-num">{fmtDateTime(r.lastLoginAt)}</div>
+                    </td>
+                    <td className="kit-end kit-num" title={`${fmtNumber(r.loginCount)} lần đăng nhập`}>
+                      {fmtNumber(r.loginCount)} lần
+                    </td>
+                    <td>
+                      <div className="nd-tags">
+                        {(r.channels || []).map((c) => (
+                          <Tag key={c}>{CHANNEL_LABEL[c] || c}</Tag>
+                        ))}
+                      </div>
+                    </td>
+                    <td title={r.lastUserAgent || undefined}>
+                      {deviceOf(r.lastUserAgent)}
+                      {r.lastIp ? <div className="nd-sub kit-num">IP {r.lastIp}</div> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <Pager
+          page={page}
+          pageSize={PAGE_SIZE}
+          shown={items.length}
+          total={total}
+          unit="tài khoản"
+          onChange={setPage}
+        />
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox pt={3} pb={6} px={{ xs: 2, md: 3 }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2}>
-          <Stack>
-            <Typography variant="h4" fontWeight={800}>
-              Thống kê truy cập
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Số lượng user đăng nhập gần nhất (unique theo tài khoản). Bấm vào ô để xem chi
-              tiết ai đã truy cập trong khoảng thời gian đó.
-            </Typography>
-          </Stack>
-          <Tooltip title="Làm mới">
-            <IconButton onClick={() => refetchSummary()} disabled={loadingSummary}>
-              <RefreshIcon />
-            </IconButton>
-          </Tooltip>
-        </Stack>
-
-        <Grid container spacing={2.5}>
-          <Grid item xs={12} md={4}>
-            <SummaryCard
-              title="1 NGÀY GẦN NHẤT"
-              subtitle="24 giờ qua"
-              data={summary?.windows?.d1}
-              loading={loadingSummary}
-              active={selectedDays === 1}
-              onClick={() => openDetail(1)}
-            />
-          </Grid>
-          <Grid item xs={12} md={4}>
-            <SummaryCard
-              title="7 NGÀY GẦN NHẤT"
-              subtitle="1 tuần qua"
-              data={summary?.windows?.d7}
-              loading={loadingSummary}
-              active={selectedDays === 7}
-              onClick={() => openDetail(7)}
-            />
-          </Grid>
-          <Grid item xs={12} md={4}>
-            <SummaryCard
-              title="30 NGÀY GẦN NHẤT"
-              subtitle="1 tháng qua"
-              data={summary?.windows?.d30}
-              loading={loadingSummary}
-              active={selectedDays === 30}
-              onClick={() => openDetail(30)}
-            />
-          </Grid>
-        </Grid>
-
-        <Dialog open={open} onClose={closeDetail} fullWidth maxWidth="lg">
-          <DialogTitle sx={{ pr: 6 }}>
-            {dialogTitle}
-            <IconButton
-              onClick={closeDetail}
-              sx={{ position: "absolute", right: 8, top: 8 }}
-            >
-              <CloseIcon />
-            </IconButton>
-          </DialogTitle>
-          <DialogContent dividers>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} mb={2}>
-              <TextField
-                size="small"
-                fullWidth
-                placeholder="Tìm theo tên, SĐT, email, IP..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-              />
-              <FormControl size="small" sx={{ minWidth: 160 }}>
-                <InputLabel>Kênh</InputLabel>
-                <Select
-                  label="Kênh"
-                  value={channel}
-                  onChange={(e) => {
-                    setChannel(e.target.value);
-                    setPage(1);
-                  }}
-                >
-                  <MenuItem value="">Tất cả</MenuItem>
-                  <MenuItem value="web">Web</MenuItem>
-                  <MenuItem value="mobile">App mobile</MenuItem>
-                  <MenuItem value="admin">Admin</MenuItem>
-                  <MenuItem value="unknown">Khác</MenuItem>
-                </Select>
-              </FormControl>
-            </Stack>
-
-            <Typography variant="caption" color="text.secondary" mb={1} display="block">
-              {loadingUsers
-                ? "Đang tải…"
-                : `Tổng ${usersData?.total || 0} tài khoản unique. Xếp theo lần truy cập gần nhất.`}
-            </Typography>
-
-            <TableContainer sx={{ borderRadius: 2, border: 1, borderColor: "divider" }}>
-              <Table size="small" stickyHeader>
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Tài khoản</TableCell>
-                    <TableCell align="center">Kênh</TableCell>
-                    <TableCell align="right">Số lần login</TableCell>
-                    <TableCell>Lần cuối</TableCell>
-                    <TableCell>IP / UA</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {items.length === 0 && !loadingUsers && (
-                    <TableRow>
-                      <TableCell colSpan={5} align="center">
-                        <Typography variant="body2" color="text.secondary" py={4}>
-                          Không có dữ liệu trong khoảng thời gian này.
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {items.map((r, idx) => {
-                    const u = r.user;
-                    return (
-                      <TableRow key={u?._id || `${idx}-${r.lastLoginAt}`} hover>
-                        <TableCell sx={{ maxWidth: 300 }}>
-                          <Stack direction="row" spacing={1.25} alignItems="center">
-                            <Avatar src={u?.avatar || ""} sx={{ width: 34, height: 34 }}>
-                              {(u?.nickname || u?.name || u?.phone || "?")
-                                .charAt(0)
-                                .toUpperCase()}
-                            </Avatar>
-                            <Stack sx={{ minWidth: 0 }}>
-                              <Typography variant="body2" fontWeight={700} noWrap>
-                                {u?.nickname || u?.name || r.loginKey || "(unknown)"}
-                              </Typography>
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                noWrap
-                              >
-                                {[u?.phone, u?.email].filter(Boolean).join(" · ") ||
-                                  r.loginKey}
-                              </Typography>
-                            </Stack>
-                          </Stack>
-                        </TableCell>
-                        <TableCell align="center">
-                          <Stack direction="row" spacing={0.5} justifyContent="center" flexWrap="wrap">
-                            {(r.channels || []).map((c) => (
-                              <Chip
-                                key={c}
-                                size="small"
-                                color={channelColor[c] || "default"}
-                                variant="outlined"
-                                label={channelLabel[c] || c}
-                              />
-                            ))}
-                          </Stack>
-                        </TableCell>
-                        <TableCell align="right">
-                          <Typography variant="body2" fontWeight={700}>
-                            {r.loginCount}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Tooltip title={fmtDate(r.lastLoginAt)}>
-                            <Typography variant="body2">
-                              {fmtRelative(r.lastLoginAt)}
-                            </Typography>
-                          </Tooltip>
-                        </TableCell>
-                        <TableCell sx={{ maxWidth: 280 }}>
-                          <Typography variant="caption" color="text.secondary" display="block" noWrap>
-                            IP: {r.lastIp || "-"}
-                          </Typography>
-                          <Tooltip title={r.lastUserAgent || ""}>
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                              display="block"
-                              noWrap
-                            >
-                              {r.lastUserAgent || "-"}
-                            </Typography>
-                          </Tooltip>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-
-            {totalPages > 1 && (
-              <Stack alignItems="center" mt={2}>
-                <Pagination
-                  count={totalPages}
-                  page={page}
-                  onChange={(_, p) => setPage(p)}
-                  color="primary"
-                  shape="rounded"
-                />
-              </Stack>
-            )}
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={closeDetail}>Đóng</Button>
-          </DialogActions>
-        </Dialog>
-      </MDBox>
+      <PageTop
+        desc="Bao nhiêu người đã đăng nhập gần đây và họ là ai. Mỗi tài khoản chỉ tính một lần."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            disabled={summary.isFetching || users.isFetching}
+            onClick={() => {
+              summary.refetch();
+              users.refetch();
+            }}
+          >
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        {summary.isError ? (
+          <Section flush>
+            <LoadError what="số liệu tổng" error={summary.error} onRetry={summary.refetch} />
+          </Section>
+        ) : (
+          <Stats
+            items={WINDOWS.map((w) => {
+              const d = summary.data?.windows?.[w.key];
+              return {
+                label: w.label,
+                value: d ? `${fmtNumber(d.uniqueUsers)} người` : "—",
+                note: noteOf(d),
+                active: days === w.days,
+                onClick: () => {
+                  setDays(w.days);
+                  setPage(1);
+                },
+              };
+            })}
+          />
+        )}
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder="Tên, số điện thoại, email, IP"
+          />
+          <Segments
+            label="Vào từ đâu"
+            value={channel}
+            onChange={(v) => {
+              setChannel(v);
+              setPage(1);
+            }}
+            options={[
+              { value: "", label: "Mọi nơi" },
+              ...CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c] })),
+            ]}
+          />
+        </FilterBar>
+        <Section
+          flush
+          title={`Ai đã đăng nhập trong ${windowLabel.toLowerCase()}`}
+          desc="Người đăng nhập gần nhất ở trên cùng."
+        >
+          {body}
+        </Section>
+      </div>
       <Footer />
     </DashboardLayout>
   );

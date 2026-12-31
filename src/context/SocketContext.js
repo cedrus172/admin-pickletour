@@ -5,7 +5,6 @@ const SocketContext = createContext(socket);
 import { useSelector } from "react-redux";
 export function SocketProvider({ children }) {
   const { userInfo } = useSelector((s) => s.auth || {});
-  console.log("SocketProvider", userInfo);
   useEffect(() => {
     if (userInfo?.token) {
       connectSocketWithToken(userInfo?.token);

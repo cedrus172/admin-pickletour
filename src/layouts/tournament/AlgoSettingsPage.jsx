@@ -1,32 +1,25 @@
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  Box,
-  Paper,
-  Stack,
-  Typography,
-  Divider,
-  Button,
-  Alert,
-  CircularProgress,
-  Tabs,
-  Tab,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  TextField,
-  Switch,
-  FormControlLabel,
-  FormHelperText,
-  Tooltip,
-  Chip,
-} from "dreamspos/ui";
-import TuneIcon from "@mui/icons-material/Tune";
-import PreviewIcon from "@mui/icons-material/Preview";
-import SaveIcon from "@mui/icons-material/Save";
-import ReplayIcon from "@mui/icons-material/Replay";
-import CalculateIcon from "@mui/icons-material/Calculate";
+/* eslint-disable react/prop-types */
+// Tham số bốc thăm: mức chung cho mọi giải, riêng cho một giải, hoặc riêng cho một giai đoạn.
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "react-toastify";
 
+import { Alert, Autocomplete, Button, Skeleton, TextField } from "dreamspos/ui";
+import {
+  BRACKET_TYPE,
+  Empty,
+  Facts,
+  Fold,
+  PageTop,
+  Section,
+  Segments,
+  SwitchRow,
+  confirmDialog,
+  fmtNumber,
+  statusOf,
+} from "dreamspos/kit";
+import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
+import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useGetDrawSettingsSchemaQuery,
   useGetGlobalDrawSettingsQuery,
@@ -37,23 +30,28 @@ import {
   useUpdateBracketDrawSettingsMutation,
   useGetEffectiveDrawSettingsQuery,
   usePreviewDrawPlanMutation,
-} from "../../slices/drawSettingsApiSlice";
-import PropTypes from "prop-types";
+} from "slices/drawSettingsApiSlice";
+import { useGetTournamentsQuery, useListTournamentBracketsQuery } from "slices/tournamentsApiSlice";
+import { GROUPS } from "./algoFields";
+import { Choice } from "./liveParts";
 
-import {
-  useGetTournamentsQuery,
-  useListTournamentBracketsQuery,
-} from "../../slices/tournamentsApiSlice";
-import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
-import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import { toast } from "react-toastify";
+const SCOPES = [
+  { value: 0, label: "Mọi giải" },
+  { value: 1, label: "Một giải" },
+  { value: 2, label: "Một giai đoạn" },
+];
+const SCOPE_HINT = [
+  "Mức chung, dùng cho mọi giải chưa có tham số riêng.",
+  "Chỉ áp dụng cho giải được chọn, thay cho mức chung.",
+  "Chỉ áp dụng cho giai đoạn được chọn, thay cho mức của giải.",
+];
+const EMPTY = {};
 
-function deepGet(obj, path, def) {
-  return String(path)
+const getAt = (obj, path) =>
+  String(path)
     .split(".")
-    .reduce((acc, k) => acc?.[k] ?? def, obj);
-}
-function deepSet(obj, path, value) {
+    .reduce((acc, k) => acc?.[k], obj);
+function setAt(obj, path, value) {
   const parts = String(path).split(".");
   const draft = structuredClone(obj || {});
   let cur = draft;
@@ -65,514 +63,457 @@ function deepSet(obj, path, value) {
   cur[parts[parts.length - 1]] = value;
   return draft;
 }
+const errorText = (e, fallback) => e?.data?.message || e?.error || e?.message || fallback;
 
-function FieldInput({ field, value, onChange }) {
-  const { type, label, help, options, min, max, step } = field;
+// Ghép khai báo của máy chủ với tên tiếng Việt, trường chưa có tên dồn vào nhóm "Khác"
+function buildGroups(schema) {
+  const all = new Map(
+    (schema?.sections || []).flatMap((s) => s.fields || []).map((f) => [f.path, f])
+  );
+  const out = GROUPS.map((g) => ({
+    ...g,
+    fields: Object.entries(g.fields)
+      .filter(([path]) => all.has(path))
+      .map(([path, [label, help, names]]) => {
+        const f = { ...all.get(path), label, help, names };
+        all.delete(path);
+        return f;
+      }),
+  }));
+  if (all.size) out.push({ key: "other", title: "Khác", fields: [...all.values()] });
+  return out.filter((g) => g.fields.length);
+}
 
+function Field({ field, own, inherited, onChange }) {
+  const { type, label, help, names, options, min, max, step } = field;
+  const unset = own === undefined || own === null;
+  const value = unset ? inherited : own;
+  const unsetNote = inherited === undefined ? "Chưa đặt." : "Đang theo mức mặc định.";
+  const hint = [help, unset ? unsetNote : ""].filter(Boolean).join(" ");
   if (type === "boolean") {
     return (
-      <FormControlLabel
-        control={<Switch checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />}
-        label={label}
-      />
+      <SwitchRow label={label} hint={hint} checked={Boolean(value)} onChange={(v) => onChange(v)} />
     );
   }
-
-  if (type === "select") {
+  if (type === "select" || names) {
+    const values = type === "select" ? options || [] : Object.keys(names).map(Number);
     return (
-      <FormControl fullWidth>
-        <InputLabel>{label}</InputLabel>
-        <Select label={label} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
-          {(options || []).map((opt) => (
-            <MenuItem key={opt} value={opt}>
-              {opt}
-            </MenuItem>
-          ))}
-        </Select>
-        {help && <FormHelperText>{help}</FormHelperText>}
-      </FormControl>
-    );
-  }
-
-  if (type === "number") {
-    return (
-      <TextField
-        fullWidth
-        type="number"
+      <Choice
         label={label}
         value={value ?? ""}
-        onChange={(e) => {
-          const v = e.target.value;
-          onChange(v === "" ? "" : Number(v));
-        }}
-        inputProps={{ min, max, step }}
-        helperText={help || ""}
+        onChange={onChange}
+        hint={hint}
+        options={values.map((v) => ({ value: v, label: names?.[v] || String(v) }))}
       />
     );
   }
-
+  const isNumber = type === "number";
+  const wrong =
+    isNumber &&
+    value !== "" &&
+    value !== undefined &&
+    ((min !== undefined && value < min) || (max !== undefined && value > max));
   return (
     <TextField
+      size="small"
       fullWidth
+      type={isNumber ? "number" : "text"}
       label={label}
       value={value ?? ""}
-      onChange={(e) => onChange(e.target.value)}
-      helperText={help || ""}
+      error={wrong}
+      onChange={(e) => {
+        const v = e.target.value;
+        onChange(isNumber && v !== "" ? Number(v) : v);
+      }}
+      inputProps={isNumber ? { min, max, step } : undefined}
+      helperText={wrong ? `Chỉ nhận từ ${fmtNumber(min)} đến ${fmtNumber(max)}.` : hint}
     />
   );
 }
 
-export default function AlgoSettingsPage() {
-  // scope: 0=Global, 1=Tournament, 2=Bracket
-  const [tab, setTab] = useState(0);
-  const [tournamentId, setTournamentId] = useState("");
-  const [bracketId, setBracketId] = useState("");
-
-  // schema
-  const { data: schemaRes, isLoading: lSchema, error: eSchema } = useGetDrawSettingsSchemaQuery();
-
-  // global
-  const {
-    data: globalRes,
-    isLoading: lGlobal,
-    error: eGlobal,
-  } = useGetGlobalDrawSettingsQuery(undefined, { skip: tab !== 0 });
-  const [updateGlobal, { isLoading: savingGlobal }] = useUpdateGlobalDrawSettingsMutation();
-
-  // tournaments & brackets for selectors
-  const { data: tourListRes, error: eTours } = useGetTournamentsQuery(
-    { sportType: undefined, groupId: undefined },
-    { skip: tab === 0 }
+function FieldGroup({ group, form, inherited, onChange }) {
+  const row = (f) => (
+    <Field
+      key={f.path}
+      field={f}
+      own={getAt(form, f.path)}
+      inherited={getAt(inherited, f.path)}
+      onChange={(v) => onChange(f.path, v)}
+    />
   );
-  const {
-    data: bracketListRes,
-    isLoading: lBr,
-    error: eBr,
-  } = useListTournamentBracketsQuery(tournamentId, { skip: tab !== 2 || !tournamentId });
-
-  // tournament settings
-  const {
-    data: tRes,
-    isLoading: lT,
-    error: eT,
-  } = useGetTournamentDrawSettingsQuery(tournamentId, { skip: tab !== 1 || !tournamentId });
-  const [updateTournament, { isLoading: savingT }] = useUpdateTournamentDrawSettingsMutation();
-
-  // bracket settings
-  const {
-    data: bRes,
-    isLoading: lB,
-    error: eB,
-  } = useGetBracketDrawSettingsQuery(bracketId, {
-    skip: tab !== 2 || !bracketId,
-  });
-  const [updateBracket, { isLoading: savingB }] = useUpdateBracketDrawSettingsMutation();
-
-  // effective settings preview (for the current scope selection)
-  const effArgs = useMemo(() => {
-    if (tab === 0) return {}; // global only
-    if (tab === 1 && tournamentId) return { tournamentId };
-    if (tab === 2 && (bracketId || tournamentId)) return { tournamentId, bracketId };
-    return {};
-  }, [tab, tournamentId, bracketId]);
-  const {
-    data: effRes,
-    isLoading: lEff,
-    error: eEff,
-  } = useGetEffectiveDrawSettingsQuery(effArgs, {
-    skip: tab === 0 && !tournamentId && !bracketId,
-  });
-
-  // local editable state
-  const initialSettings =
-    tab === 0
-      ? globalRes?.drawSettings
-      : tab === 1
-      ? tRes?.drawSettings
-      : tab === 2
-      ? bRes?.drawSettings
-      : {};
-
-  const [form, setForm] = useState(initialSettings || {});
-  useEffect(() => {
-    setForm(initialSettings || {});
-  }, [tab, initialSettings]);
-
-  const handleFieldChange = (path, v) => setForm((old) => deepSet(old, path, v));
-
-  // preview plan
-  const [previewPlan, { data: planRes, isLoading: lPlan, error: ePlan }] =
-    usePreviewDrawPlanMutation();
-  const [planOverrides, setPlanOverrides] = useState({ groupSize: "", groupCount: "" });
-
-  const schema = schemaRes?.schema;
-  const saving = savingGlobal || savingT || savingB;
-
-  const canSave = tab === 0 || (tab === 1 && tournamentId) || (tab === 2 && bracketId);
-
-  const parseErr = (e, fallback = "Có lỗi xảy ra") =>
-    e?.data?.message || e?.error || e?.message || fallback;
-
-  const onSave = async () => {
-    if (!canSave) {
-      toast.error(
-        tab === 1
-          ? "Chọn Tournament trước khi lưu"
-          : tab === 2
-          ? "Chọn Bracket trước khi lưu"
-          : "Không thể lưu"
-      );
-      return;
-    }
-
-    try {
-      if (tab === 0) {
-        const p = updateGlobal({ drawSettings: form }).unwrap();
-        await toast.promise(p, {
-          loading: "Đang lưu Global...",
-          success: "Đã lưu Global settings",
-          error: (e) => parseErr(e, "Lưu Global thất bại"),
-        });
-      } else if (tab === 1) {
-        const p = updateTournament({ tournamentId, drawSettings: form }).unwrap();
-        await toast.promise(p, {
-          loading: "Đang lưu cho giải...",
-          success: "Đã lưu tham số cho giải",
-          error: (e) => parseErr(e, "Lưu cho giải thất bại"),
-        });
-      } else {
-        const p = updateBracket({ bracketId, drawSettings: form }).unwrap();
-        await toast.promise(p, {
-          loading: "Đang lưu cho bracket...",
-          success: "Đã lưu tham số cho bracket",
-          error: (e) => parseErr(e, "Lưu cho bracket thất bại"),
-        });
-      }
-    } catch (e) {
-      // toast.promise already handled error toast
-    }
-  };
-
-  const onReset = () => {
-    setForm(initialSettings || {});
-    toast.success("Đã khôi phục giá trị đã lưu");
-  };
-
-  const runPreviewPlan = async () => {
-    const base = {
-      override: form,
-      groupSize: planOverrides.groupSize === "" ? undefined : Number(planOverrides.groupSize),
-      groupCount: planOverrides.groupCount === "" ? undefined : Number(planOverrides.groupCount),
-    };
-    try {
-      if (tab === 2 && bracketId) {
-        const p = previewPlan({ bracketId, ...base }).unwrap();
-        await toast.promise(p, {
-          loading: "Đang tính preview...",
-          success: "Đã tính xong preview",
-          error: (e) => parseErr(e, "Preview lỗi"),
-        });
-      } else if ((tab === 1 || tab === 0) && tournamentId) {
-        const p = previewPlan({ tournamentId, ...base }).unwrap();
-        await toast.promise(p, {
-          loading: "Đang tính preview...",
-          success: "Đã tính xong preview",
-          error: (e) => parseErr(e, "Preview lỗi"),
-        });
-      } else {
-        toast.error("Hãy chọn Tournament (hoặc Bracket) để preview");
-      }
-    } catch (e) {
-      // handled in toast.promise
-    }
-  };
-
-  // Error toasts for queries (load-time)
-  useEffect(() => {
-    if (eSchema) toast.error(parseErr(eSchema, "Không tải được schema"));
-  }, [eSchema]);
-  useEffect(() => {
-    if (eGlobal && tab === 0) toast.error(parseErr(eGlobal, "Không tải được Global settings"));
-  }, [eGlobal, tab]);
-  useEffect(() => {
-    if (eTours && tab !== 0) toast.error(parseErr(eTours, "Không tải được danh sách giải"));
-  }, [eTours, tab]);
-  useEffect(() => {
-    if (eT && tab === 1) toast.error(parseErr(eT, "Không tải được settings của giải"));
-  }, [eT, tab]);
-  useEffect(() => {
-    if (eBr && tab === 2) toast.error(parseErr(eBr, "Không tải được danh sách brackets"));
-  }, [eBr, tab]);
-  useEffect(() => {
-    if (eB && tab === 2) toast.error(parseErr(eB, "Không tải được settings của bracket"));
-  }, [eB, tab]);
-  useEffect(() => {
-    if (eEff) toast.error(parseErr(eEff, "Không lấy được effective settings"));
-  }, [eEff]);
-  useEffect(() => {
-    if (ePlan) toast.error(parseErr(ePlan, "Preview lỗi"));
-  }, [ePlan]);
-
+  const switches = group.fields.filter((f) => f.type === "boolean");
+  const inputs = group.fields.filter((f) => f.type !== "boolean");
   return (
-    <DashboardLayout>
-      <DashboardNavbar />
-      {/* Toast container (có thể đặt ở App root, nhưng để đây cũng OK) */}
-      <Box p={2} sx={{ maxWidth: 1200, mx: "auto" }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-          <TuneIcon />
-          <Typography variant="h5" fontWeight={700}>
-            Tham số thuật toán bốc thăm
-          </Typography>
-        </Stack>
-
-        <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-          <Tabs value={tab} onChange={(_, v) => setTab(v)}>
-            <Tab label="Global (mặc định)" />
-            <Tab label="Theo giải (Tournament)" />
-            <Tab label="Theo bảng/nhánh (Bracket)" />
-          </Tabs>
-
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ mt: 2 }}>
-            {tab === 1 && (
-              <FormControl fullWidth>
-                <InputLabel>Chọn Tournament</InputLabel>
-                <Select
-                  label="Chọn Tournament"
-                  value={tournamentId}
-                  onChange={(e) => {
-                    setTournamentId(e.target.value);
-                    setBracketId("");
-                    toast("Đã chọn tournament");
-                  }}
-                >
-                  {(tourListRes?.tournaments || tourListRes || []).map((t) => (
-                    <MenuItem key={t._id || t.id} value={t._id || t.id}>
-                      {t.name || t.title}
-                    </MenuItem>
-                  ))}
-                </Select>
-                <FormHelperText>Override tham số cho giải này</FormHelperText>
-              </FormControl>
-            )}
-
-            {tab === 2 && (
-              <>
-                <FormControl fullWidth>
-                  <InputLabel>Chọn Tournament</InputLabel>
-                  <Select
-                    label="Chọn Tournament"
-                    value={tournamentId}
-                    onChange={(e) => {
-                      setTournamentId(e.target.value);
-                      setBracketId("");
-                      toast("Đã chọn tournament");
-                    }}
-                  >
-                    {(tourListRes?.tournaments || tourListRes || []).map((t) => (
-                      <MenuItem key={t._id || t.id} value={t._id || t.id}>
-                        {t.name || t.title}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-
-                <FormControl fullWidth disabled={!tournamentId || lBr}>
-                  <InputLabel>Chọn Bracket</InputLabel>
-                  <Select
-                    label="Chọn Bracket"
-                    value={bracketId}
-                    onChange={(e) => {
-                      setBracketId(e.target.value);
-                      toast("Đã chọn bracket");
-                    }}
-                  >
-                    {(Array.isArray(bracketListRes) ? bracketListRes : []).map((b) => (
-                      <MenuItem key={b._id} value={b._id}>
-                        {b.name} — {b.type}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                  {eBr && <FormHelperText error>Lỗi tải brackets</FormHelperText>}
-                </FormControl>
-              </>
-            )}
-          </Stack>
-        </Paper>
-
-        <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-          {/* LEFT: form */}
-          <Paper variant="outlined" sx={{ p: 2, flex: 1 }}>
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-              <Typography variant="h6" fontWeight={700}>
-                Thiết lập
-              </Typography>
-              {saving && <CircularProgress size={16} />}
-            </Stack>
-
-            {lSchema || (tab === 0 && lGlobal) || (tab === 1 && lT) || (tab === 2 && lB) ? (
-              <Box textAlign="center" py={4}>
-                <CircularProgress />
-              </Box>
-            ) : eSchema ? (
-              <Alert severity="error">Không tải được schema.</Alert>
-            ) : (
-              <Stack spacing={2}>
-                {(schema?.sections || []).map((sec) => (
-                  <Box key={sec.key}>
-                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                      <Typography fontWeight={700}>{sec.title}</Typography>
-                      {sec.key === "seed" && <Chip size="small" label="Reproducible" />}
-                    </Stack>
-                    <Stack spacing={2}>
-                      {(sec.fields || []).map((f) => {
-                        const val = deepGet(form, f.path, "");
-                        return (
-                          <Tooltip key={f.path} title={f.help || ""} placement="top-start" arrow>
-                            <Box>
-                              <FieldInput
-                                field={f}
-                                value={val}
-                                onChange={(v) => {
-                                  handleFieldChange(f.path, v);
-                                }}
-                              />
-                            </Box>
-                          </Tooltip>
-                        );
-                      })}
-                    </Stack>
-                    <Divider sx={{ my: 2 }} />
-                  </Box>
-                ))}
-              </Stack>
-            )}
-
-            <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-              <Button
-                variant="contained"
-                startIcon={<SaveIcon />}
-                disabled={!canSave || saving}
-                onClick={onSave}
-                sx={{ color: "white !important" }}
-              >
-                Lưu
-              </Button>
-              <Button
-                variant="outlined"
-                startIcon={<ReplayIcon />}
-                disabled={saving}
-                onClick={onReset}
-              >
-                Khôi phục giá trị đã lưu
-              </Button>
-            </Stack>
-          </Paper>
-
-          {/* RIGHT: effective + preview */}
-          <Paper variant="outlined" sx={{ p: 2, width: { md: 420 } }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-              <PreviewIcon />
-              <Typography fontWeight={700}>Effective settings</Typography>
-            </Stack>
-
-            {lEff ? (
-              <Box textAlign="center" py={2}>
-                <CircularProgress size={20} />
-              </Box>
-            ) : (
-              <Box
-                component="pre"
-                sx={{
-                  fontSize: 12,
-                  bgcolor: "var(--dp-soft)",
-                  p: 1,
-                  borderRadius: 1,
-                  maxHeight: 220,
-                  overflow: "auto",
-                }}
-              >
-                {JSON.stringify(
-                  effRes?.effective || (tab === 0 ? globalRes?.drawSettings : {}),
-                  null,
-                  2
-                )}
-              </Box>
-            )}
-
-            <Divider sx={{ my: 2 }} />
-
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-              <CalculateIcon />
-              <Typography fontWeight={700}>Preview chia bảng</Typography>
-            </Stack>
-
-            <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-              <TextField
-                label="groupSize (override)"
-                type="number"
-                value={planOverrides.groupSize}
-                onChange={(e) => setPlanOverrides((s) => ({ ...s, groupSize: e.target.value }))}
-                fullWidth
-              />
-              <TextField
-                label="groupCount (override)"
-                type="number"
-                value={planOverrides.groupCount}
-                onChange={(e) => setPlanOverrides((s) => ({ ...s, groupCount: e.target.value }))}
-                fullWidth
-              />
-            </Stack>
-
-            <Button fullWidth variant="outlined" onClick={runPreviewPlan} disabled={lPlan}>
-              Tính thử (không tạo phiên)
-            </Button>
-
-            {lPlan && (
-              <Box textAlign="center" py={1}>
-                <CircularProgress size={18} />
-              </Box>
-            )}
-            {ePlan && (
-              <Alert sx={{ mt: 1 }} severity="error">
-                Preview lỗi.
-              </Alert>
-            )}
-
-            {planRes?.planned && (
-              <Box sx={{ mt: 2 }}>
-                <Typography variant="body2" fontWeight={700}>
-                  Kết quả:
-                </Typography>
-                <Typography variant="body2">Đội đăng ký: {planRes.regCount}</Typography>
-                <Typography variant="body2">
-                  groupSizes: {JSON.stringify(planRes.planned.groupSizes)}
-                </Typography>
-                <Typography variant="body2">byes: {planRes.planned.byes}</Typography>
-              </Box>
-            )}
-          </Paper>
-        </Stack>
-      </Box>
-    </DashboardLayout>
+    <div className="al-form">
+      {inputs.length ? <div className="al-two al-wide">{inputs.map(row)}</div> : null}
+      {switches.length ? <div>{switches.map(row)}</div> : null}
+    </div>
   );
 }
 
-FieldInput.propTypes = {
-  field: PropTypes.shape({
-    type: PropTypes.oneOf(["boolean", "select", "number", "text"]).isRequired,
-    label: PropTypes.string.isRequired,
-    help: PropTypes.string,
-    options: PropTypes.arrayOf(PropTypes.oneOfType([PropTypes.string, PropTypes.number])),
-    min: PropTypes.number,
-    max: PropTypes.number,
-    step: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    // nếu bạn có dùng field.path ở ngoài, có thể khai báo thêm:
-    path: PropTypes.string,
-  }).isRequired,
-  value: PropTypes.any,
-  onChange: PropTypes.func.isRequired,
-};
+function TournamentPicker({ list, value, onChange, loading, label = "Giải" }) {
+  return (
+    <Autocomplete
+      value={list.find((t) => (t._id || t.id) === value) || null}
+      onChange={(_e, t) => onChange(t ? t._id || t.id : "")}
+      options={list}
+      loading={loading}
+      loadingText="Đang tải"
+      noOptionsText="Không có giải phù hợp"
+      getOptionLabel={(t) => t?.name || t?.title || ""}
+      isOptionEqualToValue={(a, b) => (a._id || a.id) === (b._id || b.id)}
+      renderOption={(props, t) => (
+        <li {...props} key={t._id || t.id}>
+          {t.name || t.title}
+        </li>
+      )}
+      renderInput={(params) => (
+        <TextField {...params} size="small" label={label} placeholder="Nhập tên giải" />
+      )}
+    />
+  );
+}
 
-FieldInput.defaultProps = {
-  value: "",
-};
+// [4,4,3] → "2 bảng 4 đội, 1 bảng 3 đội"
+function describeSizes(sizes = []) {
+  const count = new Map();
+  sizes.forEach((n) => count.set(n, (count.get(n) || 0) + 1));
+  return [...count]
+    .sort((a, b) => b[0] - a[0])
+    .map(([n, c]) => `${c} bảng ${n} đội`)
+    .join(", ");
+}
+
+export default function AlgoSettingsPage() {
+  const [scope, setScope] = useState(0); // 0 mọi giải, 1 một giải, 2 một giai đoạn
+  const [tournamentId, setTournamentId] = useState("");
+  const [bracketId, setBracketId] = useState("");
+
+  const schemaQ = useGetDrawSettingsSchemaQuery();
+  const globalQ = useGetGlobalDrawSettingsQuery(undefined, { skip: scope !== 0 });
+  const tourQ = useGetTournamentDrawSettingsQuery(tournamentId, {
+    skip: scope !== 1 || !tournamentId,
+  });
+  const brQ = useGetBracketDrawSettingsQuery(bracketId, { skip: scope !== 2 || !bracketId });
+  const toursQ = useGetTournamentsQuery({ sportType: undefined, groupId: undefined });
+  const bracketsQ = useListTournamentBracketsQuery(tournamentId, {
+    skip: scope !== 2 || !tournamentId,
+  });
+  const [updateGlobal, { isLoading: savingG }] = useUpdateGlobalDrawSettingsMutation();
+  const [updateTournament, { isLoading: savingT }] = useUpdateTournamentDrawSettingsMutation();
+  const [updateBracket, { isLoading: savingB }] = useUpdateBracketDrawSettingsMutation();
+  const saving = savingG || savingT || savingB;
+
+  const chosen = scope === 0 || (scope === 1 && tournamentId) || (scope === 2 && bracketId);
+  const settingsQ = [globalQ, tourQ, brQ][scope];
+
+  // Tham số thực tế sau khi gộp mức chung, mức của giải và mức của giai đoạn
+  const effArgs = useMemo(() => {
+    if (scope === 1 && tournamentId) return { tournamentId };
+    if (scope === 2 && tournamentId) return { tournamentId, bracketId };
+    return {};
+  }, [scope, tournamentId, bracketId]);
+  const effQ = useGetEffectiveDrawSettingsQuery(effArgs);
+  const effective = effQ.currentData?.effective;
+
+  const saved = (chosen && settingsQ.currentData?.drawSettings) || EMPTY;
+  const [form, setForm] = useState(saved);
+  useEffect(() => {
+    setForm(saved);
+  }, [saved]);
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+
+  const [previewPlan, { data: plan, isLoading: planning, error: planError, reset: resetPlan }] =
+    usePreviewDrawPlanMutation();
+  const [size, setSize] = useState({ groupSize: "", groupCount: "" });
+
+  const tournaments = toursQ.data?.tournaments || [];
+  const brackets = Array.isArray(bracketsQ.currentData) ? bracketsQ.currentData : [];
+  const groups = useMemo(() => buildGroups(schemaQ.data?.schema), [schemaQ.data]);
+
+  // Đổi phạm vi hoặc đổi giải thì mất phần đang sửa, nên hỏi trước
+  const switchTo = async (apply) => {
+    if (dirty) {
+      const ok = await confirmDialog({
+        title: "Bỏ các thay đổi chưa lưu?",
+        text: "Các tham số đang sửa dở sẽ trở về giá trị đã lưu.",
+        confirm: "Bỏ thay đổi",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    apply();
+    resetPlan();
+  };
+  const pickTournament = (id) => {
+    setTournamentId(id);
+    setBracketId("");
+  };
+
+  const onSave = async () => {
+    try {
+      if (scope === 0) await updateGlobal({ drawSettings: form }).unwrap();
+      else if (scope === 1) await updateTournament({ tournamentId, drawSettings: form }).unwrap();
+      else await updateBracket({ bracketId, drawSettings: form }).unwrap();
+      toast.success(
+        ["Đã lưu tham số chung", "Đã lưu tham số cho giải", "Đã lưu tham số cho giai đoạn"][scope]
+      );
+      effQ.refetch();
+    } catch (e) {
+      toast.error(errorText(e, "Chưa lưu được tham số"));
+    }
+  };
+
+  const runPreview = async () => {
+    const base = {
+      override: form,
+      groupSize: size.groupSize === "" ? undefined : Number(size.groupSize),
+      groupCount: size.groupCount === "" ? undefined : Number(size.groupCount),
+    };
+    try {
+      if (scope === 2 && bracketId) await previewPlan({ bracketId, ...base }).unwrap();
+      else await previewPlan({ tournamentId, ...base }).unwrap();
+    } catch {
+      // lỗi hiện ngay dưới nút Tính thử
+    }
+  };
+
+  const loadError = schemaQ.error || (chosen && settingsQ.error);
+  const loading = schemaQ.isLoading || (chosen && !settingsQ.currentData);
+  let body;
+  if (!chosen) {
+    body = (
+      <Section title="Tham số">
+        <Empty
+          icon="tune"
+          title={scope === 1 || !tournamentId ? "Chưa chọn giải" : "Chưa chọn giai đoạn"}
+          text="Chọn ở phần Phạm vi áp dụng để xem và sửa tham số."
+        />
+      </Section>
+    );
+  } else if (loadError) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button
+            size="small"
+            onClick={() => {
+              schemaQ.refetch();
+              settingsQ.refetch();
+            }}
+          >
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được tham số. {errorText(loadError, "")}
+      </Alert>
+    );
+  } else if (loading) {
+    body = (
+      <Section title="Tham số">
+        <div aria-busy="true">
+          <Skeleton height={48} />
+          <Skeleton height={48} />
+          <Skeleton height={48} />
+        </div>
+      </Section>
+    );
+  } else {
+    body = groups.map((g) => {
+      const fields = (
+        <FieldGroup
+          group={g}
+          form={form}
+          inherited={effective}
+          onChange={(path, v) => setForm((old) => setAt(old, path, v))}
+        />
+      );
+      return g.fold ? (
+        <Section key={g.key} title={g.title} desc={g.desc}>
+          <Fold title={`Mở ${g.fields.length} tham số`}>{fields}</Fold>
+        </Section>
+      ) : (
+        <Section key={g.key} title={g.title} desc={g.desc}>
+          {fields}
+        </Section>
+      );
+    });
+  }
+
+  const planTarget = scope === 2 ? bracketId || tournamentId : tournamentId;
+  return (
+    <DashboardLayout>
+      <DashboardNavbar />
+      <PageTop desc="Cách hệ thống chia bảng và ghép cặp khi bốc thăm. Đặt chung cho mọi giải, hoặc riêng cho một giải, một giai đoạn." />
+      <div className="kit-stack">
+        <Section title="Phạm vi áp dụng" desc={SCOPE_HINT[scope]}>
+          <div className="al-form">
+            <div>
+              <Segments
+                label="Phạm vi áp dụng"
+                value={scope}
+                onChange={(v) => {
+                  if (v !== scope) switchTo(() => setScope(v));
+                }}
+                options={SCOPES}
+              />
+            </div>
+            {scope !== 0 ? (
+              <div className="al-two al-wide">
+                <TournamentPicker
+                  list={tournaments}
+                  loading={toursQ.isLoading}
+                  value={tournamentId}
+                  onChange={(id) => switchTo(() => pickTournament(id))}
+                />
+                {scope === 2 ? (
+                  <Choice
+                    label="Giai đoạn"
+                    value={bracketId}
+                    disabled={!tournamentId || bracketsQ.isFetching}
+                    onChange={(id) => switchTo(() => setBracketId(id))}
+                    hint={
+                      tournamentId && bracketsQ.currentData && !brackets.length
+                        ? "Giải này chưa có giai đoạn nào."
+                        : undefined
+                    }
+                    options={brackets.map((b) => ({
+                      value: b._id,
+                      label: `${b.name} (${statusOf(BRACKET_TYPE, b.type).label})`,
+                    }))}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {toursQ.error ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button size="small" onClick={toursQ.refetch}>
+                    Tải lại
+                  </Button>
+                }
+              >
+                Chưa tải được danh sách giải. {errorText(toursQ.error, "")}
+              </Alert>
+            ) : null}
+            {scope === 2 && bracketsQ.error ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button size="small" onClick={bracketsQ.refetch}>
+                    Tải lại
+                  </Button>
+                }
+              >
+                Chưa tải được các giai đoạn. {errorText(bracketsQ.error, "")}
+              </Alert>
+            ) : null}
+          </div>
+        </Section>
+
+        <div className="al-algo">
+          <div className="kit-stack">{body}</div>
+          <Section
+            className="al-sticky"
+            title="Tính thử chia bảng"
+            desc="Dùng số đội đã đăng ký và tham số đang sửa. Không tạo buổi bốc thăm nào."
+          >
+            <div className="al-form">
+              {scope === 0 ? (
+                <TournamentPicker
+                  label="Thử với giải"
+                  list={tournaments}
+                  loading={toursQ.isLoading}
+                  value={tournamentId}
+                  onChange={(id) => {
+                    pickTournament(id);
+                    resetPlan();
+                  }}
+                />
+              ) : null}
+              <div className="al-two">
+                <TextField
+                  size="small"
+                  fullWidth
+                  type="number"
+                  label="Thử số đội mỗi bảng"
+                  placeholder="Theo tham số"
+                  value={size.groupSize}
+                  onChange={(e) => setSize((s) => ({ ...s, groupSize: e.target.value }))}
+                />
+                <TextField
+                  size="small"
+                  fullWidth
+                  type="number"
+                  label="Thử số bảng"
+                  placeholder="Theo tham số"
+                  value={size.groupCount}
+                  onChange={(e) => setSize((s) => ({ ...s, groupCount: e.target.value }))}
+                />
+              </div>
+              <div>
+                <Button variant="outlined" onClick={runPreview} disabled={planning || !planTarget}>
+                  {planning ? "Đang tính" : "Tính thử"}
+                </Button>
+                {!planTarget ? (
+                  <p className="kit-sub" style={{ margin: "8px 0 0" }}>
+                    Chọn một giải để tính thử.
+                  </p>
+                ) : null}
+              </div>
+              {planError ? (
+                <Alert severity="error">Chưa tính được. {errorText(planError, "")}</Alert>
+              ) : null}
+              {plan?.planned && !planError ? (
+                <Facts
+                  rows={[
+                    ["Số đội đăng ký", fmtNumber(plan.regCount)],
+                    ["Số bảng", fmtNumber(plan.planned.groupSizes?.length || 0)],
+                    [
+                      "Cách chia",
+                      describeSizes(plan.planned.groupSizes) || "Chưa có đội nào để chia",
+                    ],
+                    ["Suất miễn đấu", fmtNumber(plan.planned.byes || 0)],
+                  ]}
+                />
+              ) : null}
+              <Fold title="Tham số thực tế (JSON)">
+                {effQ.error ? (
+                  <p className="al-err">
+                    Chưa lấy được tham số thực tế. {errorText(effQ.error, "")}
+                  </p>
+                ) : (
+                  <pre className="al-json">
+                    {effQ.isFetching ? "Đang tải" : JSON.stringify(effective || {}, null, 2)}
+                  </pre>
+                )}
+              </Fold>
+            </div>
+          </Section>
+        </div>
+        {dirty ? (
+          <div className="al-bulk al-savebar" role="region" aria-label="Thay đổi chưa lưu">
+            <span>Có thay đổi chưa lưu</span>
+            <div className="kit-row">
+              <Button
+                variant="outlined"
+                color="inherit"
+                disabled={saving}
+                onClick={() => setForm(saved)}
+              >
+                Bỏ thay đổi
+              </Button>
+              <Button variant="contained" disabled={saving} onClick={onSave}>
+                {saving ? "Đang lưu" : "Lưu tham số"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <Footer />
+    </DashboardLayout>
+  );
+}

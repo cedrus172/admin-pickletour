@@ -1,44 +1,34 @@
-// layouts/CamClipGrantsPage.jsx
-// Admin: cấu hình + cấp quyền "Cắt Cam Sân" (PickClip) cho mọi venue có camera.
+// Cắt Cam Sân (PickClip): bật cho từng sân, chọn camera được cắt và cấp quyền cho người dùng.
+/* eslint-disable react/prop-types */
 import React, { useEffect, useState } from "react";
-import PropTypes from "prop-types";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 import {
   Alert,
-  Box,
   Button,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControlLabel,
-  IconButton,
   MenuItem,
-  Paper,
-  Stack,
-  Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-  Tooltip,
-  Typography,
 } from "dreamspos/ui";
-import AddIcon from "@mui/icons-material/Add";
-import DeleteIcon from "@mui/icons-material/Delete";
-import EditIcon from "@mui/icons-material/Edit";
-import SettingsIcon from "@mui/icons-material/Settings";
-import SearchIcon from "@mui/icons-material/Search";
-import { toast } from "react-toastify";
-
+import {
+  Empty,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  SearchBox,
+  Section,
+  Segments,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-
+import Footer from "examples/Footer";
 import {
   useAdminCamClipVenuesQuery,
   useCreateCamClipVenueMutation,
@@ -56,17 +46,18 @@ import {
   useSetCamClipConfigMutation,
   useRemoveCamClipGrantMutation,
 } from "slices/camClipApiSlice";
+import { Health, LoadError, LoadingRows, errText } from "./liveShared";
 
 const DURATIONS = [
   { label: "1 tuần", days: 7 },
   { label: "1 tháng", days: 30 },
   { label: "1 năm", days: 365 },
-  { label: "Vĩnh viễn", days: 0 },
+  { label: "Không giới hạn", days: 0 },
 ];
 
 function expiryLabel(expiresAt, expired) {
   if (expired) return "Hết hạn";
-  if (!expiresAt) return "Vĩnh viễn";
+  if (!expiresAt) return "Không giới hạn";
   const ms = new Date(expiresAt).getTime() - Date.now();
   if (ms <= 0) return "Hết hạn";
   const h = Math.floor(ms / 3600000);
@@ -75,64 +66,91 @@ function expiryLabel(expiresAt, expired) {
 }
 
 const STREAMS = [
-  { label: "Luồng chính (nét)", value: 0 },
-  { label: "Luồng phụ (nhẹ)", value: 1 },
+  { label: "Nét nhất", value: 0 },
+  { label: "Nhẹ, mạng yếu vẫn xem được", value: 1 },
 ];
-const NVR_VENDORS = [
-  { value: "dahua", label: "NVR Dahua — đủ tính năng (cắt theo phút, tua lại, ghi trực tiếp)" },
-  { value: "hikvision", label: "NVR Hikvision — chỉ ghi hình trực tiếp theo thời gian" },
+const VENDORS = [
+  { value: "dahua", label: "Dahua" },
+  { value: "hikvision", label: "Hikvision" },
 ];
 
-function VendorSelect({ value, onChange, sx }) {
+/** Địa chỉ máy tại sân + đầu ghi: dùng chung cho Cài đặt sân và Thêm sân. */
+function VenueFields({ v, set, hasPass }) {
+  // Trang quản trị dạng https cần đăng nhập riêng (không phải mật khẩu đầu ghi)
+  const needLogin = /^https:\/\//i.test(String(v.piAdminUrl || "").trim());
   return (
-    <TextField
-      select fullWidth size="small" label="Loại đầu thu" value={value || "dahua"}
-      onChange={(e) => onChange(e.target.value)} sx={sx}
-      helperText="Quyết định chức năng trên app: Dahua cắt clip theo phút, Hikvision chỉ ghi hình trực tiếp."
-    >
-      {NVR_VENDORS.map((o) => (<MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>))}
-    </TextField>
-  );
-}
-
-VendorSelect.propTypes = {
-  value: PropTypes.string,
-  onChange: PropTypes.func.isRequired,
-  sx: PropTypes.object,
-};
-
-const ADMIN_URL_LABEL = "Địa chỉ quản trị camera — để thêm/sửa camera";
-const ADMIN_URL_HELP = "Pi qua Tailscale (http://100.x.x.x:9997) hoặc trang quản trị https://….pickletour.vn (sân dùng DDNS, cần đăng nhập). Thêm ?nvr=<số> để chỉ quản lý một đầu ghi.";
-
-// Trang quản trị dạng https cần tài khoản/mật khẩu (đăng nhập của trang, không phải của đầu ghi).
-function AdminLoginFields({ url, user, onUser, pass, onPass, hasPass }) {
-  if (!/^https:\/\//i.test(String(url || "").trim())) return null;
-  return (
-    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 1.5 }}>
-      <TextField size="small" fullWidth label="Tài khoản trang quản trị" autoComplete="off" value={user} onChange={(e) => onUser(e.target.value)} />
+    <>
       <TextField
-        size="small" fullWidth type="password" autoComplete="new-password" label="Mật khẩu trang quản trị" value={pass}
-        onChange={(e) => onPass(e.target.value)}
-        placeholder={hasPass ? "Đã lưu — để trống nếu không đổi" : ""}
-        InputLabelProps={hasPass ? { shrink: true } : undefined}
+        fullWidth
+        label="Địa chỉ xem video của sân"
+        placeholder="https://tensan.pickletour.vn"
+        value={v.piBaseUrl}
+        onChange={(e) => set.setPiBaseUrl(e.target.value)}
+        helperText="Địa chỉ công khai của máy đặt tại sân. Thiếu địa chỉ này thì sân không hiện trên ứng dụng."
       />
-    </Stack>
+      <TextField
+        fullWidth
+        label="Địa chỉ quản trị camera"
+        placeholder="http://100.x.x.x:9997 hoặc https://nvr.pickletour.vn/?nvr=1"
+        value={v.piAdminUrl}
+        onChange={(e) => set.setPiAdminUrl(e.target.value)}
+        helperText="Cần có để thêm, sửa camera ngay tại đây. Thêm ?nvr=1 vào cuối để chỉ quản lý đầu ghi số 1."
+      />
+      {needLogin ? (
+        <div className="lv-two">
+          <TextField
+            fullWidth
+            label="Tài khoản trang quản trị"
+            autoComplete="off"
+            value={v.piAdminUser}
+            onChange={(e) => set.setPiAdminUser(e.target.value)}
+          />
+          <TextField
+            fullWidth
+            type="password"
+            autoComplete="new-password"
+            label="Mật khẩu trang quản trị"
+            value={v.piAdminPass}
+            onChange={(e) => set.setPiAdminPass(e.target.value)}
+            helperText={hasPass ? "Đã lưu mật khẩu. Để trống nếu không đổi." : ""}
+          />
+        </div>
+      ) : null}
+      <TextField
+        select
+        fullWidth
+        label="Hãng đầu ghi"
+        value={v.nvrVendor || "dahua"}
+        onChange={(e) => set.setNvrVendor(e.target.value)}
+        helperText={
+          v.nvrVendor === "hikvision"
+            ? "Người dùng chỉ ghi được hình đang diễn ra, không cắt lại được đoạn đã qua."
+            : "Người dùng cắt được clip theo phút, tua lại và ghi hình đang diễn ra."
+        }
+      >
+        {VENDORS.map((o) => (
+          <MenuItem key={o.value} value={o.value}>
+            {o.label}
+          </MenuItem>
+        ))}
+      </TextField>
+    </>
   );
 }
 
-AdminLoginFields.propTypes = {
-  url: PropTypes.string,
-  user: PropTypes.string,
-  onUser: PropTypes.func.isRequired,
-  pass: PropTypes.string,
-  onPass: PropTypes.func.isRequired,
-  hasPass: PropTypes.bool,
+const EMPTY_NVR = {
+  name: "",
+  host: "",
+  user: "admin",
+  password: "",
+  vendor: "dahua",
+  channels: 16,
+  rtspPort: 554,
+  webPort: 80,
 };
 
-const EMPTY_NVR = { name: "", host: "", user: "admin", password: "", vendor: "dahua", channels: 16, rtspPort: 554, webPort: 80 };
-
-// Camera của sân: danh sách camera đang cho cắt clip (lưu trên Pi của sân) + thêm / sửa / xoá, thêm đầu ghi.
-function CameraSection({ venueId, piAdminUrl, nvrVendor }) {
+/** Camera của sân, lưu trên máy đặt tại sân. */
+function CameraSection({ venueId, piAdminUrl, nvrVendor, onSetup }) {
   const { data, isFetching, error, refetch } = useCamClipPiQuery(venueId, { skip: !piAdminUrl });
   const [addCamera, { isLoading: adding }] = useAddCamClipPiCameraMutation();
   const [updateCamera, { isLoading: updating }] = useUpdateCamClipPiCameraMutation();
@@ -152,6 +170,7 @@ function CameraSection({ venueId, piAdminUrl, nvrVendor }) {
   const [subtype, setSubtype] = useState(0);
   const [description, setDescription] = useState("");
   const [scanned, setScanned] = useState(null); // kênh quét được trên đầu ghi
+  const [formOpen, setFormOpen] = useState(false);
   const [showNvrForm, setShowNvrForm] = useState(false);
   const freshNvr = () => ({ ...EMPTY_NVR, vendor: nvrVendor === "hikvision" ? "hikvision" : "dahua" });
   const [nvr, setNvr] = useState(freshNvr);
@@ -162,10 +181,10 @@ function CameraSection({ venueId, piAdminUrl, nvrVendor }) {
   }, [nvrs, nvrId]);
 
   const resetForm = () => {
-    setEditingId(null); setChannel(""); setName(""); setSubtype(0); setDescription("");
+    setFormOpen(false); setScanned(null); setEditingId(null); setChannel(""); setName(""); setSubtype(0); setDescription("");
   };
   const startEdit = (c) => {
-    setEditingId(c.id); setNvrId(c.nvrId); setChannel(String(c.channel)); setName(c.name);
+    setFormOpen(true); setEditingId(c.id); setNvrId(c.nvrId); setChannel(String(c.channel)); setName(c.name);
     setSubtype(c.subtype); setDescription(c.description || "");
   };
 
@@ -188,7 +207,13 @@ function CameraSection({ venueId, piAdminUrl, nvrVendor }) {
     }
   };
   const onRemove = async (c) => {
-    if (!window.confirm(`Gỡ camera "${c.name}" khỏi danh sách cắt clip? (Không ảnh hưởng đầu ghi.)`)) return;
+    const ok = await confirmDialog({
+      title: `Gỡ camera "${c.name}"?`,
+      text: "Người dùng không cắt được clip từ camera này nữa. Đầu ghi và video đang lưu không bị ảnh hưởng.",
+      confirm: "Gỡ camera",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await removeCamera({ venueId, cameraId: c.id }).unwrap();
       if (editingId === c.id) resetForm();
@@ -232,161 +257,250 @@ function CameraSection({ venueId, piAdminUrl, nvrVendor }) {
     }
   };
 
+  if (!piAdminUrl) {
+    return (
+      <Empty
+        icon="videocam_off"
+        title="Chưa quản lý được camera"
+        text="Nhập Địa chỉ quản trị camera ở phần Cài đặt sân trước."
+        action={
+          <Button variant="outlined" onClick={onSetup}>
+            Mở cài đặt sân
+          </Button>
+        }
+      />
+    );
+  }
+  if (isFetching && !data) return <LoadingRows rows={3} />;
+  if (error)
+    return <LoadError error={error} what="camera từ máy đặt tại sân" onRetry={refetch} />;
+
+  const nvrField = (key, label, extra = {}) => (
+    <TextField
+      fullWidth
+      label={label}
+      value={nvr[key]}
+      onChange={(e) =>
+        setNvr({ ...nvr, [key]: extra.type === "number" ? Number(e.target.value) : e.target.value })
+      }
+      {...extra}
+    />
+  );
+
   return (
-    <Paper variant="outlined" sx={{ p: 2, ...(editingId ? { borderColor: "info.main" } : {}) }}>
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Typography variant="subtitle2" gutterBottom>Camera của sân ({cameras.length})</Typography>
-        {piAdminUrl && <Button size="small" onClick={() => refetch()} disabled={isFetching}>Tải lại</Button>}
-      </Stack>
-
-      {!piAdminUrl ? (
-        <Typography variant="body2" color="text.secondary">
-          Nhập “Địa chỉ quản trị camera” ở mục Cấu hình rồi bấm Lưu cấu hình để thêm, sửa, xoá camera ngay tại đây.
-        </Typography>
-      ) : isFetching && !data ? (
-        <Box sx={{ textAlign: "center", py: 2 }}><CircularProgress size={22} /></Box>
-      ) : error ? (
-        <Alert severity="error">{error?.data?.message || "Không tải được camera từ Pi của sân."}</Alert>
-      ) : (
-        <>
-          {cameras.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">Sân này chưa có camera nào để cắt clip.</Typography>
-          ) : (
-            <Table size="small">
-              <TableHead sx={{ display: "table-header-group" }}>
-                <TableRow>
-                  <TableCell>Tên camera</TableCell>
-                  <TableCell>Đầu ghi</TableCell>
-                  <TableCell>Kênh</TableCell>
-                  <TableCell>Luồng</TableCell>
-                  <TableCell>Mô tả</TableCell>
-                  <TableCell align="right" />
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {cameras.map((c) => (
-                  <TableRow key={c.id} selected={editingId === c.id}>
-                    <TableCell>{c.name}</TableCell>
-                    <TableCell>{c.nvrName}</TableCell>
-                    <TableCell>{c.channel}</TableCell>
-                    <TableCell>{c.subtype === 1 ? "Phụ" : "Chính"}</TableCell>
-                    <TableCell>{c.description}</TableCell>
-                    <TableCell align="right">
-                      <Tooltip title="Sửa">
-                        <IconButton size="small" color="primary" onClick={() => startEdit(c)}><EditIcon fontSize="small" /></IconButton>
-                      </Tooltip>
-                      <Tooltip title="Gỡ khỏi danh sách cắt clip">
-                        <IconButton size="small" color="error" onClick={() => onRemove(c)}><DeleteIcon fontSize="small" /></IconButton>
-                      </Tooltip>
-                    </TableCell>
-                  </TableRow>
+    <div className="kit-stack">
+      <div className="kit-row">
+        <strong>{cameras.length} camera được cắt clip</strong>
+        <button type="button" className="kit-link" onClick={() => refetch()} disabled={isFetching}>
+          {isFetching ? "Đang tải…" : "Tải lại"}
+        </button>
+        {!formOpen && nvrs.length ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Icon>add</Icon>}
+            onClick={() => setFormOpen(true)}
+          >
+            Thêm camera
+          </Button>
+        ) : null}
+      </div>
+      {!nvrs.length ? (
+        <Alert severity="warning">
+          {nvrScoped
+            ? "Không tìm thấy đầu ghi theo số ?nvr= trong địa chỉ quản trị. Kiểm tra lại ở phần Cài đặt sân."
+            : "Sân chưa có đầu ghi nào. Thêm đầu ghi ở bên dưới rồi mới thêm được camera."}
+        </Alert>
+      ) : null}
+      {formOpen && nvrs.length ? (
+        <div className="lv-box">
+          <strong>{editingId ? "Sửa camera" : "Thêm camera"}</strong>
+          <div className="lv-two">
+            <TextField
+              select
+              fullWidth
+              label="Đầu ghi"
+              value={nvrId}
+              disabled={!!editingId}
+              onChange={(e) => {
+                setNvrId(e.target.value);
+                setScanned(null);
+              }}
+            >
+              {nvrs.map((n) => (
+                <MenuItem key={n.id} value={n.id}>
+                  {n.name} ({n.host})
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              fullWidth
+              type="number"
+              label="Số kênh trên đầu ghi"
+              value={channel}
+              onChange={(e) => setChannel(e.target.value)}
+              inputProps={{ min: 1 }}
+            />
+            <TextField
+              fullWidth
+              label="Tên camera"
+              placeholder="Sân 4"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <TextField
+              select
+              fullWidth
+              label="Chất lượng hình"
+              value={subtype}
+              onChange={(e) => setSubtype(Number(e.target.value))}
+            >
+              {STREAMS.map((o) => (
+                <MenuItem key={o.value} value={o.value}>
+                  {o.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          </div>
+          <TextField
+            fullWidth
+            label="Mô tả (không bắt buộc)"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          {scanned && scanned.length ? (
+            <div>
+              <div className="kit-sub">Bấm vào kênh để chọn:</div>
+              <div className="kit-row" style={{ gap: 6, marginTop: 6 }}>
+                {scanned.map((c) => (
+                  <button
+                    type="button"
+                    key={c.channel}
+                    className="lv-chip"
+                    aria-pressed={String(c.channel) === String(channel)}
+                    disabled={c.added && !editingId}
+                    onClick={() => {
+                      setChannel(String(c.channel));
+                      if (!name.trim() && c.title) setName(c.title);
+                    }}
+                  >
+                    Kênh {c.channel}
+                    {c.title ? `, ${c.title}` : ""}
+                    {c.added ? ` (đã thêm: ${c.cameraName})` : ""}
+                  </button>
                 ))}
-              </TableBody>
-            </Table>
-          )}
-
-          {/* Thêm / sửa camera */}
-          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 2 }}>
-            <Typography variant="caption" color="text.secondary">
-              {editingId ? "Sửa camera" : "Thêm camera muốn cắt clip"}
-            </Typography>
-            {editingId && <Button size="small" onClick={resetForm}>Huỷ</Button>}
-          </Stack>
-          {nvrs.length === 0 ? (
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              {nvrScoped ? "Không tìm thấy đầu ghi theo số ?nvr= trong địa chỉ quản trị." : "Pi của sân chưa có đầu ghi nào. Thêm đầu ghi bên dưới trước."}
-            </Typography>
-          ) : (
-            <>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 1 }}>
-                <TextField size="small" select label="Đầu ghi" value={nvrId} disabled={!!editingId}
-                  onChange={(e) => { setNvrId(e.target.value); setScanned(null); }} sx={{ minWidth: 180 }}>
-                  {nvrs.map((n) => (<MenuItem key={n.id} value={n.id}>{n.name} ({n.host})</MenuItem>))}
-                </TextField>
-                <TextField size="small" type="number" label="Kênh" value={channel}
-                  onChange={(e) => setChannel(e.target.value)} sx={{ width: 100 }} inputProps={{ min: 1 }} />
-                <TextField size="small" label="Tên camera" placeholder="Sân 4" value={name}
-                  onChange={(e) => setName(e.target.value)} sx={{ flex: 1, minWidth: 140 }} />
-                <TextField size="small" select label="Luồng" value={subtype}
-                  onChange={(e) => setSubtype(Number(e.target.value))} sx={{ minWidth: 170 }}>
-                  {STREAMS.map((o) => (<MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>))}
-                </TextField>
-              </Stack>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 1.5 }}>
-                <TextField size="small" label="Mô tả (tuỳ chọn)" value={description}
-                  onChange={(e) => setDescription(e.target.value)} sx={{ flex: 1 }} />
-                <Button variant="outlined" onClick={onScan} disabled={scanning}>{scanning ? "Đang quét…" : "Quét kênh trên đầu ghi"}</Button>
-                <Button variant="outlined" onClick={onTest} disabled={testing}>{testing ? "Đang thử…" : "Thử kết nối"}</Button>
-                <Button variant="contained" sx={{ color: "#fff" }} onClick={onSubmit} disabled={adding || updating}>
-                  {editingId ? "Lưu camera" : "Thêm camera"}
-                </Button>
-              </Stack>
-              {scanned && scanned.length > 0 && (
-                <Stack direction="row" sx={{ mt: 1.5, flexWrap: "wrap", gap: 1 }}>
-                  {scanned.map((c) => (
-                    <Chip
-                      key={c.channel}
-                      size="small"
-                      label={`Kênh ${c.channel}${c.title ? ` · ${c.title}` : ""}${c.added ? ` — đã thêm (${c.cameraName})` : ""}`}
-                      color={String(c.channel) === String(channel) ? "info" : "default"}
-                      variant={c.added ? "filled" : "outlined"}
-                      disabled={c.added && !editingId}
-                      onClick={() => { setChannel(String(c.channel)); if (!name.trim() && c.title) setName(c.title); }}
-                    />
-                  ))}
-                </Stack>
-              )}
-            </>
-          )}
-
-          {/* Thêm đầu ghi */}
-          {!nvrScoped && <Box sx={{ mt: 2 }}>
-            <Button size="small" onClick={() => setShowNvrForm((v) => !v)}>
-              {showNvrForm ? "Ẩn phần thêm đầu ghi" : "Thêm đầu ghi (NVR) mới"}
+              </div>
+            </div>
+          ) : null}
+          <div className="kit-row">
+            <Button variant="contained" onClick={onSubmit} disabled={adding || updating}>
+              {editingId ? "Lưu camera" : "Thêm camera"}
             </Button>
-            {showNvrForm && (
-              <>
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 1 }}>
-                  <TextField size="small" label="Tên đầu ghi" value={nvr.name} onChange={(e) => setNvr({ ...nvr, name: e.target.value })} sx={{ flex: 1 }} />
-                  <TextField size="small" label="Địa chỉ IP (mạng nội bộ sân)" placeholder="192.168.1.200" value={nvr.host}
-                    onChange={(e) => setNvr({ ...nvr, host: e.target.value })} sx={{ flex: 1 }} />
-                  <TextField size="small" select label="Hãng" value={nvr.vendor} onChange={(e) => setNvr({ ...nvr, vendor: e.target.value })} sx={{ minWidth: 130 }}>
-                    <MenuItem value="dahua">Dahua</MenuItem>
-                    <MenuItem value="hikvision">Hikvision</MenuItem>
-                  </TextField>
-                </Stack>
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 1.5 }}>
-                  <TextField size="small" label="Tài khoản" value={nvr.user} onChange={(e) => setNvr({ ...nvr, user: e.target.value })} sx={{ flex: 1 }} />
-                  <TextField size="small" type="password" label="Mật khẩu" autoComplete="new-password" value={nvr.password}
-                    onChange={(e) => setNvr({ ...nvr, password: e.target.value })} sx={{ flex: 1 }} />
-                  <TextField size="small" type="number" label="Số kênh" value={nvr.channels}
-                    onChange={(e) => setNvr({ ...nvr, channels: Number(e.target.value) })} sx={{ width: 100 }} />
-                  <TextField size="small" type="number" label="Cổng RTSP" value={nvr.rtspPort}
-                    onChange={(e) => setNvr({ ...nvr, rtspPort: Number(e.target.value) })} sx={{ width: 110 }} />
-                  <TextField size="small" type="number" label="Cổng web" value={nvr.webPort}
-                    onChange={(e) => setNvr({ ...nvr, webPort: Number(e.target.value) })} sx={{ width: 100 }} />
-                  <Button variant="contained" sx={{ color: "#fff" }} onClick={onAddNvr} disabled={addingNvr}>
-                    {addingNvr ? "Đang thêm…" : "Thêm đầu ghi"}
-                  </Button>
-                </Stack>
-              </>
-            )}
-          </Box>}
-        </>
-      )}
-    </Paper>
+            <Button variant="outlined" color="inherit" onClick={resetForm}>
+              Huỷ
+            </Button>
+            <button type="button" className="kit-link" onClick={onScan} disabled={scanning}>
+              {scanning ? "Đang tìm kênh…" : "Tìm kênh trên đầu ghi"}
+            </button>
+            <button type="button" className="kit-link" onClick={onTest} disabled={testing}>
+              {testing ? "Đang thử…" : "Thử kết nối"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {cameras.length ? (
+        <ul className="kit-list">
+          {cameras.map((c) => (
+            <li key={c.id} className="kit-item lv-job" style={{ paddingInline: 0 }}>
+              <div>
+                <div className="lv-name">{c.name}</div>
+                <div className="kit-sub">
+                  {[
+                    c.nvrName,
+                    `kênh ${c.channel}`,
+                    c.subtype === 1 ? "hình nhẹ" : "hình nét",
+                    c.description,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </div>
+              </div>
+              <div className="lv-do">
+                <Button size="small" variant="outlined" color="inherit" onClick={() => startEdit(c)}>
+                  Sửa
+                </Button>
+                <MoreMenu
+                  label={`Thao tác khác với ${c.name}`}
+                  items={[
+                    {
+                      label: "Gỡ khỏi danh sách cắt clip",
+                      icon: "delete",
+                      danger: true,
+                      onClick: () => onRemove(c),
+                    },
+                  ]}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!nvrScoped ? (
+        showNvrForm ? (
+          <div className="lv-box">
+            <strong>Thêm đầu ghi</strong>
+            <div className="lv-two">
+              {nvrField("name", "Tên đầu ghi")}
+              {nvrField("host", "Địa chỉ trong mạng của sân", { placeholder: "192.168.1.200" })}
+              {nvrField("user", "Tài khoản", { autoComplete: "off" })}
+              {nvrField("password", "Mật khẩu", { type: "password", autoComplete: "new-password" })}
+              <TextField
+                select
+                fullWidth
+                label="Hãng"
+                value={nvr.vendor}
+                onChange={(e) => setNvr({ ...nvr, vendor: e.target.value })}
+              >
+                {VENDORS.map((o) => (
+                  <MenuItem key={o.value} value={o.value}>
+                    {o.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              {nvrField("channels", "Số kênh", { type: "number" })}
+            </div>
+            <Fold title="Cổng kết nối">
+              <div className="lv-two">
+                {nvrField("rtspPort", "Cổng lấy hình (RTSP)", { type: "number" })}
+                {nvrField("webPort", "Cổng trang quản trị", { type: "number" })}
+              </div>
+            </Fold>
+            <div className="kit-row">
+              <Button variant="contained" onClick={onAddNvr} disabled={addingNvr}>
+                {addingNvr ? "Đang thêm…" : "Thêm đầu ghi"}
+              </Button>
+              <Button variant="outlined" color="inherit" onClick={() => setShowNvrForm(false)}>
+                Huỷ
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <button type="button" className="kit-link" onClick={() => setShowNvrForm(true)}>
+              Thêm đầu ghi mới
+            </button>
+          </div>
+        )
+      ) : null}
+    </div>
   );
 }
 
-CameraSection.propTypes = {
-  venueId: PropTypes.string.isRequired,
-  piAdminUrl: PropTypes.string,
-  nvrVendor: PropTypes.string,
-};
-
 function ManageDialog({ venue, onClose }) {
   const venueId = venue.venueId;
-  const { data, isLoading } = useCamClipGrantsQuery(venueId);
+  const { data, isLoading, error, refetch } = useCamClipGrantsQuery(venueId);
+  const [tab, setTab] = useState("grants");
+  const [formOpen, setFormOpen] = useState(false);
   const { data: camData } = useCamClipCamerasQuery(venueId);
   const [setConfig, { isLoading: savingCfg }] = useSetCamClipConfigMutation();
   const [addGrant, { isLoading: adding }] = useAddCamClipGrantMutation();
@@ -394,7 +508,7 @@ function ManageDialog({ venue, onClose }) {
   const [removeGrant] = useRemoveCamClipGrantMutation();
 
   const cameras = camData?.cameras || [];
-  const camName = (camId) => cameras.find((c) => c.id === camId)?.name || `Camera ${camId}`;
+  const camName = (camId) => cameras.find((c) => c.id === camId)?.name || "Camera đã gỡ";
 
   const [enabled, setEnabled] = useState(false);
   const [piBaseUrl, setPiBaseUrl] = useState("");
@@ -426,12 +540,13 @@ function ManageDialog({ venue, onClose }) {
     setPicked((prev) => (prev.includes(camId) ? prev.filter((x) => x !== camId) : [...prev, camId]));
 
   const resetForm = () => {
-    setEditingId(null); setEditingName(""); setPhone(""); setDays(30);
+    setFormOpen(false); setEditingId(null); setEditingName(""); setPhone(""); setDays(30);
     setNote(""); setCamMode("all"); setPicked([]); setReplayOnly(false); setReplayDelay("60");
   };
   const startEdit = (g) => {
+    setFormOpen(true);
     setEditingId(g._id);
-    setEditingName(g.user?.name || g.user?.nickname || g.user?.phone || "Người dùng");
+    setEditingName(g.user?.name || g.user?.nickname || g.user?.phone || "Người dùng chưa có tên");
     setPhone(g.user?.phone || "");
     setNote(g.note || "");
     const cams = Array.isArray(g.cameras) ? g.cameras : [];
@@ -449,7 +564,7 @@ function ManageDialog({ venue, onClose }) {
         piAdminUser: piAdminUser.trim(), ...(piAdminPass ? { piAdminPass } : {}),
       }).unwrap();
       setPiAdminPass("");
-      toast.success("Đã lưu cấu hình");
+      toast.success("Đã lưu cài đặt sân");
     } catch (e) {
       toast.error(e?.data?.message || "Không lưu được");
     }
@@ -483,218 +598,248 @@ function ManageDialog({ venue, onClose }) {
     }
   };
   const onRemove = async (g) => {
-    if (!window.confirm(`Thu hồi quyền của ${g.user?.name || g.user?.phone || "người này"}?`)) return;
-    try { await removeGrant({ id: g._id, venueId }).unwrap(); }
+    const ok = await confirmDialog({
+      title: `Thu hồi quyền của ${g.user?.name || g.user?.phone || "người này"}?`,
+      text: "Người này không xem và cắt được video ở sân này nữa. Có thể cấp lại bất cứ lúc nào.",
+      confirm: "Thu hồi",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await removeGrant({ id: g._id, venueId }).unwrap();
+      if (editingId === g._id) resetForm();
+      toast.success("Đã thu hồi quyền");
+    }
     catch (e) { toast.error(e?.data?.message || "Không thu hồi được"); }
   };
 
   const grants = data?.grants || [];
 
+  const grantForm = (
+    <div className="lv-box">
+      <strong>{editingId ? `Sửa quyền của ${editingName}` : "Cấp quyền cho người dùng"}</strong>
+      <div className="lv-two">
+        <TextField
+          fullWidth
+          label="Số điện thoại"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          disabled={!!editingId}
+          helperText={editingId ? "" : "Số đã đăng ký tài khoản PickleTour."}
+        />
+        <TextField
+          select
+          fullWidth
+          label="Thời hạn"
+          value={days}
+          onChange={(e) => setDays(Number(e.target.value))}
+        >
+          {editingId ? <MenuItem value={-1}>Giữ nguyên hạn đang có</MenuItem> : null}
+          {DURATIONS.map((d) => (
+            <MenuItem key={d.label} value={d.days}>
+              {d.label}
+            </MenuItem>
+          ))}
+        </TextField>
+      </div>
+      <div>
+        <Segments
+          label="Camera được dùng"
+          value={camMode}
+          onChange={setCamMode}
+          options={[
+            { value: "all", label: "Tất cả camera" },
+            { value: "pick", label: "Chọn camera" },
+          ]}
+        />
+        {camMode === "pick" && !cameras.length ? (
+          <div className="lv-err">
+            {errText({ message: camData?.error }) ||
+              "Chưa tải được camera của sân. Kiểm tra Địa chỉ xem video ở phần Cài đặt sân."}
+          </div>
+        ) : null}
+        {camMode === "pick" && cameras.length ? (
+          <div className="kit-row" style={{ gap: 6, marginTop: 8 }}>
+            {cameras.map((c) => (
+              <button
+                type="button"
+                key={c.id}
+                className="lv-chip"
+                aria-pressed={picked.includes(c.id)}
+                onClick={() => togglePick(c.id)}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <SwitchRow
+        label="Chỉ cho xem lại"
+        hint="Không xem và không ghi hình đang diễn ra, chỉ xem và cắt video đã qua một thời gian."
+        checked={replayOnly}
+        onChange={setReplayOnly}
+      />
+      {replayOnly ? (
+        <TextField
+          type="number"
+          label="Chỉ xem video cũ hơn (phút)"
+          value={replayDelay}
+          onChange={(e) => setReplayDelay(e.target.value)}
+          inputProps={{ min: 1, max: 10080 }}
+          helperText="Từ 1 đến 10080 phút (7 ngày)."
+        />
+      ) : null}
+      <TextField
+        fullWidth
+        label="Ghi chú (không bắt buộc)"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+      />
+      <div className="kit-row">
+        <Button variant="contained" onClick={onSubmit} disabled={adding || updating}>
+          {editingId ? "Lưu thay đổi" : "Cấp quyền"}
+        </Button>
+        <Button variant="outlined" color="inherit" onClick={resetForm}>
+          Huỷ
+        </Button>
+      </div>
+    </div>
+  );
+
+  const grantTab = (
+    <div className="kit-stack">
+      <div className="kit-row">
+        <span className="kit-sub">
+          Khách đặt sân qua ứng dụng tự được cắt cam trong 48 giờ từ lúc nhận sân, không cần cấp ở đây.
+        </span>
+        {formOpen ? null : (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Icon>person_add</Icon>}
+            onClick={() => setFormOpen(true)}
+          >
+            Cấp quyền
+          </Button>
+        )}
+      </div>
+      {formOpen ? grantForm : null}
+      {grants.length ? (
+        <ul className="kit-list">
+          {grants.map((g) => (
+            <li key={g._id} className="kit-item lv-job" style={{ paddingInline: 0 }}>
+              <div>
+                <div className="lv-name">
+                  {g.user?.name || g.user?.nickname || "Người dùng chưa có tên"}
+                </div>
+                <div className="kit-sub">
+                  {[
+                    g.user?.phone,
+                    g.cameras?.length ? g.cameras.map(camName).join(", ") : "tất cả camera",
+                    g.replayOnly ? `chỉ xem lại, sau ${g.replayDelayMin || 60} phút` : "xem cả trực tiếp",
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </div>
+                {g.note ? <div className="kit-sub">Ghi chú: {g.note}</div> : null}
+              </div>
+              <div className="lv-do">
+                <Tag tone={g.expired ? "bad" : "good"}>{expiryLabel(g.expiresAt, g.expired)}</Tag>
+                <Button size="small" variant="outlined" color="inherit" onClick={() => startEdit(g)}>
+                  Sửa
+                </Button>
+                <MoreMenu
+                  label={`Thao tác khác với ${g.user?.name || "người dùng"}`}
+                  items={[
+                    { label: "Thu hồi quyền", icon: "delete", danger: true, onClick: () => onRemove(g) },
+                  ]}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!grants.length && !formOpen ? (
+        <Empty
+          icon="group"
+          title="Chưa cấp quyền cho ai"
+          text="Cấp cho huấn luyện viên, chủ sân hoặc người quay thường xuyên."
+        />
+      ) : null}
+    </div>
+  );
+
+  const configTab = (
+    <div className="lv-form">
+      <SwitchRow
+        label="Cho cắt cam ở sân này"
+        hint="Tắt thì mọi người, kể cả khách đặt sân, không cắt được."
+        checked={enabled}
+        onChange={setEnabled}
+      />
+      <VenueFields
+        v={{ piBaseUrl, piAdminUrl, piAdminUser, piAdminPass, nvrVendor }}
+        set={{ setPiBaseUrl, setPiAdminUrl, setPiAdminUser, setPiAdminPass, setNvrVendor }}
+        hasPass={Boolean(data?.config?.piAdminHasPass)}
+      />
+      {enabled && !piBaseUrl.trim() ? (
+        <Alert severity="warning">Chưa có Địa chỉ xem video nên sân chưa hiện trên ứng dụng.</Alert>
+      ) : null}
+      <div>
+        <Button variant="contained" onClick={onSaveConfig} disabled={savingCfg}>
+          {savingCfg ? "Đang lưu…" : "Lưu cài đặt"}
+        </Button>
+      </div>
+    </div>
+  );
+
+  let body;
+  if (isLoading) body = <LoadingRows rows={4} />;
+  else if (error && !data)
+    body = <LoadError error={error} what="thông tin cắt cam của sân" onRetry={refetch} />;
+  else
+    body = (
+      <div className="kit-stack">
+        <div>
+          <Segments
+            label="Chọn phần cần xem"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "grants", label: "Người được cắt", count: grants.length },
+              { value: "cameras", label: "Camera" },
+              { value: "config", label: "Cài đặt sân" },
+            ]}
+          />
+        </div>
+        {tab === "grants" ? grantTab : null}
+        {tab === "cameras" ? (
+          <CameraSection
+            venueId={venueId}
+            piAdminUrl={data?.config?.piAdminUrl || ""}
+            nvrVendor={data?.config?.nvrVendor || "dahua"}
+            onSetup={() => setTab("config")}
+          />
+        ) : null}
+        {tab === "config" ? configTab : null}
+      </div>
+    );
+
   return (
     <Dialog open onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Quyền Cắt Cam Sân — {venue.venueName}</DialogTitle>
-      <DialogContent dividers>
-        {isLoading ? (
-          <Box sx={{ textAlign: "center", py: 4 }}><CircularProgress /></Box>
-        ) : (
-          <Stack spacing={3}>
-            {/* Cấu hình */}
-            <Paper variant="outlined" sx={{ p: 2 }}>
-              <Typography variant="subtitle2" gutterBottom>Cấu hình</Typography>
-              <FormControlLabel
-                control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />}
-                label="Bật Cắt Cam Sân cho venue này"
-              />
-              <TextField
-                fullWidth size="small" sx={{ mt: 1 }}
-                label="Pi base URL (camera venue)"
-                placeholder="https://quangtrung.pickletour.vn"
-                value={piBaseUrl}
-                onChange={(e) => setPiBaseUrl(e.target.value)}
-              />
-              <TextField
-                fullWidth size="small" sx={{ mt: 1.5 }}
-                label={ADMIN_URL_LABEL}
-                placeholder="http://100.126.99.23:9997 hoặc https://nvr.pickletour.vn/?nvr=1"
-                helperText={ADMIN_URL_HELP}
-                value={piAdminUrl}
-                onChange={(e) => setPiAdminUrl(e.target.value)}
-              />
-              <AdminLoginFields
-                url={piAdminUrl} user={piAdminUser} onUser={setPiAdminUser}
-                pass={piAdminPass} onPass={setPiAdminPass} hasPass={Boolean(data?.config?.piAdminHasPass)}
-              />
-              <VendorSelect value={nvrVendor} onChange={setNvrVendor} sx={{ mt: 1.5 }} />
-              <Button variant="contained" sx={{ mt: 2, color: "#fff" }} onClick={onSaveConfig} disabled={savingCfg}>
-                {savingCfg ? "Đang lưu…" : "Lưu cấu hình"}
-              </Button>
-            </Paper>
-
-            {/* Camera của sân (thêm / sửa / xoá camera muốn cắt clip) */}
-            <CameraSection venueId={venueId} piAdminUrl={data?.config?.piAdminUrl || ""} nvrVendor={data?.config?.nvrVendor || "dahua"} />
-
-            {/* Cấp quyền / Sửa quyền */}
-            <Paper variant="outlined" sx={{ p: 2, ...(editingId ? { borderColor: "info.main" } : {}) }}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                <Typography variant="subtitle2" gutterBottom>
-                  {editingId ? `Sửa quyền — ${editingName}` : "Cấp quyền cho người dùng"}
-                </Typography>
-                {editingId && <Button size="small" onClick={resetForm}>Huỷ</Button>}
-              </Stack>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-                <TextField size="small" label="Số điện thoại" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={!!editingId} sx={{ minWidth: 160 }} />
-                <TextField size="small" select label="Thời hạn" value={days} onChange={(e) => setDays(Number(e.target.value))} sx={{ minWidth: 150 }}>
-                  {editingId && <MenuItem value={-1}>Giữ nguyên hạn</MenuItem>}
-                  {DURATIONS.map((d) => (<MenuItem key={d.label} value={d.days}>{d.label}</MenuItem>))}
-                </TextField>
-                <TextField size="small" label="Ghi chú (tuỳ chọn)" value={note} onChange={(e) => setNote(e.target.value)} sx={{ flex: 1, minWidth: 160 }} />
-                <Button variant="contained" sx={{ color: "#fff" }} onClick={onSubmit} disabled={adding || updating}>{editingId ? "Lưu thay đổi" : "Cấp quyền"}</Button>
-              </Stack>
-
-              {/* Phạm vi camera */}
-              <Box sx={{ mt: 2 }}>
-                <Typography variant="caption" color="text.secondary">Phạm vi camera</Typography>
-                <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
-                  <Chip
-                    label="Tất cả camera"
-                    color={camMode === "all" ? "info" : "default"}
-                    variant={camMode === "all" ? "filled" : "outlined"}
-                    onClick={() => setCamMode("all")}
-                  />
-                  <Chip
-                    label="Chọn camera"
-                    color={camMode === "pick" ? "info" : "default"}
-                    variant={camMode === "pick" ? "filled" : "outlined"}
-                    onClick={() => setCamMode("pick")}
-                  />
-                </Stack>
-                {camMode === "pick" && (
-                  cameras.length === 0 ? (
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                      {camData?.error || "Chưa tải được camera của sân (kiểm tra Pi base URL và lưu cấu hình)."}
-                    </Typography>
-                  ) : (
-                    <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: "wrap", gap: 1 }}>
-                      {cameras.map((c) => (
-                        <Chip
-                          key={c.id}
-                          label={c.name}
-                          color={picked.includes(c.id) ? "success" : "default"}
-                          variant={picked.includes(c.id) ? "filled" : "outlined"}
-                          onClick={() => togglePick(c.id)}
-                        />
-                      ))}
-                    </Stack>
-                  )
-                )}
-              </Box>
-
-              {/* Quyền xem: đầy đủ / chỉ xem lại */}
-              <Box sx={{ mt: 2 }}>
-                <Typography variant="caption" color="text.secondary">Quyền xem</Typography>
-                <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
-                  <Chip
-                    label="Đầy đủ (xem trực tiếp + xem lại)"
-                    color={!replayOnly ? "info" : "default"}
-                    variant={!replayOnly ? "filled" : "outlined"}
-                    onClick={() => setReplayOnly(false)}
-                  />
-                  <Chip
-                    label="Chỉ xem lại"
-                    color={replayOnly ? "warning" : "default"}
-                    variant={replayOnly ? "filled" : "outlined"}
-                    onClick={() => setReplayOnly(true)}
-                  />
-                </Stack>
-                {replayOnly && (
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} sx={{ mt: 1.5 }}>
-                    <TextField
-                      size="small" type="number" label="Chỉ xem video cũ hơn (phút)" value={replayDelay}
-                      onChange={(e) => setReplayDelay(e.target.value)} sx={{ width: 220 }} inputProps={{ min: 1, max: 10080 }}
-                    />
-                    <Typography variant="body2" color="text.secondary">
-                      Không xem / ghi hình trực tiếp; chỉ xem và cắt video từ {Number(replayDelay) >= 1 ? replayDelay : 60} phút trước trở về trước.
-                    </Typography>
-                  </Stack>
-                )}
-              </Box>
-
-              <Alert severity="info" sx={{ mt: 2 }}>
-                Khách đặt sân qua app tự được quyền cắt cam 48 giờ kể từ lúc nhận sân — không cần cấp thủ công.
-              </Alert>
-            </Paper>
-
-            {/* Danh sách */}
-            <Box>
-              <Typography variant="subtitle2" gutterBottom>Đã cấp quyền ({grants.length})</Typography>
-              {grants.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">Chưa cấp quyền cho ai.</Typography>
-              ) : (
-                <Table size="small">
-                  <TableHead sx={{ display: "table-header-group" }}>
-                    <TableRow>
-                      <TableCell>Người dùng</TableCell>
-                      <TableCell>SĐT</TableCell>
-                      <TableCell>Camera</TableCell>
-                      <TableCell>Quyền xem</TableCell>
-                      <TableCell>Ghi chú</TableCell>
-                      <TableCell>Hạn</TableCell>
-                      <TableCell align="right" />
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {grants.map((g) => (
-                      <TableRow key={g._id}>
-                        <TableCell>{g.user?.name || g.user?.nickname || "—"}</TableCell>
-                        <TableCell>{g.user?.phone || ""}</TableCell>
-                        <TableCell sx={{ maxWidth: 200 }}>
-                          {g.cameras?.length ? (
-                            <Chip size="small" variant="outlined" label={g.cameras.map(camName).join(", ")} />
-                          ) : (
-                            <Chip size="small" color="info" variant="outlined" label="Tất cả" />
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {g.replayOnly ? (
-                            <Chip size="small" color="warning" variant="outlined" label={`Chỉ xem lại · trễ ${g.replayDelayMin || 60} phút`} />
-                          ) : (
-                            <Chip size="small" variant="outlined" label="Đầy đủ" />
-                          )}
-                        </TableCell>
-                        <TableCell>{g.note || ""}</TableCell>
-                        <TableCell>
-                          <Chip size="small" color={g.expired ? "default" : "success"} label={expiryLabel(g.expiresAt, g.expired)} />
-                        </TableCell>
-                        <TableCell align="right">
-                          <Tooltip title="Sửa">
-                            <IconButton size="small" color="primary" onClick={() => startEdit(g)}><EditIcon fontSize="small" /></IconButton>
-                          </Tooltip>
-                          <Tooltip title="Thu hồi">
-                            <IconButton size="small" color="error" onClick={() => onRemove(g)}><DeleteIcon fontSize="small" /></IconButton>
-                          </Tooltip>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </Box>
-          </Stack>
-        )}
-      </DialogContent>
+      <DialogTitle>Cắt Cam Sân: {venue.venueName}</DialogTitle>
+      <DialogContent dividers>{body}</DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-ManageDialog.propTypes = {
-  venue: PropTypes.object.isRequired,
-  onClose: PropTypes.func.isRequired,
-};
-
-// Thêm sân vào Cắt Cam Sân: chọn sân có sẵn (bật + nhập địa chỉ Pi) hoặc tạo sân mới.
+/** Thêm sân vào Cắt Cam Sân: chọn sân có sẵn hoặc tạo sân mới. */
 function AddVenueDialog({ onClose, onDone }) {
   const [mode, setMode] = useState("existing");
   const [q, setQ] = useState("");
@@ -756,104 +901,116 @@ function AddVenueDialog({ onClose, onDone }) {
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Thêm sân Cắt Cam Sân</DialogTitle>
+      <DialogTitle>Thêm sân được cắt cam</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2}>
-          <ToggleButtonGroup
-            exclusive size="small" color="primary" value={mode}
-            onChange={(e, v) => { if (v) { setMode(v); setPicked(null); } }}
-          >
-            <ToggleButton value="existing">Sân có sẵn</ToggleButton>
-            <ToggleButton value="new">Tạo sân mới</ToggleButton>
-          </ToggleButtonGroup>
-
+        <div className="lv-form">
+          <div>
+            <Segments
+              label="Chọn cách thêm sân"
+              value={mode}
+              onChange={(v) => {
+                setMode(v);
+                setPicked(null);
+              }}
+              options={[
+                { value: "existing", label: "Sân có sẵn" },
+                { value: "new", label: "Tạo sân mới" },
+              ]}
+            />
+          </div>
           {mode === "existing" ? (
             <>
               <TextField
-                size="small" fullWidth autoFocus label="Tìm sân theo tên" value={q}
-                onChange={(e) => { setQ(e.target.value); setPicked(null); }}
-                InputProps={{ endAdornment: isFetching ? <CircularProgress size={16} /> : null }}
+                fullWidth
+                autoFocus
+                label="Tìm sân theo tên"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPicked(null);
+                }}
+                helperText={
+                  isFetching
+                    ? "Đang tìm…"
+                    : debounced && !results.length
+                    ? "Không thấy sân này. Chọn Tạo sân mới ở trên."
+                    : ""
+                }
               />
-              {debounced && !isFetching && results.length === 0 && (
-                <Typography variant="body2" color="text.secondary">
-                  Không thấy sân này. Chuyển sang “Tạo sân mới”.
-                </Typography>
-              )}
-              {results.length > 0 && (
-                <Paper variant="outlined" sx={{ maxHeight: 220, overflowY: "auto" }}>
-                  <Table size="small">
-                    <TableBody>
-                      {results.map((v) => (
-                        <TableRow
-                          key={v.venueId} hover selected={picked?.venueId === v.venueId}
-                          onClick={() => pick(v)} sx={{ cursor: "pointer" }}
-                        >
-                          <TableCell>{v.venueName}</TableCell>
-                          <TableCell align="right">
-                            <Chip size="small" color={v.enabled ? "success" : "default"} label={v.enabled ? "Đã bật" : "Chưa bật"} />
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Paper>
-              )}
+              {results.length ? (
+                <div className="lv-pick" style={{ maxHeight: 220 }}>
+                  {results.map((v) => (
+                    <label key={v.venueId}>
+                      <input
+                        type="radio"
+                        name="lv-venue"
+                        checked={picked?.venueId === v.venueId}
+                        onChange={() => pick(v)}
+                      />
+                      <span style={{ flex: 1 }}>{v.venueName}</span>
+                      <Tag tone={v.enabled ? "good" : "default"}>{v.enabled ? "Đang bật" : "Chưa bật"}</Tag>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
             </>
           ) : (
             <>
-              <TextField size="small" fullWidth autoFocus label="Tên sân" value={name} onChange={(e) => setName(e.target.value)} />
-              <TextField size="small" fullWidth label="Địa chỉ (tuỳ chọn)" value={address} onChange={(e) => setAddress(e.target.value)} />
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-                <TextField size="small" label="Tỉnh/thành (tuỳ chọn)" value={province} onChange={(e) => setProvince(e.target.value)} sx={{ flex: 1 }} />
+              <TextField
+                fullWidth
+                autoFocus
+                label="Tên sân"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                helperText="Sân mới chỉ dùng để cắt cam, chưa hiện trong danh sách đặt sân. Muốn cho đặt sân thì bật ở Quản lý sân."
+              />
+              <TextField
+                fullWidth
+                label="Địa chỉ (không bắt buộc)"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+              />
+              <div className="lv-two">
                 <TextField
-                  size="small" label="SĐT chủ sân (tuỳ chọn)" value={ownerPhone}
-                  onChange={(e) => setOwnerPhone(e.target.value)} sx={{ flex: 1 }}
-                  helperText="Để trống: tài khoản của bạn làm chủ sân"
+                  fullWidth
+                  label="Tỉnh, thành (không bắt buộc)"
+                  value={province}
+                  onChange={(e) => setProvince(e.target.value)}
                 />
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                Sân mới chỉ dùng cho Cắt Cam Sân, chưa hiện trong danh sách đặt sân (có thể bật ở Quản lý sân).
-              </Typography>
+                <TextField
+                  fullWidth
+                  label="Số điện thoại chủ sân"
+                  value={ownerPhone}
+                  onChange={(e) => setOwnerPhone(e.target.value)}
+                  helperText="Để trống thì bạn là chủ sân."
+                />
+              </div>
             </>
           )}
-
-          {(mode === "new" || picked) && (
-            <>
-              <TextField
-                size="small" fullWidth label="Pi base URL (camera venue)" placeholder="https://tensan.pickletour.vn"
-                value={piBaseUrl} onChange={(e) => setPiBaseUrl(e.target.value)}
-                helperText="Địa chỉ công khai của Pi tại sân. App chỉ hiện sân khi đã có địa chỉ này."
-              />
-              <TextField
-                size="small" fullWidth label={ADMIN_URL_LABEL} placeholder="http://100.x.x.x:9997 hoặc https://nvr.pickletour.vn/?nvr=1"
-                value={piAdminUrl} onChange={(e) => setPiAdminUrl(e.target.value)} helperText={ADMIN_URL_HELP}
-              />
-              <AdminLoginFields
-                url={piAdminUrl} user={piAdminUser} onUser={setPiAdminUser}
-                pass={piAdminPass} onPass={setPiAdminPass} hasPass={Boolean(picked?.piAdminHasPass)}
-              />
-              <VendorSelect value={nvrVendor} onChange={setNvrVendor} />
-            </>
-          )}
-        </Stack>
+          {mode === "new" || picked ? (
+            <VenueFields
+              v={{ piBaseUrl, piAdminUrl, piAdminUser, piAdminPass, nvrVendor }}
+              set={{ setPiBaseUrl, setPiAdminUrl, setPiAdminUser, setPiAdminPass, setNvrVendor }}
+              hasPass={Boolean(picked?.piAdminHasPass)}
+            />
+          ) : null}
+        </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Huỷ</Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Huỷ
+        </Button>
         <Button
-          variant="contained" sx={{ color: "#fff" }} onClick={onSubmit}
+          variant="contained"
+          onClick={onSubmit}
           disabled={saving || creating || (mode === "existing" && !picked)}
         >
-          {mode === "existing" ? "Bật và quản lý camera" : "Thêm sân"}
+          {mode === "existing" ? "Bật cho sân này" : "Tạo sân"}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
-
-AddVenueDialog.propTypes = {
-  onClose: PropTypes.func.isRequired,
-  onDone: PropTypes.func.isRequired,
-};
 
 export default function CamClipGrantsPage() {
   const [q, setQ] = useState("");
@@ -866,80 +1023,97 @@ export default function CamClipGrantsPage() {
     return () => clearTimeout(t);
   }, [q]);
 
-  const { data, isFetching } = useAdminCamClipVenuesQuery(debounced);
+  const { data, isFetching, error, refetch } = useAdminCamClipVenuesQuery(debounced);
   const venues = Array.isArray(data) ? data : [];
+  const broken = venues.filter((v) => v.enabled && !v.piBaseUrl);
+
+  let body;
+  if (error) {
+    body = (
+      <div className="kit-card-body">
+        <LoadError error={error} what="danh sách sân" onRetry={refetch} />
+      </div>
+    );
+  } else if (!data) body = <LoadingRows />;
+  else if (!venues.length) {
+    body = (
+      <Empty
+        icon={debounced ? "search_off" : "content_cut"}
+        title={debounced ? "Không tìm thấy sân" : "Chưa sân nào được cắt cam"}
+        text={debounced ? "Thử gõ ngắn hơn, hoặc bấm Thêm sân để tạo mới." : "Bấm Thêm sân để bật cho sân đầu tiên."}
+      />
+    );
+  } else {
+    body = (
+      <ul className="kit-list" style={{ opacity: isFetching ? 0.6 : 1 }}>
+        {venues.map((v) => {
+          let tag = <Tag>Chưa bật</Tag>;
+          if (v.enabled)
+            tag = v.piBaseUrl ? <Tag tone="good">Đang bật</Tag> : <Tag tone="bad">Thiếu địa chỉ sân</Tag>;
+          return (
+            <li className="kit-item lv-row3" key={v.venueId}>
+              <div>
+                <div className="lv-name">{v.venueName}</div>
+                <div className="kit-sub lv-wrapany">
+                  {[
+                    v.grantCount ? `${v.grantCount} người được cấp quyền` : "Chưa cấp quyền riêng cho ai",
+                    `đầu ghi ${v.nvrVendor === "hikvision" ? "Hikvision" : "Dahua"}`,
+                    v.piBaseUrl,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </div>
+              </div>
+              <div className="lv-tags">{tag}</div>
+              <div className="lv-do">
+                <Button size="small" variant="outlined" color="inherit" onClick={() => setSelected(v)}>
+                  Quản lý
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ py: 3, px: { xs: 1, md: 2 } }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ gap: 1 }}>
-          <Typography variant="h5" gutterBottom>Quyền Cắt Cam Sân (PickClip)</Typography>
-          <Button variant="contained" sx={{ color: "#fff" }} startIcon={<AddIcon />} onClick={() => setAdding(true)}>
+      <PageTop
+        desc="Sân nào cho người chơi tự cắt video từ camera, và ai được cắt. Khách đặt sân tự có quyền trong 48 giờ."
+        actions={
+          <Button variant="contained" startIcon={<Icon>add</Icon>} onClick={() => setAdding(true)}>
             Thêm sân
           </Button>
-        </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Bật tính năng cho từng sân (nhập Pi base URL), thêm camera muốn cắt và cấp quyền cắt cam cho người dùng — bấm Quản lý ở từng sân. Khách đặt sân tự có 48 giờ.
-        </Typography>
-
-        <Paper variant="outlined" sx={{ p: 1.5, mb: 2, display: "flex", alignItems: "center", gap: 1 }}>
-          <SearchIcon color="disabled" />
-          <TextField
-            fullWidth variant="standard"
-            placeholder="Tìm sân theo tên… (để trống: sân đã bật)"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            InputProps={{ disableUnderline: true }}
+        }
+      />
+      <div className="kit-stack">
+        {broken.length ? (
+          <Health
+            tone="bad"
+            title={`${broken.length} sân đã bật nhưng chưa hiện trên ứng dụng`}
+            text={`Thiếu địa chỉ xem video: ${broken.map((v) => v.venueName).join(", ")}. Bấm Quản lý, mở Cài đặt sân để nhập.`}
           />
-          {isFetching && <CircularProgress size={18} />}
-        </Paper>
-
-        <Paper variant="outlined">
-          <Table size="small">
-            <TableHead sx={{ display: "table-header-group" }}>
-              <TableRow>
-                <TableCell>Sân</TableCell>
-                <TableCell>Trạng thái</TableCell>
-                <TableCell>Đầu thu</TableCell>
-                <TableCell>Pi base URL</TableCell>
-                <TableCell>Đã cấp</TableCell>
-                <TableCell align="right" />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {venues.length === 0 ? (
-                <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: "text.secondary" }}>
-                  {debounced ? "Không tìm thấy sân." : "Chưa có sân nào bật. Bấm “Thêm sân” để thêm."}
-                </TableCell></TableRow>
-              ) : (
-                venues.map((v) => (
-                  <TableRow key={v.venueId} hover>
-                    <TableCell>{v.venueName}</TableCell>
-                    <TableCell>
-                      <Chip size="small" color={v.enabled ? "success" : "default"} label={v.enabled ? "Đã bật" : "Chưa bật"} />
-                    </TableCell>
-                    <TableCell>{v.nvrVendor === "hikvision" ? "Hikvision" : "Dahua"}</TableCell>
-                    <TableCell sx={{ maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.piBaseUrl || "—"}</TableCell>
-                    <TableCell>{v.grantCount || 0}</TableCell>
-                    <TableCell align="right">
-                      <Button size="small" startIcon={<SettingsIcon />} onClick={() => setSelected(v)}>Quản lý</Button>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </Paper>
-      </Box>
-
-      {selected && <ManageDialog venue={selected} onClose={() => setSelected(null)} />}
-      {adding && (
+        ) : null}
+        <FilterBar>
+          <SearchBox value={q} onChange={setQ} placeholder="Tìm sân theo tên, kể cả sân chưa bật" />
+        </FilterBar>
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+      </div>
+      <Footer />
+      {selected ? <ManageDialog venue={selected} onClose={() => setSelected(null)} /> : null}
+      {adding ? (
         <AddVenueDialog
           onClose={() => setAdding(false)}
-          onDone={(v) => { setAdding(false); setSelected(v); }}
+          onDone={(v) => {
+            setAdding(false);
+            setSelected(v);
+          }}
         />
-      )}
+      ) : null}
     </DashboardLayout>
   );
 }

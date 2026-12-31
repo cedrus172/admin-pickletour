@@ -57,7 +57,8 @@ body[data-theme="dark"] .sidebar .sidebar-inner { background: #141432; }
 .sidebar .sidebar-menu > ul > li.submenu-open ul li a svg {
   width: 18px; height: 18px; font-size: 18px !important; margin-right: 10px; flex-shrink: 0; color: inherit;
 }
-.sidebar .sidebar-menu > ul > li.submenu-open ul li a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tên dài xuống dòng để đọc đủ, không cắt bằng dấu ba chấm */
+.sidebar .sidebar-menu > ul > li.submenu-open ul li a span { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
 .sidebar .sidebar-menu > ul > li.submenu-open ul li.active > a,
 .sidebar .sidebar-menu > ul > li.submenu-open ul li > a.active {
   background: rgba(254, 159, 67, 0.08); color: #fe9f43; border-radius: 5px;

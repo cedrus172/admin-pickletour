@@ -1,198 +1,175 @@
-/* eslint-disable react/prop-types */
 // layouts/reviews/ReviewModerationPage.jsx
-// Admin: kiểm duyệt đánh giá giải đấu / sân chơi
+// Kiểm duyệt đánh giá giải đấu và sân
 import { useState } from "react";
-import {
-  Alert,
-  Avatar,
-  Box,
-  Button,
-  Card,
-  Chip,
-  Rating,
-  Stack,
-  Tab,
-  Tabs,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-  Pagination,
-  Typography,
-  LinearProgress,
-} from "dreamspos/ui";
-import { Visibility, VisibilityOff } from "@mui/icons-material";
+import { toast } from "react-toastify";
 
+import { Button, Rating } from "dreamspos/ui";
+import {
+  Empty,
+  FilterBar,
+  PageTop,
+  Section,
+  Segments,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
-
 import {
   useAdminListReviewsQuery,
   useAdminSetReviewHiddenMutation,
 } from "slices/reviewAdminApiSlice";
+import { LoadError, Pager, Person, RowsLoading, errorText } from "layouts/user/ndShared";
 
+const PAGE_SIZE = 20;
 const uname = (u) => u?.nickname || u?.name || "Ẩn danh";
-const fmtDate = (d) => {
-  try {
-    return new Date(d).toLocaleString("vi-VN");
-  } catch {
-    return "";
-  }
-};
 
 export default function ReviewModerationPage() {
-  const [tab, setTab] = useState(0); // 0 = đang hiển thị, 1 = đã ẩn
+  const [hidden, setHiddenFilter] = useState("false");
   const [targetType, setTargetType] = useState(""); // "" | tournament | venue
   const [page, setPage] = useState(1);
 
-  const hidden = tab === 1 ? "true" : "false";
-  const { data, isFetching } = useAdminListReviewsQuery({
+  const { data, isFetching, isError, error, refetch } = useAdminListReviewsQuery({
     targetType: targetType || undefined,
     hidden,
     page,
-    limit: 20,
+    limit: PAGE_SIZE,
   });
   const [setHidden, { isLoading: saving }] = useAdminSetReviewHiddenMutation();
 
   const items = data?.items || [];
   const total = data?.total || 0;
-  const pages = Math.max(1, Math.ceil(total / 20));
 
   const toggleHidden = async (row) => {
+    const hide = !row.hidden;
+    if (hide) {
+      const ok = await confirmDialog({
+        title: "Ẩn đánh giá này?",
+        text: `Người khác sẽ không thấy đánh giá của ${uname(row.reviewer)} nữa. Có thể hiện lại bất cứ lúc nào.`,
+        confirm: "Ẩn đánh giá",
+      });
+      if (!ok) return;
+    }
     try {
-      await setHidden({ id: row._id, hidden: !row.hidden }).unwrap();
+      await setHidden({ id: row._id, hidden: hide }).unwrap();
+      toast.success(hide ? "Đã ẩn đánh giá" : "Đánh giá đã hiện lại");
     } catch (e) {
-      // eslint-disable-next-line no-alert
-      alert(e?.data?.message || "Thao tác thất bại");
+      toast.error(errorText(e, "Chưa đổi được, hãy thử lại"));
     }
   };
+
+  let body;
+  if (isError) {
+    body = <LoadError what="danh sách đánh giá" error={error} onRetry={refetch} />;
+  } else if (!data) {
+    body = <RowsLoading />;
+  } else if (!items.length) {
+    body = (
+      <Empty
+        icon="reviews"
+        title={hidden === "true" ? "Chưa ẩn đánh giá nào" : "Chưa có đánh giá nào"}
+        text={
+          hidden === "true"
+            ? "Đánh giá bị ẩn sẽ nằm ở đây để hiện lại khi cần."
+            : "Đánh giá giải và sân của người dùng sẽ hiện ở đây."
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" style={{ opacity: isFetching ? 0.6 : 1 }}>
+          {items.map((r) => (
+            <li className="nd-req" key={r._id}>
+              <div className="nd-req-main">
+                <Person
+                  user={r.reviewer}
+                  name={uname(r.reviewer)}
+                  sub={fmtDateTime(r.createdAt)}
+                />
+                <div className="nd-tags">
+                  <Rating
+                    value={Number(r.rating) || 0}
+                    readOnly
+                    size="small"
+                    getLabelText={(v) => `${v} sao`}
+                  />
+                  <span className="nd-sub">
+                    {r.targetType === "tournament" ? "Giải" : "Sân"}{" "}
+                    {r.targetName || `không còn tên (mã ${r.targetId})`}
+                  </span>
+                  {r.verified ? <Tag tone="good">Đã tham gia thật</Tag> : null}
+                </div>
+                {r.comment ? (
+                  <p className="nd-quote">{r.comment}</p>
+                ) : (
+                  <span className="nd-sub">Chỉ chấm sao, không viết nhận xét</span>
+                )}
+              </div>
+              <div className="nd-req-do">
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={saving}
+                  onClick={() => toggleHidden(r)}
+                >
+                  {r.hidden ? "Hiện lại" : "Ẩn đánh giá"}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={PAGE_SIZE}
+          shown={items.length}
+          total={total}
+          unit="đánh giá"
+          onChange={setPage}
+        />
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Card sx={{ p: 2.5 }}>
-          <Typography variant="h5" fontWeight={800} gutterBottom>
-            Kiểm duyệt đánh giá
-          </Typography>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            Đánh giá giải đấu &amp; sân chơi từ người dùng. Ẩn các đánh giá vi
-            phạm; ẩn rồi vẫn có thể hiện lại.
-          </Typography>
-
-          <Stack direction="row" spacing={1} mb={2} flexWrap="wrap">
-            {[
-              { v: "", label: "Tất cả" },
-              { v: "tournament", label: "Giải đấu" },
-              { v: "venue", label: "Sân chơi" },
-            ].map((f) => (
-              <Chip
-                key={f.v || "all"}
-                label={f.label}
-                color={targetType === f.v ? "info" : "default"}
-                onClick={() => {
-                  setTargetType(f.v);
-                  setPage(1);
-                }}
-                variant={targetType === f.v ? "filled" : "outlined"}
-              />
-            ))}
-          </Stack>
-
-          <Tabs
-            value={tab}
-            onChange={(e, v) => {
-              setTab(v);
+      <PageTop desc="Ẩn đánh giá vi phạm về giải và sân. Đã ẩn vẫn hiện lại được." />
+      <div className="kit-stack">
+        <FilterBar>
+          <Segments
+            label="Đang hiện hay đã ẩn"
+            value={hidden}
+            onChange={(v) => {
+              setHiddenFilter(v);
               setPage(1);
             }}
-            sx={{ mb: 1 }}
-          >
-            <Tab label="Đang hiển thị" />
-            <Tab label="Đã ẩn" />
-          </Tabs>
-
-          {isFetching && <LinearProgress sx={{ mb: 1 }} />}
-
-          {items.length === 0 ? (
-            <Alert severity="info">Không có đánh giá nào.</Alert>
-          ) : (
-            <Box sx={{ overflowX: "auto" }}>
-              <Table size="small">
-                <TableHead sx={{ display: "table-header-group" }}>
-                  <TableRow>
-                    <TableCell>Người đánh giá</TableCell>
-                    <TableCell>Đối tượng</TableCell>
-                    <TableCell>Sao</TableCell>
-                    <TableCell>Nội dung</TableCell>
-                    <TableCell>Thời gian</TableCell>
-                    <TableCell align="right">Thao tác</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {items.map((r) => (
-                    <TableRow key={r._id}>
-                      <TableCell>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Avatar src={r.reviewer?.avatar} sx={{ width: 28, height: 28 }}>
-                            {uname(r.reviewer)[0]}
-                          </Avatar>
-                          <Box>
-                            <Typography variant="body2" fontWeight={600}>
-                              {uname(r.reviewer)}
-                            </Typography>
-                            {r.verified && (
-                              <Chip size="small" label="Đã tham gia" color="success" sx={{ height: 16, fontSize: 10 }} />
-                            )}
-                          </Box>
-                        </Stack>
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={r.targetType === "tournament" ? "Giải" : "Sân"}
-                          color={r.targetType === "tournament" ? "primary" : "secondary"}
-                          sx={{ mr: 0.5 }}
-                        />
-                        <Typography variant="caption">{r.targetName || r.targetId}</Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Rating value={r.rating} readOnly size="small" />
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 320 }}>
-                        <Typography variant="body2">{r.comment || "—"}</Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="caption">{fmtDate(r.createdAt)}</Typography>
-                      </TableCell>
-                      <TableCell align="right">
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color={r.hidden ? "success" : "error"}
-                          startIcon={r.hidden ? <Visibility /> : <VisibilityOff />}
-                          disabled={saving}
-                          onClick={() => toggleHidden(r)}
-                        >
-                          {r.hidden ? "Hiện lại" : "Ẩn"}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-          )}
-
-          {pages > 1 && (
-            <Stack alignItems="center" mt={2}>
-              <Pagination count={pages} page={page} onChange={(e, v) => setPage(v)} color="info" />
-            </Stack>
-          )}
-        </Card>
-      </MDBox>
+            options={[
+              { value: "false", label: "Đang hiện" },
+              { value: "true", label: "Đã ẩn" },
+            ]}
+          />
+          <Segments
+            label="Đánh giá về"
+            value={targetType}
+            onChange={(v) => {
+              setTargetType(v);
+              setPage(1);
+            }}
+            options={[
+              { value: "", label: "Giải và sân" },
+              { value: "tournament", label: "Giải đấu" },
+              { value: "venue", label: "Sân" },
+            ]}
+          />
+        </FilterBar>
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+      </div>
       <Footer />
     </DashboardLayout>
   );

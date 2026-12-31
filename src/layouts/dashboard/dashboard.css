@@ -1,0 +1,51 @@
+/* Bảng điều khiển */
+.db-two { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+.db-two > * { min-width: 0; }
+@media (max-width: 1100px) { .db-two { grid-template-columns: minmax(0, 1fr); } }
+
+.db-todo { display: grid; }
+.db-todo a { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 18px; align-items: center; gap: 12px; padding: 11px 20px; border-top: 1px solid var(--dp-line); color: var(--dp-text); }
+.db-todo li:first-child a { border-top: 0; }
+.db-todo a:hover { background: var(--dp-hover); }
+.db-todo a:focus-visible, .db-soon a:focus-visible { outline: 2px solid var(--dp-primary); outline-offset: -2px; }
+.db-todo .MuiIcon-root { color: var(--dp-sub); }
+html:not(#\9 ) .db-todo .MuiIcon-root { font-size: 20px !important; }
+.db-todo strong { display: block; font-weight: 600; }
+.db-todo small { display: block; font-size: 13px; color: var(--dp-sub); }
+.db-todo b { min-width: 34px; padding: 3px 9px; border-radius: 6px; text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--kit-warn); background: color-mix(in srgb, var(--kit-warn) 12%, transparent); }
+.db-clear { margin: 0; padding: 12px 20px 16px; border-top: 1px solid var(--dp-line); font-size: 13px; color: var(--dp-sub); }
+.db-pad { padding: 4px 20px 20px; }
+
+.db-soon { display: grid; }
+.db-soon li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 11px 20px; border-top: 1px solid var(--dp-line); }
+.db-soon li:first-child { border-top: 0; }
+.db-soon a { font-weight: 600; color: var(--dp-text); overflow-wrap: anywhere; }
+.db-soon a:hover { color: var(--kit-pri); text-decoration: underline; }
+.db-soon .db-right { text-align: right; }
+
+.db-charts { display: grid; gap: 24px 32px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.db-chart { min-width: 0; }
+.db-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.db-chart-head h6 { margin: 0; font-size: 14px; font-weight: 600; color: var(--dp-text); }
+.db-chart-head strong { font-size: 18px; color: var(--dp-text); font-variant-numeric: tabular-nums; }
+.db-chart-say { min-height: 20px; font-size: 13px; color: var(--dp-sub); }
+.db-plot { position: relative; margin-top: 10px; border-top: 1px dashed var(--dp-line); }
+.db-bars { display: flex; align-items: flex-end; gap: 2px; height: 130px; border-bottom: 1px solid var(--dp-field-line); }
+.db-bars > i { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; }
+.db-bars > i > i { display: block; width: 100%; max-width: 18px; margin: 0 auto; border-radius: 3px 3px 0 0; background: var(--dp-primary); }
+.db-bars > i[data-on] > i { background: var(--kit-pri); }
+.db-bars > i[data-on] { background: var(--dp-muted-bg); }
+.db-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--dp-sub); font-variant-numeric: tabular-nums; }
+
+.db-money { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); padding: 0 20px 14px; }
+.db-money span { display: block; font-size: 13px; color: var(--dp-sub); }
+.db-money strong { font-size: 20px; color: var(--kt, var(--dp-text)); font-variant-numeric: tabular-nums; }
+.db-table td { font-variant-numeric: tabular-nums; }
+.db-table td:first-child { min-width: 170px; }
+.db-table td:not(:first-child) { white-space: nowrap; }
+.db-bad { color: var(--kit-bad); font-weight: 700; }
+.db-strong { font-weight: 700; }
+@media (max-width: 640px) {
+  .db-todo a, .db-soon li { padding-left: 16px; padding-right: 16px; }
+  .db-clear, .db-pad, .db-money { padding-left: 16px; padding-right: 16px; }
+}

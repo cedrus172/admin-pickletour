@@ -1,4 +1,4 @@
-// layouts/studio/StudioDevicesPage.jsx — "Thiết bị Studio": mọi máy đang chạy Pickletour Studio
+// Thiết bị Studio: mọi máy đang chạy Pickletour Studio
 // (Mac / Windows / iPhone / iPad / Android) gửi nhịp tim lên máy chủ; trang này hiện tình trạng kết nối,
 // pin, nhiệt, mạng, CPU/RAM/ổ, trạng thái phát + đích phát, ghi hình, live theo sân và cảnh báo.
 // API: GET /admin/studio/devices, GET/DELETE /admin/studio/devices/:id (backend controllers/studioDeviceController.js).
@@ -9,24 +9,26 @@ import {
   Avatar,
   Box,
   Button,
-  Card,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
   Drawer,
-  Grid,
   IconButton,
-  InputAdornment,
-  TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "dreamspos/ui";
-import Icon from "@mui/material/Icon";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+} from "dreamspos/kit";
 import LaptopMacIcon from "@mui/icons-material/LaptopMac";
 import DesktopWindowsIcon from "@mui/icons-material/DesktopWindows";
 import ComputerIcon from "@mui/icons-material/Computer";
@@ -49,23 +51,19 @@ import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import SportsTennisIcon from "@mui/icons-material/SportsTennis";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import ReplayIcon from "@mui/icons-material/Replay";
-import SearchIcon from "@mui/icons-material/Search";
-import PauseIcon from "@mui/icons-material/Pause";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
-import RefreshIcon from "@mui/icons-material/Refresh";
 import CloseIcon from "@mui/icons-material/Close";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { toast } from "react-toastify";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import ComplexStatisticsCard from "examples/Cards/StatisticsCards/ComplexStatisticsCard";
+import Footer from "examples/Footer";
 import {
   useDeleteStudioDeviceMutation,
   useGetStudioDeviceQuery,
   useGetStudioDevicesQuery,
 } from "slices/studioAdminApiSlice";
+import { Health, LoadError, LoadingRows, errText } from "../liveShared";
 import "./studioDevices.css";
 
 const POLL_MS = 5000;
@@ -93,13 +91,13 @@ const THERMAL = {
 };
 const NETWORK = {
   wifi: { label: "Wi-Fi", Icon: WifiIcon },
-  ethernet: { label: "Ethernet", Icon: SettingsEthernetIcon },
-  cellular: { label: "4G/5G", Icon: SignalCellularAltIcon },
+  ethernet: { label: "Mạng dây", Icon: SettingsEthernetIcon },
+  cellular: { label: "4G, 5G", Icon: SignalCellularAltIcon },
   none: { label: "Không có mạng", Icon: WifiOffIcon },
   unknown: { label: "Không rõ", Icon: WifiIcon },
 };
 const STREAM = {
-  idle: { label: "Ngoài sóng", tone: "off" },
+  idle: { label: "Không phát", tone: "off" },
   starting: { label: "Đang bắt đầu", tone: "warn" },
   live: { label: "Đang phát", tone: "live" },
   reconnecting: { label: "Đang kết nối lại", tone: "warn" },
@@ -115,7 +113,6 @@ const TARGET_STATE = {
 const TARGET_KIND = { facebook: "Facebook", youtube: "YouTube", rtmp: "RTMP", srt: "SRT" };
 const COURT_PHASE = { waiting: "Chờ trận", live: "Đang đấu", finished: "Đã xong" };
 
-const errText = (e, fallback) => e?.data?.message || e?.error || fallback;
 const nf = (n, d = 0) =>
   Number(n).toLocaleString("vi-VN", { maximumFractionDigits: d, minimumFractionDigits: 0 });
 const pct = (r) => (r == null ? null : Math.round(r * 100));
@@ -136,8 +133,7 @@ function clock(sec) {
   const p = (x) => String(x).padStart(2, "0");
   return h ? `${h}:${p(m)}:${p(r)}` : `${m}:${p(r)}`;
 }
-const kbps = (v) => (v == null ? "—" : v >= 1000 ? `${nf(v / 1000, 1)} Mb/s` : `${nf(v)} kb/s`);
-const fmtDateTime = (d) => (d ? new Date(d).toLocaleString("vi-VN") : "—");
+const kbps = (v) => (v == null ? "—" : v >= 1000 ? `${nf(v / 1000, 1)} Mb/giây` : `${nf(v)} kb/giây`);
 const userLabel = (u) => u?.nickname || u?.name || "(không tên)";
 
 /** Đồng hồ cục bộ chạy mỗi giây (để "x giây trước" tự tăng giữa hai lần tải). */
@@ -224,7 +220,7 @@ function BatteryMetric({ battery }) {
   return (
     <Metric
       icon={battery.charging ? <BatteryChargingFullIcon /> : <BatteryFullIcon />}
-      label={battery.charging ? "Pin · đang sạc" : battery.lowPower ? "Pin · tiết kiệm pin" : "Pin"}
+      label={battery.charging ? "Pin, đang sạc" : battery.lowPower ? "Pin, đang tiết kiệm" : "Pin"}
       value={
         <>
           {p}%
@@ -273,14 +269,14 @@ function Metrics({ last }) {
       />
       <Metric
         icon={<SpeedIcon />}
-        label={last?.cpuScope === "app" ? "CPU (app)" : "CPU"}
+        label={last?.cpuScope === "app" ? "Bộ xử lý (Studio)" : "Bộ xử lý"}
         value={cpu != null ? `${cpu}%` : "—"}
         bar={cpu}
         barTone={cpu != null && cpu >= 90 ? "bad" : cpu != null && cpu >= 75 ? "warn" : ""}
       />
       <Metric
         icon={<MemoryIcon />}
-        label="RAM"
+        label="Bộ nhớ"
         value={
           mem?.usedMB != null && mem?.totalMB
             ? `${nf(mem.usedMB / 1024, 1)}/${nf(mem.totalMB / 1024, 0)} GB`
@@ -288,7 +284,7 @@ function Metrics({ last }) {
             ? `${nf(mem.appMB)} MB`
             : "—"
         }
-        sub={mem?.appMB != null && mem?.usedMB != null ? `app ${nf(mem.appMB)} MB` : mem?.appMB != null ? "app" : ""}
+        sub={mem?.appMB != null && mem?.usedMB != null ? `Studio ${nf(mem.appMB)} MB` : mem?.appMB != null ? "Studio" : ""}
         bar={memPct}
         barTone={memPct != null && memPct >= 90 ? "warn" : ""}
       />
@@ -326,19 +322,19 @@ function StreamBlock({ last, now, offsetMs }) {
         ) : null}
         {active && s.bitrateKbps != null ? (
           <span className="sdv-kv">
-            bitrate <b>{kbps(s.bitrateKbps)}</b>
+            tốc độ gửi <b>{kbps(s.bitrateKbps)}</b>
           </span>
         ) : null}
         {active && s.droppedFrames != null ? (
           <span className="sdv-kv">
-            rớt khung <b>{nf(s.droppedFrames)}</b>
+            mất hình <b>{nf(s.droppedFrames)}</b>
           </span>
         ) : null}
         {active && (s.resolution || s.fps != null) ? (
           <span className="sdv-kv">
             <b>
               {s.resolution || "—"}
-              {s.fps != null ? ` · ${nf(s.fps, 0)} fps` : ""}
+              {s.fps != null ? `, ${nf(s.fps, 0)} hình/giây` : ""}
             </b>
           </span>
         ) : null}
@@ -354,7 +350,7 @@ function StreamBlock({ last, now, offsetMs }) {
                 <span className="sdv-tname">
                   {t.name || TARGET_KIND[t.kind] || "Đích phát"}
                   {t.name && TARGET_KIND[t.kind] ? (
-                    <span style={{ color: "var(--dp-sub)" }}> · {TARGET_KIND[t.kind]}</span>
+                    <span style={{ color: "var(--dp-sub)" }}> trên {TARGET_KIND[t.kind]}</span>
                   ) : null}
                 </span>
                 {t.error ? (
@@ -382,24 +378,24 @@ function StreamBlock({ last, now, offsetMs }) {
           </span>
         )}
         {court?.active ? (
-          <span title="Live theo sân">
+          <span title="Phát theo sân">
             <SportsTennisIcon />
             {[court.clusterName, court.stationName, court.matchCode, COURT_PHASE[court.phase]]
               .filter(Boolean)
-              .join(" · ") || "Live theo sân"}
+              .join(", ") || "Phát theo sân"}
           </span>
         ) : null}
         {src?.total != null ? (
           <span title="Nguồn có hình / tổng số nguồn">
             <VideocamIcon />
             {src.withPicture ?? 0}/{src.total} nguồn có hình
-            {src.cameras ? ` · ${src.cameras} camera` : ""}
+            {src.cameras ? `, ${src.cameras} camera` : ""}
           </span>
         ) : null}
         {last?.replay?.bufferSec ? (
-          <span title="Bộ đệm replay">
+          <span title="Đoạn giữ lại để chiếu chậm">
             <ReplayIcon />
-            Replay {clock(last.replay.bufferSec)}
+            Chiếu chậm được {clock(last.replay.bufferSec)}
           </span>
         ) : null}
       </div>
@@ -409,10 +405,10 @@ function StreamBlock({ last, now, offsetMs }) {
 StreamBlock.propTypes = { last: PropTypes.object, now: PropTypes.number, offsetMs: PropTypes.number };
 
 function LicenseTag({ license }) {
-  if (license?.admin) return <span className="sdv-tag ok">Quản trị viên</span>;
-  if (license?.allowed) return <span className="sdv-tag ok">Đã cấp quyền Studio</span>;
-  const why = { disabled: "Quyền đang tắt", expired: "Quyền hết hạn" }[license?.reason];
-  return <span className="sdv-tag off">{why || "Chưa cấp quyền Studio"}</span>;
+  if (license?.admin) return <Tag tone="good">Quản trị viên</Tag>;
+  if (license?.allowed) return <Tag tone="good">Có bản quyền</Tag>;
+  const why = { disabled: "Bản quyền đang tắt", expired: "Bản quyền hết hạn" }[license?.reason];
+  return <Tag tone="warn">{why || "Chưa có bản quyền"}</Tag>;
 }
 LicenseTag.propTypes = { license: PropTypes.object };
 
@@ -423,7 +419,7 @@ function DeviceHeader({ d, ago }) {
     d.appVersion ? `Studio ${d.appVersion}` : "",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   return (
     <div className="sdv-head">
       <PlatformIcon platform={d.platform} />
@@ -463,52 +459,94 @@ function StaleNote({ d }) {
   if (d.status !== "offline" || !d.lastSeenAt) return null;
   return (
     <div className="sdv-stale">
-      Số liệu lúc nhịp cuối · {new Date(d.lastSeenAt).toLocaleString("vi-VN", { hour12: false })}
+      Số liệu của lần báo cuối, {fmtDateTime(d.lastSeenAt)}
     </div>
   );
 }
 StaleNote.propTypes = { d: PropTypes.object.isRequired };
 
-function DeviceCard({ d, now, offsetMs, onOpen }) {
-  const ago = secondsAgo(d.lastSeenAt, now, offsetMs);
-  const open = () => onOpen(d.id);
+const STATUS_TONE = { online: "good", unstable: "warn", offline: "default" };
+const STREAM_TONE = { live: "good", starting: "info", reconnecting: "warn", error: "bad" };
+
+/** Tóm tắt số đo thành một dòng chữ, bỏ số nào máy không báo. */
+function vitals(last) {
+  const net = NETWORK[last?.network?.type];
+  const out = [];
+  if (last?.battery?.level != null)
+    out.push(`Pin ${pct(last.battery.level)}%${last.battery.charging ? " đang sạc" : ""}`);
+  if (net) out.push(last.network.rttMs != null ? `${net.label} trễ ${nf(last.network.rttMs)} ms` : net.label);
+  if (THERMAL[last?.thermal]?.tone) out.push(`Máy ${THERMAL[last.thermal].label.toLowerCase()}`);
+  if (last?.cpu?.usage != null) out.push(`Bộ xử lý ${pct(last.cpu.usage)}%`);
+  if (last?.disk?.freeGB != null) out.push(`Ổ còn ${nf(last.disk.freeGB)} GB`);
+  return out.join(", ");
+}
+
+function DeviceRow({ d, now, offsetMs, onOpen }) {
+  const s = d.last?.stream;
+  const offline = d.status === "offline";
+  const active = s?.state && s.state !== "idle";
+  const name = d.deviceName || PLATFORM[d.platform]?.label || "Thiết bị";
+  const court = d.last?.courtLive;
+  const where = court?.active
+    ? [court.clusterName, court.stationName, COURT_PHASE[court.phase]].filter(Boolean).join(", ")
+    : "";
+  const targets = (s?.targets || []).map((t) => t.name || TARGET_KIND[t.kind]).filter(Boolean);
+  const failed = (s?.targets || []).find((t) => t.error);
+  const warnings = (d.warnings || []).filter((w) => w.code !== "suspect_drop");
+  const nums = vitals(d.last);
   return (
-    <Card
-      className={`sdv-card${d.suspectDrop ? " is-drop" : ""}${d.status === "offline" ? " is-offline" : ""}`}
-      role="button"
-      tabIndex={0}
-      onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          open();
-        }
-      }}
-    >
-      {d.suspectDrop ? (
-        <div className="sdv-alert-drop">
-          <ErrorOutlineIcon fontSize="small" />
-          Có thể đã rớt khi đang phát
+    <li className="kit-item lv-row4">
+      <div className="lv-user">
+        <PlatformIcon platform={d.platform} />
+        <div>
+          <div className="lv-name">{name}</div>
+          <div className="kit-sub">
+            {d.user ? userLabel(d.user) : "Tài khoản đã xoá"}
+            {d.appVersion ? `, Studio ${d.appVersion}` : ""}
+          </div>
+          {d.license && !d.license.admin && !d.license.allowed ? <LicenseTag license={d.license} /> : null}
         </div>
-      ) : null}
-      <DeviceHeader d={d} ago={ago} />
-      <div className="sdv-user">
-        <Avatar src={d.user?.avatar || undefined} sx={{ width: 22, height: 22 }} />
-        <span className="sdv-uname" title={d.user?.name || ""}>
-          {d.user ? userLabel(d.user) : "(tài khoản đã xoá)"}
-        </span>
-        <LicenseTag license={d.license} />
       </div>
-      <Warnings warnings={d.warnings} />
-      <div className="sdv-body">
-        <StaleNote d={d} />
-        <Metrics last={d.last} />
-        <StreamBlock last={d.last} now={now} offsetMs={offsetMs} />
+      <div>
+        <Tag tone={d.suspectDrop ? "bad" : STATUS_TONE[d.status]}>
+          {d.suspectDrop ? "Mất kết nối giữa buổi phát" : STATUS[d.status] || d.status}
+        </Tag>
+        <div className="kit-sub">Báo về {agoText(secondsAgo(d.lastSeenAt, now, offsetMs))}</div>
+        {warnings.map((w) => (
+          <div key={w.code} className={w.level === "danger" ? "lv-err" : "kit-sub"}>
+            {w.text}
+          </div>
+        ))}
       </div>
-    </Card>
+      <div>
+        {active ? (
+          <Tag tone={offline ? "default" : STREAM_TONE[s.state]}>
+            {offline ? `Lần cuối: ${(STREAM[s.state] || STREAM.idle).label.toLowerCase()}` : (STREAM[s.state] || STREAM.idle).label}
+            {s.uptimeSec != null ? ` ${clock(s.uptimeSec)}` : ""}
+          </Tag>
+        ) : (
+          <span className="kit-sub">{offline ? "Không phát ở lần báo cuối" : "Không phát"}</span>
+        )}
+        {d.last?.recording?.active && !offline ? <Tag tone="info">Đang ghi hình</Tag> : null}
+        {active && targets.length ? <div className="kit-sub">Lên {targets.join(", ")}</div> : null}
+        {failed ? (
+          <div className="lv-err">
+            {failed.name || TARGET_KIND[failed.kind] || "Nơi phát"}: {failed.error}
+          </div>
+        ) : null}
+        {s?.message ? <div className="kit-sub">{s.message}</div> : null}
+        {where ? <div className="kit-sub">{where}</div> : null}
+        {nums ? <div className="kit-sub">{nums}</div> : null}
+      </div>
+      <div className="lv-do">
+        <Button size="small" variant="outlined" color="inherit" onClick={() => onOpen(d.id)}>
+          Chi tiết
+        </Button>
+      </div>
+    </li>
   );
 }
-DeviceCard.propTypes = {
+DeviceRow.propTypes = {
   d: PropTypes.object.isRequired,
   now: PropTypes.number.isRequired,
   offsetMs: PropTypes.number.isRequired,
@@ -550,7 +588,7 @@ function Sparkline({ label, points, color, format, fixedMax, now }) {
         <span>
           {label}: <b>{latest == null ? "—" : format(latest)}</b>
         </span>
-        <span>{vals.length > 1 ? `thấp ${format(lo)} · cao ${format(hi)}` : ""}</span>
+        <span>{vals.length > 1 ? `thấp ${format(lo)}, cao ${format(hi)}` : ""}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label}>
         {segs.map((seg) => {
@@ -611,7 +649,6 @@ function DeviceDrawer({ id, onClose, paused, now, fallback }) {
     pollingInterval: paused ? 0 : POLL_MS,
   });
   const [del, { isLoading: deleting }] = useDeleteStudioDeviceMutation();
-  const [confirm, setConfirm] = React.useState(false);
   const d = data && data.id === id ? data : fallback;
   const offsetMs =
     data?.serverTime && fulfilledTimeStamp ? Date.parse(data.serverTime) - fulfilledTimeStamp : 0;
@@ -623,13 +660,19 @@ function DeviceDrawer({ id, onClose, paused, now, fallback }) {
   const series = (key, mul = 1) => history.map((p) => ({ t: p.t, v: p[key] == null ? null : p[key] * mul }));
 
   const forget = async () => {
+    const ok = await confirmDialog({
+      title: "Xoá thiết bị khỏi danh sách?",
+      text: `Xoá "${d?.deviceName || d?.deviceId}" cùng lịch sử và sự kiện. Nếu máy vẫn đang mở Pickletour Studio, thiết bị sẽ tự hiện lại sau vài giây.`,
+      confirm: "Xoá thiết bị",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await del(id).unwrap();
-      toast.success("Đã quên thiết bị. Máy còn chạy Studio sẽ hiện lại ở nhịp tim sau.");
-      setConfirm(false);
+      toast.success("Đã xoá thiết bị khỏi danh sách");
       onClose();
     } catch (e) {
-      toast.error(errText(e, "Không quên được thiết bị"));
+      toast.error(errText(e, "Chưa xoá được thiết bị"));
     }
   };
 
@@ -668,13 +711,13 @@ function DeviceDrawer({ id, onClose, paused, now, fallback }) {
             <CircularProgress size={26} />
           </Box>
         ) : null}
-        {isError && !d ? <Alert severity="error">Không tải được thiết bị (có thể đã bị quên).</Alert> : null}
+        {isError && !d ? <Alert severity="error">Không tải được thiết bị này, có thể đã bị xoá khỏi danh sách.</Alert> : null}
         {d ? (
           <>
             {d.suspectDrop ? (
               <Alert severity="error" sx={{ mb: 1.5 }}>
-                Có thể đã rớt khi đang phát — máy im lặng {agoText(ago).replace(" trước", "")} trong lúc đang
-                phát / ghi hình.
+                Có thể đã mất kết nối giữa buổi phát. Máy im lặng {agoText(ago).replace(" trước", "")} trong lúc
+                đang phát hoặc ghi hình. Nhờ người ở sân kiểm tra máy và mạng.
               </Alert>
             ) : null}
             <DeviceHeader d={d} ago={ago} />
@@ -700,7 +743,7 @@ function DeviceDrawer({ id, onClose, paused, now, fallback }) {
               now={now + offsetMs}
             />
             <Sparkline
-              label="Bitrate"
+              label="Tốc độ gửi hình"
               points={series("bitrateKbps")}
               color="#ff9f43"
               format={kbps}
@@ -733,64 +776,49 @@ function DeviceDrawer({ id, onClose, paused, now, fallback }) {
             )}
 
             <h6 className="sdv-sec">Thông tin</h6>
-            <dl className="sdv-info">
-              <dt>Tài khoản</dt>
-              <dd>
-                {d.user ? userLabel(d.user) : "—"}
-                {d.user?.name && d.user?.nickname && d.user.name !== d.user.nickname ? ` (${d.user.name})` : ""}
-                {d.user?.phone || d.user?.email ? (
-                  <div style={{ color: "var(--dp-sub)", fontSize: 12 }}>
-                    {[d.user.phone, d.user.email].filter(Boolean).join(" · ")}
-                  </div>
-                ) : null}
-              </dd>
-              <dt>Địa chỉ IP</dt>
-              <dd>{d.ip ? <code>{d.ip}</code> : "—"}</dd>
-              <dt>Mã thiết bị</dt>
-              <dd>
-                <code>{d.deviceId}</code>
-              </dd>
-              <dt>Bản app</dt>
-              <dd>
-                {d.appVersion || "—"}
-                {d.appBuild ? ` (build ${d.appBuild})` : ""}
-              </dd>
-              <dt>Lần đầu thấy</dt>
-              <dd>{fmtDateTime(d.firstSeenAt)}</dd>
-              <dt>Lần cuối thấy</dt>
-              <dd>{fmtDateTime(d.lastSeenAt)}</dd>
-              <dt>Lần cuối phát</dt>
-              <dd>{fmtDateTime(d.lastLiveAt)}</dd>
-            </dl>
+            <Facts
+              rows={[
+                [
+                  "Tài khoản",
+                  [
+                    d.user ? userLabel(d.user) : "Tài khoản đã xoá",
+                    d.user?.name && d.user?.nickname && d.user.name !== d.user.nickname ? d.user.name : "",
+                    d.user?.phone,
+                    d.user?.email,
+                  ]
+                    .filter(Boolean)
+                    .join(", "),
+                ],
+                ["Bản Studio", d.appVersion || "Chưa rõ"],
+                ["Lần đầu thấy", fmtDateTime(d.firstSeenAt)],
+                ["Lần cuối thấy", fmtDateTime(d.lastSeenAt)],
+                ["Lần cuối phát", fmtDateTime(d.lastLiveAt, "Chưa phát lần nào")],
+              ]}
+            />
+            <Fold>
+              <Facts
+                rows={[
+                  ["Địa chỉ mạng", d.ip || "Chưa rõ"],
+                  ["Mã thiết bị", d.deviceId],
+                  d.appBuild ? ["Số bản dựng", d.appBuild] : null,
+                ]}
+              />
+            </Fold>
 
             <Box sx={{ mt: 3, pb: 2 }}>
               <Button
                 color="error"
                 variant="outlined"
                 startIcon={<DeleteOutlineIcon />}
-                onClick={() => setConfirm(true)}
+                disabled={deleting}
+                onClick={forget}
               >
-                Quên thiết bị
+                Xoá khỏi danh sách
               </Button>
             </Box>
           </>
         ) : null}
       </div>
-      <Dialog open={confirm} onClose={() => setConfirm(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Quên thiết bị này?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Xoá thiết bị «{d?.deviceName || d?.deviceId}» cùng lịch sử và sự kiện khỏi danh sách. Nếu máy vẫn
-            đang mở Pickletour Studio, thiết bị sẽ hiện lại ở nhịp tim tiếp theo.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirm(false)}>Huỷ</Button>
-          <Button color="error" variant="contained" onClick={forget} disabled={deleting}>
-            Quên thiết bị
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Drawer>
   );
 }
@@ -817,7 +845,7 @@ export default function StudioDevicesPage() {
     return () => clearTimeout(t);
   }, [keyword]);
 
-  const { data, isLoading, isFetching, isError, refetch, fulfilledTimeStamp } = useGetStudioDevicesQuery(
+  const { data, error, isFetching, isError, refetch, fulfilledTimeStamp } = useGetStudioDevicesQuery(
     { status, q },
     { pollingInterval: paused ? 0 : POLL_MS, refetchOnFocus: true }
   );
@@ -826,123 +854,151 @@ export default function StudioDevicesPage() {
   const offsetMs = data?.serverTime && fulfilledTimeStamp ? Date.parse(data.serverTime) - fulfilledTimeStamp : 0;
   const updatedAgo = fulfilledTimeStamp ? Math.max(0, Math.round((now - fulfilledTimeStamp) / 1000)) : null;
 
-  const filterBtn = (value, label, count) => (
-    <ToggleButton value={value}>
-      {label}
-      {count != null ? <span style={{ marginLeft: 6, opacity: 0.7 }}>{count}</span> : null}
-    </ToggleButton>
-  );
+  const drops = items.filter((d) => d.suspectDrop);
+  const filtering = Boolean(q || status !== "all");
+  const clear = () => {
+    setKeyword("");
+    setStatus("all");
+  };
+
+  let health = null;
+  if (drops.length) {
+    health = (
+      <Health
+        tone="bad"
+        title={`${drops.length} máy có thể đã mất kết nối giữa buổi phát`}
+        text={`${drops
+          .map((d) => d.deviceName || "Thiết bị")
+          .join(", ")}. Nhờ người ở sân kiểm tra máy và mạng.`}
+        action={
+          <Button variant="outlined" color="inherit" onClick={() => setOpenId(drops[0].id)}>
+            Xem máy này
+          </Button>
+        }
+      />
+    );
+  } else if (sum.warnings) {
+    health = (
+      <Health
+        tone="warn"
+        title={`${sum.warnings} máy có cảnh báo`}
+        text="Lý do ghi ngay dưới trạng thái của từng máy."
+      />
+    );
+  } else if (sum.online || sum.unstable) {
+    health = (
+      <Health
+        tone="good"
+        title={sum.live ? `${sum.live} máy đang phát, không có cảnh báo` : "Các máy đang kết nối đều ổn"}
+      />
+    );
+  } else if (sum.total) {
+    health = (
+      <Health
+        tone="info"
+        title="Không có máy nào đang mở Studio"
+        text="Máy tự hiện là Đang kết nối khi mở Pickletour Studio và đăng nhập."
+      />
+    );
+  }
+
+  let body;
+  if (isError && !data) {
+    body = (
+      <div className="kit-card-body">
+        <LoadError error={error} what="danh sách thiết bị" onRetry={refetch} />
+      </div>
+    );
+  } else if (!data) {
+    body = <LoadingRows />;
+  } else if (!items.length) {
+    body = (
+      <Empty
+        icon={filtering ? "search_off" : "devices"}
+        title={filtering ? "Không có máy nào khớp" : "Chưa có máy nào"}
+        text={
+          filtering
+            ? "Thử gõ ngắn hơn hoặc bỏ bớt điều kiện lọc."
+            : "Máy tự hiện ở đây khi mở Pickletour Studio và đăng nhập tài khoản PickleTour."
+        }
+        action={
+          filtering ? (
+            <Button variant="outlined" onClick={clear}>
+              Xoá lọc
+            </Button>
+          ) : null
+        }
+      />
+    );
+  } else {
+    body = (
+      <ul className="kit-list">
+        {[...items]
+          .sort((x, y) => Number(Boolean(y.suspectDrop)) - Number(Boolean(x.suspectDrop)))
+          .map((d) => (
+            <DeviceRow key={d.id} d={d} now={now} offsetMs={offsetMs} onOpen={setOpenId} />
+          ))}
+      </ul>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box className="sdv-page" sx={{ p: { xs: 1.5, md: 3 } }}>
-        <Typography variant="h5" fontWeight={800}>
-          Thiết bị Studio
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Các máy đang chạy Pickletour Studio (Mac, Windows, iPhone, iPad, Android) gửi nhịp tim mỗi{" "}
-          {data?.intervalSec || 15} giây: tình trạng kết nối, pin, nhiệt độ, mạng và trạng thái phát.
-        </Typography>
-
-        <Grid container spacing={2}>
-          <Grid item xs={6} md={3}>
-            <ComplexStatisticsCard color="primary" icon={<Icon>devices</Icon>} title="Tổng thiết bị" count={sum.total} />
-          </Grid>
-          <Grid item xs={6} md={3}>
-            <ComplexStatisticsCard
-              color="success"
-              icon={<Icon>wifi</Icon>}
-              title="Đang kết nối"
-              count={sum.online}
-              percentage={sum.unstable ? { color: "warning", amount: sum.unstable, label: "chập chờn" } : undefined}
-            />
-          </Grid>
-          <Grid item xs={6} md={3}>
-            <ComplexStatisticsCard color="error" icon={<Icon>sensors</Icon>} title="Đang phát" count={sum.live} />
-          </Grid>
-          <Grid item xs={6} md={3}>
-            <ComplexStatisticsCard
-              color="warning"
-              icon={<Icon>warning_amber</Icon>}
-              title="Cảnh báo"
-              count={sum.warnings}
-            />
-          </Grid>
-        </Grid>
-
-        <div className="sdv-toolbar">
-          <div className="sdv-filter">
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              color="primary"
-              value={status}
-              onChange={(_, v) => v && setStatus(v)}
-            >
-              {filterBtn("all", "Tất cả", sum.total)}
-              {filterBtn("online", "Đang kết nối", sum.online)}
-              {filterBtn("unstable", "Chập chờn", sum.unstable)}
-              {filterBtn("offline", "Mất kết nối", sum.offline)}
-            </ToggleButtonGroup>
-          </div>
-          <TextField
-            className="sdv-search"
-            size="small"
-            placeholder="Tìm tên máy, model, tài khoản"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" />
-                </InputAdornment>
-              ),
-            }}
-          />
-          <div className="sdv-refresh">
-            <span>
-              {paused ? "Đã tạm dừng tự làm mới" : `Tự làm mới 5 giây${updatedAgo != null ? ` · ${agoText(updatedAgo)}` : ""}`}
+      <PageTop
+        desc="Các máy tính, điện thoại đang chạy Pickletour Studio ở sân: còn kết nối không, đang phát không, pin và mạng thế nào."
+        actions={
+          <>
+            <span className="kit-sub">
+              {paused
+                ? "Đã tạm dừng cập nhật"
+                : `Tự cập nhật${updatedAgo != null ? `, ${agoText(updatedAgo)}` : ""}`}
             </span>
-            <Tooltip title={paused ? "Tiếp tục tự làm mới" : "Tạm dừng tự làm mới"}>
-              <IconButton size="small" onClick={() => setPaused((p) => !p)} aria-label="Tự làm mới">
-                {paused ? <PlayArrowIcon fontSize="small" /> : <PauseIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Làm mới ngay">
-              <span>
-                <IconButton size="small" onClick={refetch} disabled={isFetching} aria-label="Làm mới ngay">
-                  <RefreshIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </div>
-        </div>
-
-        {isLoading ? (
-          <Box sx={{ p: 4, textAlign: "center" }}>
-            <CircularProgress size={26} />
-          </Box>
+            <Button variant="outlined" color="inherit" onClick={() => setPaused((v) => !v)}>
+              {paused ? "Tiếp tục cập nhật" : "Tạm dừng"}
+            </Button>
+            <Button variant="outlined" color="inherit" onClick={refetch} disabled={isFetching}>
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack sdv-page">
+        {health}
+        <Stats
+          items={[
+            { label: "Tổng số máy", value: nf(sum.total) },
+            {
+              label: "Đang kết nối",
+              value: nf(sum.online),
+              note: sum.unstable ? `${sum.unstable} máy chập chờn` : undefined,
+            },
+            { label: "Đang phát", value: nf(sum.live), tone: sum.live ? "good" : undefined },
+            { label: "Có cảnh báo", value: nf(sum.warnings), tone: sum.warnings ? "warn" : undefined },
+          ]}
+        />
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox value={keyword} onChange={setKeyword} placeholder="Tìm tên máy, tài khoản" />
+          <Segments
+            label="Lọc theo kết nối"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: "all", label: "Tất cả", count: sum.total },
+              { value: "online", label: "Đang kết nối", count: sum.online },
+              { value: "unstable", label: "Chập chờn", count: sum.unstable },
+              { value: "offline", label: "Mất kết nối", count: sum.offline },
+            ]}
+          />
+        </FilterBar>
+        {isError && data ? (
+          <Alert severity="warning">Chưa tải được số liệu mới, đang hiện số liệu cũ.</Alert>
         ) : null}
-        {isError ? (
-          <Alert severity="error" action={<Button onClick={refetch}>Thử lại</Button>} sx={{ mb: 2 }}>
-            Không tải được danh sách thiết bị.
-          </Alert>
-        ) : null}
-        {!isLoading && !isError && !items.length ? (
-          <Card className="sdv-empty">
-            {q || status !== "all"
-              ? "Không có thiết bị nào khớp bộ lọc."
-              : "Chưa có thiết bị nào gửi nhịp tim. Thiết bị hiện ở đây khi Pickletour Studio đang mở và đăng nhập tài khoản PickleTour."}
-          </Card>
-        ) : null}
-
-        <div className="sdv-grid">
-          {items.map((d) => (
-            <DeviceCard key={d.id} d={d} now={now} offsetMs={offsetMs} onOpen={setOpenId} />
-          ))}
-        </div>
-      </Box>
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+      </div>
+      <Footer />
       <DeviceDrawer
         id={openId}
         onClose={() => setOpenId(null)}

@@ -1,37 +1,34 @@
 /* eslint-disable react/prop-types */
-import { useMemo, useRef, useState } from "react";
+// src/layouts/email-campaigns/EmailContactListsPage.jsx — Các danh sách khách hàng để gửi email
+import { useEffect, useRef, useState } from "react";
+import Icon from "@mui/material/Icon";
 import {
   Alert,
   Avatar,
-  Box,
   Button,
-  Card,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   IconButton,
   LinearProgress,
-  Pagination,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   TextField,
-  Tooltip,
-  Typography,
 } from "dreamspos/ui";
-import { Delete, People, UploadFile, Visibility, Add } from "@mui/icons-material";
-
+import { toast } from "react-toastify";
+import {
+  Empty,
+  MoreMenu,
+  PageTop,
+  SearchBox,
+  Section,
+  Tag,
+  confirmDialog,
+  fmtDate,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
-
 import {
   useGetContactListsQuery,
   useCreateContactListMutation,
@@ -41,10 +38,27 @@ import {
   useDeleteContactMutation,
 } from "slices/emailCampaignApiSlice";
 import { parseContacts } from "utils/parseContacts";
+import { LoadError, LoadRows, Pager, errorText } from "../noidung/parts";
 
 const UPLOAD_BATCH = 3000;
+const PAGE = 20;
 
-function ImportDialog({ open, onClose, onDone }) {
+function Person({ c, children }) {
+  return (
+    <li className="kit-item em-person">
+      <Avatar src={c.avatar} alt="">
+        {(c.name || c.email || "?").charAt(0).toUpperCase()}
+      </Avatar>
+      <div>
+        <div className="kit-item-name">{c.name || "Chưa có tên"}</div>
+        <div className="kit-sub">{[c.email, c.phone].filter(Boolean).join(", ")}</div>
+      </div>
+      {children}
+    </li>
+  );
+}
+
+function ImportDialog({ onClose }) {
   const fileRef = useRef(null);
   const [name, setName] = useState("");
   const [fileName, setFileName] = useState("");
@@ -52,126 +66,138 @@ function ImportDialog({ open, onClose, onDone }) {
   const [err, setErr] = useState("");
   const [progress, setProgress] = useState(null); // {done,total}
   const [result, setResult] = useState(null);
-
   const [createList] = useCreateContactListMutation();
   const [addContacts] = useAddContactsMutation();
-
-  const reset = () => {
-    setName(""); setFileName(""); setParsed(null); setErr(""); setProgress(null); setResult(null);
-    if (fileRef.current) fileRef.current.value = "";
-  };
+  const busy = Boolean(progress) && !result && !err;
 
   const handleFile = async (e) => {
-    setErr(""); setParsed(null); setResult(null);
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
+    setErr("");
+    setParsed(null);
     setFileName(f.name);
     if (!name) setName(f.name.replace(/\.[^.]+$/, ""));
     try {
-      const text = await f.text();
-      const p = parseContacts(text);
-      if (!p.contacts.length) {
-        setErr("Không tìm thấy email hợp lệ trong file.");
-        return;
-      }
-      setParsed(p);
-    } catch (e2) {
-      setErr(`Không đọc được file: ${e2?.message || e2}`);
+      const p = parseContacts(await f.text());
+      if (p.contacts.length) setParsed(p);
+      else setErr("Không thấy địa chỉ email nào trong tệp này. Hãy chọn tệp khác.");
+    } catch (_) {
+      setErr("Không đọc được tệp này. Hãy thử lưu lại dạng CSV rồi chọn lại.");
     }
   };
 
   const doImport = async () => {
-    if (!name.trim()) return setErr("Nhập tên danh sách.");
-    if (!parsed?.contacts?.length) return setErr("Chưa có liên hệ.");
+    setErr("");
     try {
       const list = await createList({ name: name.trim(), source: fileName }).unwrap();
-      const contacts = parsed.contacts;
+      const { contacts } = parsed;
       let added = 0;
       let updated = 0;
       setProgress({ done: 0, total: contacts.length });
       for (let i = 0; i < contacts.length; i += UPLOAD_BATCH) {
-        const slice = contacts.slice(i, i + UPLOAD_BATCH);
         // eslint-disable-next-line no-await-in-loop
-        const r = await addContacts({ id: list._id, contacts: slice }).unwrap();
+        const r = await addContacts({
+          id: list._id,
+          contacts: contacts.slice(i, i + UPLOAD_BATCH),
+        }).unwrap();
         added += r.added || 0;
         updated += r.updated || 0;
         setProgress({ done: Math.min(i + UPLOAD_BATCH, contacts.length), total: contacts.length });
       }
-      setResult({ added, updated, total: contacts.length });
-      onDone?.();
+      setResult({ added, updated });
     } catch (e) {
-      setErr(e?.data?.message || "Nhập thất bại");
+      setErr(errorText(e, "Chưa nhập được danh sách"));
     }
   };
 
-  const preview = parsed?.contacts?.slice(0, 5) || [];
-
+  const total = parsed?.contacts?.length || 0;
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Nhập danh sách khách hàng</DialogTitle>
       <DialogContent dividers>
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Hỗ trợ file JSON (như tệp PickVN), CSV/TSV hoặc text. Hệ thống tự lọc email, tên, avatar,
-          số điện thoại. Trùng email sẽ được gộp.
-        </Alert>
-        <Stack spacing={2}>
-          <TextField label="Tên danh sách *" value={name} onChange={(e) => setName(e.target.value)} size="small" fullWidth placeholder="VD: Khách hàng PickVN" />
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Button variant="outlined" component="label" startIcon={<UploadFile />}>
-              Chọn file
-              <input ref={fileRef} type="file" hidden accept=".json,.csv,.tsv,.txt" onChange={handleFile} />
-            </Button>
-            {fileName ? <Chip label={fileName} onDelete={reset} /> : null}
-          </Stack>
-
-          {err ? <Alert severity="error">{err}</Alert> : null}
-
-          {parsed ? (
-            <>
-              <Alert severity="success">
-                Đọc được <b>{parsed.contacts.length.toLocaleString("vi-VN")}</b> liên hệ hợp lệ
-                (định dạng: {parsed.format}).
-              </Alert>
-              <Box sx={{ overflowX: "auto" }}>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow><TableCell>Avatar</TableCell><TableCell>Tên</TableCell><TableCell>Email</TableCell></TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {preview.map((c) => (
-                      <TableRow key={c.email}>
-                        <TableCell><Avatar src={c.avatar} sx={{ width: 28, height: 28 }} /></TableCell>
-                        <TableCell>{c.name || "—"}</TableCell>
-                        <TableCell>{c.email}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Box>
-            </>
-          ) : null}
-
-          {progress ? (
-            <Box>
-              <LinearProgress variant="determinate" value={Math.round((progress.done / progress.total) * 100)} sx={{ height: 8, borderRadius: 4 }} />
-              <Typography variant="caption">Đang tải {progress.done.toLocaleString("vi-VN")}/{progress.total.toLocaleString("vi-VN")}…</Typography>
-            </Box>
-          ) : null}
-
-          {result ? (
-            <Alert severity="success">
-              Đã tạo danh sách · thêm mới <b>{result.added.toLocaleString("vi-VN")}</b>, cập nhật {result.updated.toLocaleString("vi-VN")}.
-            </Alert>
-          ) : null}
-        </Stack>
+        {result ? (
+          <Alert severity="success">
+            Đã tạo danh sách &quot;{name.trim()}&quot;: thêm mới {fmtNumber(result.added)} người,
+            cập nhật {fmtNumber(result.updated)} người.
+          </Alert>
+        ) : (
+          <div className="kit-stack">
+            <div>
+              <div className="kit-row">
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<Icon>upload_file</Icon>}
+                  disabled={busy}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {fileName ? "Chọn tệp khác" : "Chọn tệp"}
+                </Button>
+                {fileName ? <span>{fileName}</span> : null}
+              </div>
+              <div className="kit-sub" style={{ marginTop: 6 }}>
+                Nhận tệp CSV, TSV, JSON hoặc văn bản. Hệ thống tự tìm tên, email, số điện thoại;
+                email trùng được gộp lại.
+              </div>
+              <input
+                ref={fileRef}
+                type="file"
+                hidden
+                accept=".json,.csv,.tsv,.txt"
+                onChange={handleFile}
+              />
+            </div>
+            <TextField
+              label="Tên danh sách"
+              required
+              placeholder="Ví dụ: Khách hàng PickVN"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={busy}
+              fullWidth
+            />
+            {err ? <Alert severity="error">{err}</Alert> : null}
+            {total ? (
+              <div>
+                <div>
+                  Tìm thấy <strong>{fmtNumber(total)}</strong> người có email hợp lệ.
+                  {total > 5 ? " Vài người đầu tiên:" : ""}
+                </div>
+                <ul className="kit-list">
+                  {parsed.contacts.slice(0, 5).map((c) => (
+                    <Person key={c.email} c={c} />
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {progress ? (
+              <div>
+                <LinearProgress
+                  variant="determinate"
+                  value={Math.round((progress.done / progress.total) * 100)}
+                />
+                <div className="kit-sub">
+                  Đã tải lên {fmtNumber(progress.done)} trong {fmtNumber(progress.total)} người
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => { reset(); onClose(); }}>Đóng</Button>
-        {!result ? (
-          <Button variant="contained" onClick={doImport} disabled={!parsed || !!progress}>
-            {progress ? "Đang nhập…" : "Tạo & nhập"}
+        <Button variant="outlined" color="inherit" onClick={onClose} disabled={busy}>
+          {result ? "Đóng" : "Huỷ"}
+        </Button>
+        {result ? null : (
+          <Button
+            variant="contained"
+            onClick={doImport}
+            disabled={!total || !name.trim() || Boolean(progress)}
+          >
+            {busy ? "Đang nhập…" : "Tạo danh sách"}
           </Button>
-        ) : null}
+        )}
       </DialogActions>
     </Dialog>
   );
@@ -179,124 +205,195 @@ function ImportDialog({ open, onClose, onDone }) {
 
 function ContactsDialog({ list, onClose }) {
   const [page, setPage] = useState(1);
+  const [text, setText] = useState("");
   const [q, setQ] = useState("");
-  const { data, isFetching } = useGetContactsQuery(
-    { id: list?._id, page, limit: 20, q },
-    { skip: !list }
-  );
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setQ(text.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(id);
+  }, [text]);
+  const { data, isFetching, error, refetch } = useGetContactsQuery({
+    id: list._id,
+    page,
+    limit: PAGE,
+    q,
+  });
   const [delContact] = useDeleteContactMutation();
   const items = data?.items || [];
-  const total = data?.total || 0;
-  const pages = Math.max(1, Math.ceil(total / 20));
 
-  return (
-    <Dialog open={!!list} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>{list?.name} · {total.toLocaleString("vi-VN")} liên hệ</DialogTitle>
-      <DialogContent dividers>
-        <TextField
-          size="small" fullWidth placeholder="Tìm theo tên / email / SĐT"
-          value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} sx={{ mb: 2 }}
+  const remove = async (c) => {
+    const ok = await confirmDialog({
+      title: `Xoá ${c.name || c.email} khỏi danh sách?`,
+      text: "Người này không nhận email gửi theo danh sách này nữa. Tài khoản PickleTour không bị ảnh hưởng.",
+      confirm: "Xoá khỏi danh sách",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await delContact({ id: list._id, contactId: c._id }).unwrap();
+      toast.success("Đã xoá khỏi danh sách");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xoá được"));
+    }
+  };
+
+  let body;
+  if (error && !data) body = <LoadError what="danh sách" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows />;
+  else if (!items.length) {
+    body = <Empty icon="group" title={q ? "Không tìm thấy ai" : "Danh sách chưa có ai"} />;
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={isFetching}>
+          {items.map((c) => (
+            <Person key={c._id} c={c}>
+              {c.optOut ? <Tag tone="warn">Không nhận email</Tag> : null}
+              <IconButton
+                size="small"
+                aria-label={`Xoá ${c.name || c.email}`}
+                onClick={() => remove(c)}
+              >
+                <Icon>delete</Icon>
+              </IconButton>
+            </Person>
+          ))}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={PAGE}
+          shown={items.length}
+          total={data.total || 0}
+          unit="người"
+          onPage={setPage}
         />
-        {isFetching ? <LinearProgress sx={{ mb: 1 }} /> : null}
-        <Box sx={{ overflowX: "auto" }}>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Avatar</TableCell><TableCell>Tên</TableCell><TableCell>Email</TableCell>
-                <TableCell>SĐT</TableCell><TableCell align="right" />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {items.map((c) => (
-                <TableRow key={c._id} sx={c.optOut ? { opacity: 0.5 } : null}>
-                  <TableCell><Avatar src={c.avatar} sx={{ width: 30, height: 30 }} /></TableCell>
-                  <TableCell>{c.name || "—"}{c.optOut ? <Chip size="small" label="Đã hủy nhận" sx={{ ml: 1 }} /> : null}</TableCell>
-                  <TableCell>{c.email}</TableCell>
-                  <TableCell>{c.phone || "—"}</TableCell>
-                  <TableCell align="right">
-                    <IconButton size="small" color="error" onClick={() => delContact({ id: list._id, contactId: c._id })}>
-                      <Delete fontSize="small" />
-                    </IconButton>
-                  </TableCell>
-                </TableRow>
-              ))}
-              {items.length === 0 ? (
-                <TableRow><TableCell colSpan={5} align="center">Không có liên hệ.</TableCell></TableRow>
-              ) : null}
-            </TableBody>
-          </Table>
-        </Box>
-        {pages > 1 ? (
-          <Stack alignItems="center" mt={2}>
-            <Pagination count={pages} page={page} onChange={(e, p) => setPage(p)} size="small" />
-          </Stack>
-        ) : null}
+      </>
+    );
+  }
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>{list.name}</DialogTitle>
+      <DialogContent dividers className="em-people">
+        <SearchBox value={text} onChange={setText} placeholder="Tìm tên, email, số điện thoại" />
+        {body}
       </DialogContent>
-      <DialogActions><Button onClick={onClose}>Đóng</Button></DialogActions>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
     </Dialog>
   );
 }
 
 export default function EmailContactListsPage() {
-  const [importOpen, setImportOpen] = useState(false);
-  const [viewList, setViewList] = useState(null);
-  const { data } = useGetContactListsQuery();
+  const [importing, setImporting] = useState(false);
+  const [viewing, setViewing] = useState(null);
+  const { data, error, refetch } = useGetContactListsQuery();
   const [deleteList] = useDeleteContactListMutation();
-  const lists = useMemo(() => data?.items || [], [data]);
+  const lists = data?.items || [];
+
+  const remove = async (l) => {
+    const ok = await confirmDialog({
+      title: `Xoá danh sách "${l.name}"?`,
+      text: `Xoá luôn ${fmtNumber(l.contactCount)} người trong danh sách, không lấy lại được.`,
+      confirm: "Xoá danh sách",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteList(l._id).unwrap();
+      toast.success("Đã xoá danh sách");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa xoá được danh sách"));
+    }
+  };
+
+  let body;
+  if (error && !data) body = <LoadError what="các danh sách" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows />;
+  else if (!lists.length) {
+    body = (
+      <Empty
+        icon="group_add"
+        title="Chưa có danh sách nào"
+        text="Nhập tệp khách hàng để gửi email cho đúng nhóm người, không cần họ có tài khoản PickleTour."
+        action={
+          <Button variant="outlined" onClick={() => setImporting(true)}>
+            Nhập danh sách
+          </Button>
+        }
+      />
+    );
+  } else {
+    body = (
+      <ul className="kit-list">
+        {lists.map((l) => (
+          <li
+            key={l._id}
+            className="kit-item ct-row"
+            style={{ "--ct": "minmax(0, 1fr) 160px 130px auto", alignItems: "center" }}
+          >
+            <div>
+              <button type="button" className="kit-item-name" onClick={() => setViewing(l)}>
+                {l.name}
+              </button>
+              {l.source && l.source !== "default" ? (
+                <div className="kit-sub">Nhập từ {l.source}</div>
+              ) : null}
+            </div>
+            <div className="kit-num">{fmtNumber(l.contactCount)} người</div>
+            <div className="kit-sub kit-num">Tạo {fmtDate(l.createdAt)}</div>
+            <div className="ct-do">
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => setViewing(l)}
+              >
+                Xem người nhận
+              </Button>
+              <MoreMenu
+                items={[
+                  {
+                    label: "Xoá danh sách",
+                    icon: "delete",
+                    danger: true,
+                    onClick: () => remove(l),
+                  },
+                ]}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-          <Stack direction="row" alignItems="center" spacing={1.5}>
-            <People color="info" />
-            <Typography variant="h4" fontWeight="bold">Danh sách khách hàng</Typography>
-          </Stack>
-          <Button variant="contained" color="info" startIcon={<Add />} onClick={() => setImportOpen(true)} sx={{ color: "#fff !important" }}>
+      <PageTop
+        desc="Các nhóm người nhận dùng khi gửi email. Mỗi danh sách nhập từ một tệp."
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Icon>upload_file</Icon>}
+            onClick={() => setImporting(true)}
+          >
             Nhập danh sách
           </Button>
-        </Stack>
-        <Typography variant="body2" color="text" mb={3}>
-          Tạo nhiều tệp email khách hàng (VD: Khách hàng PickVN) để dùng khi gửi chiến dịch.
-        </Typography>
-
-        <Stack spacing={1.5}>
-          {lists.length === 0 ? (
-            <Card sx={{ p: 3, textAlign: "center" }}>
-              <Typography color="text">Chưa có danh sách nào. Bấm “Nhập danh sách” để tạo.</Typography>
-            </Card>
-          ) : null}
-          {lists.map((l) => (
-            <Card key={l._id} sx={{ p: 2 }}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2}>
-                <Box>
-                  <Typography variant="h6">{l.name}</Typography>
-                  <Typography variant="caption" color="text">
-                    {(l.contactCount || 0).toLocaleString("vi-VN")} liên hệ
-                    {l.source ? ` · nguồn: ${l.source}` : ""}
-                    {" · "}{new Date(l.createdAt).toLocaleDateString("vi-VN")}
-                  </Typography>
-                </Box>
-                <Stack direction="row" spacing={1}>
-                  <Tooltip title="Xem liên hệ">
-                    <IconButton onClick={() => setViewList(l)}><Visibility /></IconButton>
-                  </Tooltip>
-                  <Tooltip title="Xóa danh sách">
-                    <IconButton color="error" onClick={() => { if (window.confirm(`Xóa danh sách "${l.name}" và toàn bộ liên hệ?`)) deleteList(l._id); }}>
-                      <Delete />
-                    </IconButton>
-                  </Tooltip>
-                </Stack>
-              </Stack>
-            </Card>
-          ))}
-        </Stack>
-      </MDBox>
-
-      <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} onDone={() => {}} />
-      <ContactsDialog list={viewList} onClose={() => setViewList(null)} />
-
+        }
+      />
+      <div>
+        <Section flush className="ct-flat">
+          {body}
+        </Section>
+      </div>
+      {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+      {viewing ? <ContactsDialog list={viewing} onClose={() => setViewing(null)} /> : null}
       <Footer />
     </DashboardLayout>
   );

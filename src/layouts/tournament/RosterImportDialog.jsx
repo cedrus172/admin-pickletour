@@ -1,29 +1,22 @@
+// Hộp nhập danh sách vận động viên từ Excel, CSV: chọn tệp, chỉ cột, kiểm tra thử rồi mới nhập thật.
 /* eslint-disable react/prop-types */
 import { useMemo, useRef, useState } from "react";
+import Icon from "@mui/material/Icon";
+import * as XLSX from "xlsx";
+
 import {
   Alert,
-  Box,
   Button,
-  Checkbox,
   Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  FormControlLabel,
-  MenuItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   TextField,
-  Typography,
 } from "dreamspos/ui";
-import * as XLSX from "xlsx";
+import { SwitchRow } from "dreamspos/kit";
 import { useImportRosterMutation } from "slices/tournamentsApiSlice";
+import "./tournamentRegistrations.css";
 
 const NONE = "-1";
 
@@ -90,7 +83,7 @@ export default function RosterImportDialog({ open, onClose, tournamentId, eventT
     [rows]
   );
   const colOptions = useMemo(() => {
-    const opts = [{ v: NONE, label: "— (bỏ qua)" }];
+    const opts = [{ v: NONE, label: "Bỏ qua" }];
     for (let i = 0; i < maxCols; i += 1) {
       const label = hasHeader ? String(headers[i] || `Cột ${i + 1}`) : `Cột ${i + 1}`;
       opts.push({ v: String(i), label: `${i + 1}. ${label}` });
@@ -122,13 +115,13 @@ export default function RosterImportDialog({ open, onClose, tournamentId, eventT
       const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: "" });
       const clean = aoa.filter((r) => r.some((c) => String(c).trim() !== ""));
       if (!clean.length) {
-        setParseErr("File rỗng hoặc không đọc được.");
+        setParseErr("Tệp này không có dòng dữ liệu nào.");
         return;
       }
       setRows(clean);
       setMap(autoMap(clean[0] || [], singles));
     } catch (err) {
-      setParseErr(`Không đọc được file: ${err?.message || err}`);
+      setParseErr(`Không đọc được tệp. Kiểm tra lại tệp Excel hoặc CSV rồi chọn lại. (${err?.message || err})`);
     }
   };
 
@@ -152,25 +145,35 @@ export default function RosterImportDialog({ open, onClose, tournamentId, eventT
       .filter((p) => p.p1.name || p.p2.name);
   };
 
+  // Đổi cách ghép cột sau khi kiểm tra thì kết quả kiểm tra cũ không còn đúng
+  const change = (apply) => {
+    apply();
+    setPreview(null);
+    setResult(null);
+    setParseErr("");
+  };
+
   const runDry = async () => {
     setResult(null);
+    setParseErr("");
     try {
       const pairs = buildPairs();
       const res = await importRoster({ tourId: tournamentId, pairs, dryRun: true, markInternal }).unwrap();
       setPreview(res.summary);
     } catch (err) {
-      setParseErr(err?.data?.message || err?.error || "Lỗi kiểm tra dữ liệu");
+      setParseErr(err?.data?.message || err?.error || "Chưa kiểm tra được danh sách, thử lại sau.");
     }
   };
 
   const runImport = async () => {
+    setParseErr("");
     try {
       const pairs = buildPairs();
       const res = await importRoster({ tourId: tournamentId, pairs, dryRun: false, markInternal }).unwrap();
       setResult(res.summary);
       onDone?.(res.summary);
     } catch (err) {
-      setParseErr(err?.data?.message || err?.error || "Lỗi import");
+      setParseErr(err?.data?.message || err?.error || "Chưa nhập được danh sách, thử lại sau.");
     }
   };
 
@@ -187,169 +190,190 @@ export default function RosterImportDialog({ open, onClose, tournamentId, eventT
     XLSX.writeFile(wb, "mau-danh-sach-vdv.xlsx");
   };
 
-  const MapSelect = ({ label, field }) => (
+  const colPick = (label, field) => (
     <TextField
       select
-      size="small"
+      fullWidth
+      SelectProps={{ native: true }}
       label={label}
       value={map?.[field] ?? NONE}
-      onChange={(e) => setMap((m) => ({ ...m, [field]: e.target.value }))}
-      sx={{ minWidth: 200 }}
+      onChange={(e) => change(() => setMap((m) => ({ ...m, [field]: e.target.value })))}
     >
       {colOptions.map((o) => (
-        <MenuItem key={o.v} value={o.v}>
+        <option key={o.v} value={o.v}>
           {o.label}
-        </MenuItem>
+        </option>
       ))}
     </TextField>
   );
 
+  const unit = singles ? "người" : "cặp";
   const bodyRows = hasHeader ? rows.slice(1) : rows;
   const previewRows = bodyRows.slice(0, 5);
+  const hasRows = rows.length > 0 && Boolean(map);
+  const canCheck = hasRows && map.p1Name && map.p1Name !== NONE;
+  const columns = [
+    [singles ? "Họ tên" : "Họ tên 1", "p1Name"],
+    [singles ? "Số điện thoại" : "Số điện thoại 1", "p1Phone"],
+    [singles ? "Điểm trình" : "Điểm trình 1", "p1Score"],
+    ...(singles
+      ? []
+      : [
+          ["Họ tên 2", "p2Name"],
+          ["Số điện thoại 2", "p2Phone"],
+          ["Điểm trình 2", "p2Score"],
+        ]),
+  ];
+
+  let action = null;
+  if (hasRows && !result) {
+    action = preview ? (
+      <Button variant="contained" onClick={runImport} disabled={isLoading || preview.validPairs === 0}>
+        {isLoading ? "Đang nhập…" : `Nhập ${preview.validPairs || 0} ${unit}`}
+      </Button>
+    ) : (
+      <Button variant="contained" onClick={runDry} disabled={isLoading || !canCheck}>
+        {isLoading ? "Đang kiểm tra…" : "Kiểm tra danh sách"}
+      </Button>
+    );
+  }
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Import danh sách VĐV (Excel/CSV)</DialogTitle>
+      <DialogTitle>Nhập đăng ký từ Excel</DialogTitle>
       <DialogContent dividers>
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Dành cho giải nội bộ/công đoàn: VĐV chưa có tài khoản sẽ được tạo tài khoản “khách”.
-          VĐV có SĐT sẽ được ghép với tài khoản đã có (nếu trùng). Khi bật “giải nội bộ”, kết quả
-          sẽ <b>không cộng điểm vào BXH</b>.
-        </Alert>
+        <div className="rg-steps">
+          <p className="kit-sub" style={{ margin: 0 }}>
+            Người có số điện thoại trùng với tài khoản trên PickleTour sẽ được ghép vào tài khoản đó.
+            Người chưa có tài khoản sẽ được tạo tài khoản khách.
+          </p>
 
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 2 }}>
-          <Button variant="outlined" component="label">
-            Chọn file Excel/CSV
-            <input
-              ref={fileRef}
-              type="file"
-              hidden
-              accept=".xlsx,.xls,.csv"
-              onChange={handleFile}
-            />
-          </Button>
-          <Button variant="text" onClick={downloadTemplate}>
-            Tải file mẫu
-          </Button>
-          {fileName ? <Chip label={fileName} onDelete={reset} /> : null}
-        </Stack>
+          <section className="rg-step" data-done={hasRows || undefined}>
+            <h6>
+              <b>1</b>Chọn tệp danh sách
+            </h6>
+            <div className="kit-row">
+              <Button variant="outlined" color="inherit" component="label" startIcon={<Icon>upload_file</Icon>}>
+                {fileName ? "Chọn tệp khác" : "Chọn tệp Excel hoặc CSV"}
+                <input ref={fileRef} type="file" hidden accept=".xlsx,.xls,.csv" onChange={handleFile} />
+              </Button>
+              <Button variant="text" color="inherit" startIcon={<Icon>download</Icon>} onClick={downloadTemplate}>
+                Tải tệp mẫu
+              </Button>
+              {fileName ? <Chip label={fileName} onDelete={reset} /> : null}
+            </div>
+          </section>
 
-        {parseErr ? (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {parseErr}
-          </Alert>
-        ) : null}
-
-        {rows.length > 0 && map ? (
-          <>
-            <FormControlLabel
-              control={
-                <Checkbox checked={hasHeader} onChange={(e) => setHasHeader(e.target.checked)} />
-              }
-              label="Dòng đầu tiên là tiêu đề (bỏ qua khi import)"
-            />
-
-            <Typography variant="subtitle2" sx={{ mt: 1, mb: 1 }}>
-              Ghép cột dữ liệu {singles ? "(giải đơn)" : "(giải đôi)"}
-            </Typography>
-            <Stack spacing={1.5}>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-                <MapSelect label="VĐV 1 · Họ tên *" field="p1Name" />
-                <MapSelect label="VĐV 1 · SĐT" field="p1Phone" />
-                <MapSelect label="VĐV 1 · Điểm trình" field="p1Score" />
-              </Stack>
-              {!singles ? (
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-                  <MapSelect label="VĐV 2 · Họ tên *" field="p2Name" />
-                  <MapSelect label="VĐV 2 · SĐT" field="p2Phone" />
-                  <MapSelect label="VĐV 2 · Điểm trình" field="p2Score" />
-                </Stack>
-              ) : null}
-            </Stack>
-
-            <FormControlLabel
-              sx={{ mt: 1 }}
-              control={
-                <Checkbox checked={markInternal} onChange={(e) => setMarkInternal(e.target.checked)} />
-              }
-              label="Giải nội bộ — không cộng điểm vào BXH (khuyến nghị)"
-            />
-
-            <Divider sx={{ my: 2 }} />
-            <Typography variant="subtitle2" sx={{ mb: 1 }}>
-              Xem trước {bodyRows.length} dòng (hiển thị 5 dòng đầu)
-            </Typography>
-            <Box sx={{ overflowX: "auto" }}>
-              <Table size="small">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>VĐV 1</TableCell>
-                    <TableCell>SĐT 1</TableCell>
-                    <TableCell>Điểm 1</TableCell>
-                    {!singles ? <TableCell>VĐV 2</TableCell> : null}
-                    {!singles ? <TableCell>SĐT 2</TableCell> : null}
-                    {!singles ? <TableCell>Điểm 2</TableCell> : null}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {previewRows.map((r, i) => (
-                    <TableRow key={i}>
-                      <TableCell>{cellAt(r, map.p1Name)}</TableCell>
-                      <TableCell>{cellAt(r, map.p1Phone)}</TableCell>
-                      <TableCell>{cellAt(r, map.p1Score)}</TableCell>
-                      {!singles ? <TableCell>{cellAt(r, map.p2Name)}</TableCell> : null}
-                      {!singles ? <TableCell>{cellAt(r, map.p2Phone)}</TableCell> : null}
-                      {!singles ? <TableCell>{cellAt(r, map.p2Score)}</TableCell> : null}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-
-            {preview ? (
-              <Alert severity={preview.invalidPairs > 0 ? "warning" : "success"} sx={{ mt: 2 }}>
-                <div>
-                  Hợp lệ: <b>{preview.validPairs}</b> cặp · Lỗi: <b>{preview.invalidPairs}</b> · Sẽ
-                  tạo mới <b>{preview.guestsToCreate}</b> tài khoản khách · Ghép tài khoản có sẵn:{" "}
-                  <b>{preview.reusedAccounts}</b>
-                </div>
-                {preview.errors?.length ? (
-                  <div style={{ marginTop: 6, fontSize: 12 }}>
-                    {preview.errors.slice(0, 8).map((er) => (
-                      <div key={er.row}>· Dòng {er.row}: {er.reason}</div>
-                    ))}
-                    {preview.errors.length > 8 ? <div>… và {preview.errors.length - 8} lỗi khác</div> : null}
+          {hasRows ? (
+            <>
+              <section className="rg-step" data-done={canCheck || undefined}>
+                <h6>
+                  <b>2</b>Chỉ đúng cột cho từng thông tin
+                </h6>
+                <div className="kit-stack">
+                  <div className="rg-map">
+                    {colPick(singles ? "Họ tên (bắt buộc)" : "Người 1: họ tên (bắt buộc)", "p1Name")}
+                    {colPick(singles ? "Số điện thoại" : "Người 1: số điện thoại", "p1Phone")}
+                    {colPick(singles ? "Điểm trình" : "Người 1: điểm trình", "p1Score")}
+                    {singles ? null : colPick("Người 2: họ tên (bắt buộc)", "p2Name")}
+                    {singles ? null : colPick("Người 2: số điện thoại", "p2Phone")}
+                    {singles ? null : colPick("Người 2: điểm trình", "p2Score")}
                   </div>
-                ) : null}
-              </Alert>
-            ) : null}
+                  <div>
+                    <SwitchRow
+                      label="Dòng đầu tiên là tiêu đề"
+                      hint="Bật thì dòng đầu không được tính là vận động viên."
+                      checked={hasHeader}
+                      onChange={(v) => change(() => setHasHeader(v))}
+                    />
+                    <SwitchRow
+                      label="Giải nội bộ, không tính điểm trình"
+                      hint="Nên bật cho giải cơ quan, công đoàn. Khi nhập, cả giải sẽ chuyển sang không tính điểm trình."
+                      checked={markInternal}
+                      onChange={(v) => change(() => setMarkInternal(v))}
+                    />
+                  </div>
+                  <div>
+                    <div className="kit-sub" style={{ marginBottom: 6 }}>
+                      {bodyRows.length > 5
+                        ? `Tệp có ${bodyRows.length} dòng, dưới đây là 5 dòng đầu.`
+                        : `Tệp có ${bodyRows.length} dòng.`}
+                    </div>
+                    <div className="rg-scroll">
+                      <table className="kit-table">
+                        <thead>
+                          <tr>
+                            {columns.map(([label, key]) => (
+                              <th key={key}>{label}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {previewRows.map((r, i) => (
+                            // eslint-disable-next-line react/no-array-index-key
+                            <tr key={i}>
+                              {columns.map(([, key]) => (
+                                <td key={key}>{cellAt(r, map[key]) || <span className="kit-sub">trống</span>}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </section>
 
-            {result ? (
-              <Alert severity="success" sx={{ mt: 2 }}>
-                Đã import: <b>{result.registrationsCreated}</b> đăng ký · tạo{" "}
-                <b>{result.guestsCreated}</b> tài khoản khách
-                {result.skipped?.length ? ` · bỏ qua ${result.skipped.length}` : ""}.
-              </Alert>
-            ) : null}
-          </>
-        ) : null}
+              <section className="rg-step" data-done={(preview && preview.validPairs > 0) || undefined}>
+                <h6>
+                  <b>3</b>Kiểm tra rồi nhập
+                </h6>
+                {preview ? (
+                  <Alert severity={preview.invalidPairs > 0 ? "warning" : "success"}>
+                    <div>
+                      <b>{preview.validPairs}</b> {unit} nhập được
+                      {preview.invalidPairs > 0 ? (
+                        <>
+                          , <b>{preview.invalidPairs}</b> {unit} bị lỗi và sẽ bỏ qua
+                        </>
+                      ) : null}
+                      . Tạo mới <b>{preview.guestsToCreate}</b> tài khoản khách, ghép với{" "}
+                      <b>{preview.reusedAccounts}</b> tài khoản có sẵn.
+                    </div>
+                    {preview.errors?.length ? (
+                      <ul className="kit-ask-list">
+                        {preview.errors.slice(0, 8).map((er) => (
+                          <li key={er.row}>
+                            Dòng dữ liệu thứ {er.row}: {er.reason}
+                          </li>
+                        ))}
+                        {preview.errors.length > 8 ? <li>Và {preview.errors.length - 8} lỗi khác</li> : null}
+                      </ul>
+                    ) : null}
+                  </Alert>
+                ) : (
+                  <p className="kit-sub" style={{ margin: 0 }}>
+                    Bấm &quot;Kiểm tra danh sách&quot; để xem dòng nào lỗi. Bước này chưa ghi gì vào giải.
+                  </p>
+                )}
+                {result ? (
+                  <Alert severity="success" sx={{ mt: 1.5 }}>
+                    Đã nhập <b>{result.registrationsCreated}</b> đăng ký, tạo <b>{result.guestsCreated}</b> tài
+                    khoản khách
+                    {result.skipped?.length ? `, bỏ qua ${result.skipped.length} dòng` : ""}.
+                  </Alert>
+                ) : null}
+              </section>
+            </>
+          ) : null}
+          {parseErr ? <Alert severity="error">{parseErr}</Alert> : null}
+        </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
-        {rows.length > 0 && !result ? (
-          <Button onClick={runDry} disabled={isLoading || !map?.p1Name || map.p1Name === NONE}>
-            Kiểm tra
-          </Button>
-        ) : null}
-        {rows.length > 0 && !result ? (
-          <Button
-            variant="contained"
-            onClick={runImport}
-            disabled={isLoading || !preview || preview.validPairs === 0}
-          >
-            {isLoading ? "Đang import…" : `Import ${preview?.validPairs || ""} cặp`}
-          </Button>
-        ) : null}
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+        {action}
       </DialogActions>
     </Dialog>
   );

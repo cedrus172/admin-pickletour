@@ -1,30 +1,26 @@
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Checkbox,
-  Chip,
-  CircularProgress,
-  Divider,
-  IconButton,
-  ListItemText,
-  MenuItem,
-  Paper,
-  Stack,
-  Switch,
-  TextField,
-  Tooltip,
-  Typography,
-} from "dreamspos/ui";
-import AddIcon from "@mui/icons-material/Add";
-import DeleteIcon from "@mui/icons-material/Delete";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SaveIcon from "@mui/icons-material/Save";
-import ScienceIcon from "@mui/icons-material/Science";
+// Kết nối AI: khai báo máy chủ AI, chọn việc nào dùng máy chủ nào, xem các lượt gọi
+/* eslint-disable react/prop-types */
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
+
+import { Alert, Button, MenuItem, TextField } from "dreamspos/ui";
+import {
+  Empty,
+  Facts,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  Section,
+  Segments,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
   useGetAiGatewayConfigQuery,
   useGetAiGatewayLogsQuery,
@@ -33,791 +29,757 @@ import {
   useTestAiGatewayEndpointMutation,
   useUpdateAiGatewayConfigMutation,
 } from "slices/aiGatewayApiSlice";
+import {
+  SCOPES,
+  countChanges,
+  editableOf,
+  mergeServerState,
+  newEndpoint,
+  normalizeConfig,
+  pickSuggestedModel,
+} from "./settings/aiGateway";
+import { LoadError, Loading, errText } from "./settings/parts";
 
-const SCOPE_META = [
-  { key: "cccd", label: "CCCD / KYC", desc: "Đọc ảnh CCCD và auto review KYC." },
-  { key: "poster", label: "Poster / ảnh đăng ký", desc: "AI đọc poster và ảnh liên quan đăng ký." },
-  { key: "default", label: "AI mặc định", desc: "Các luồng AI dùng client OpenAI chung." },
-  {
-    key: "pikora",
-    label: "Pikora (chatbot)",
-    desc: "Trợ lý Pikora trên web/app. Chỉ dùng endpoint được chọn; để trống = dùng PIKORA_BASE_URL trong ENV.",
-    explicit: true,
-  },
-  {
-    key: "seoImage",
-    label: "Ảnh tin tức SEO",
-    desc: "Gen ảnh bìa tin tức (/images/generations). Chỉ dùng endpoint được chọn; để trống = dùng SEO_NEWS_IMAGE_GENERATION_URL trong ENV.",
-    explicit: true,
-  },
-  {
-    key: "gemini",
-    label: "Thay Gemini (tin tức)",
-    desc: "Tìm tin SEO, tìm bài V2 (cần endpoint hỗ trợ Responses API + web_search, vd api.openai.com) và chuẩn hoá bài V2. Để trống = dùng Google Gemini như cũ; bật fallback thì endpoint lỗi sẽ quay về Gemini.",
-    explicit: true,
-  },
-];
+const nameOf = (ep) => ep.label || ep.baseUrl || "Chưa đặt tên";
 
-const emptyScope = {
-  enabled: true,
-  endpointIds: [],
-  model: "",
-  fallbackToEnv: true,
+/* Ô nhập giây, lưu bằng mili giây như máy chủ nhận */
+function SecondsField({ label, value, onChange, min, max, hint }) {
+  return (
+    <TextField
+      label={label}
+      type="number"
+      fullWidth
+      value={value === "" || value == null ? "" : Number(value) / 1000}
+      inputProps={{ min, max, step: "any" }}
+      onChange={(e) => onChange(Math.round(Number(e.target.value) * 1000))}
+      helperText={hint}
+    />
+  );
+}
+
+/* ── Một máy chủ AI ── */
+const HEALTH = {
+  ok: { label: "Hoạt động", tone: "good" },
+  error: { label: "Đang lỗi", tone: "bad" },
 };
+function EndpointBox({ ep, models, open, onToggle, onChange, onRemove, onModels, onTest, busy }) {
+  const health = HEALTH[ep.health?.status] || { label: "Chưa kiểm tra", tone: "default" };
+  const off = ep.enabled === false;
+  const list = ep.defaultModel && !models.includes(ep.defaultModel) ? [ep.defaultModel, ...models] : models;
+  return (
+    <div className="ht-box">
+      <header>
+        <strong>{nameOf(ep)}</strong>
+        <Tag tone={off ? "default" : health.tone}>{off ? "Đang tắt" : health.label}</Tag>
+        <button type="button" className="kit-link" aria-expanded={open} onClick={onToggle}>
+          {open ? "Thu gọn" : "Sửa"}
+        </button>
+        <MoreMenu
+          items={[
+            {
+              label: "Kiểm tra kết nối",
+              icon: "network_check",
+              disabled: !ep.baseUrl || busy,
+              onClick: onTest,
+            },
+            {
+              label: "Tải danh sách mô hình",
+              icon: "download",
+              disabled: !ep.baseUrl || busy,
+              onClick: onModels,
+            },
+            "-",
+            { label: "Xoá máy chủ AI", icon: "delete", danger: true, onClick: onRemove },
+          ]}
+        />
+      </header>
+      <Facts
+        rows={[
+          ["Địa chỉ", ep.baseUrl || "Chưa nhập"],
+          ["Mô hình", ep.defaultModel || ep.health?.selectedModel || "Tự chọn"],
+          ["Thứ tự dùng", String(ep.priority ?? 100)],
+          ep.health?.lastCheckedAt && [
+            "Kiểm tra gần nhất",
+            `${fmtDateTime(ep.health.lastCheckedAt)}${
+              ep.health.latencyMs ? `, trả lời sau ${ep.health.latencyMs} ms` : ""
+            }`,
+          ],
+        ]}
+      />
+      {ep.health?.lastError && !off ? (
+        <Alert severity="warning" className="ht-gap">
+          Lỗi gần nhất: {ep.health.lastError}
+        </Alert>
+      ) : null}
+      {open ? (
+        <>
+          <div className="ht-form ht-gap">
+            <TextField
+              label="Tên"
+              value={ep.label || ""}
+              onChange={(e) => onChange({ label: e.target.value })}
+              fullWidth
+            />
+            <TextField
+              label="Địa chỉ máy chủ"
+              value={ep.baseUrl || ""}
+              onChange={(e) => onChange({ baseUrl: e.target.value })}
+              placeholder="http://127.0.0.1:8317/v1"
+              error={!String(ep.baseUrl || "").trim()}
+              helperText={
+                String(ep.baseUrl || "").trim()
+                  ? "Loại tương thích OpenAI, thường kết thúc bằng /v1."
+                  : "Phải có địa chỉ mới lưu được."
+              }
+              fullWidth
+            />
+            <TextField
+              label="Khoá API"
+              type="password"
+              autoComplete="new-password"
+              value={ep.apiKey || ""}
+              onChange={(e) => onChange({ apiKey: e.target.value })}
+              helperText={
+                ep.apiKeySet
+                  ? "Đã lưu khoá. Để trống thì giữ khoá cũ."
+                  : "Để trống nếu máy chủ này không cần khoá."
+              }
+              fullWidth
+            />
+            <TextField
+              select
+              label="Mô hình mặc định"
+              value={ep.defaultModel || ""}
+              onChange={(e) => onChange({ defaultModel: e.target.value })}
+              helperText={
+                list.length
+                  ? "Dùng khi việc AI không chọn mô hình riêng."
+                  : "Chưa có danh sách. Bấm Tải danh sách mô hình."
+              }
+              fullWidth
+            >
+              <MenuItem value="">Tự chọn theo từng việc</MenuItem>
+              {list.map((model) => (
+                <MenuItem key={model} value={model}>
+                  {model}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="Thứ tự dùng"
+              type="number"
+              value={ep.priority ?? 100}
+              inputProps={{ min: 1, max: 10000 }}
+              onChange={(e) => onChange({ priority: Number(e.target.value) })}
+              helperText="Số nhỏ được gọi trước."
+              fullWidth
+            />
+            <SecondsField
+              label="Chờ trả lời tối đa (giây)"
+              value={ep.timeoutMs ?? 45000}
+              min={1}
+              max={300}
+              onChange={(v) => onChange({ timeoutMs: v })}
+              hint="Quá thời gian này thì coi là lỗi."
+            />
+          </div>
+          <SwitchRow
+            label="Cho dùng máy chủ này"
+            hint="Tắt thì mọi việc AI bỏ qua máy chủ này, thông tin vẫn được giữ."
+            checked={!off}
+            onChange={(on) => onChange({ enabled: on })}
+          />
+          <div className="kit-row ht-gap">
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={onModels}
+              disabled={!ep.baseUrl || busy}
+            >
+              Tải danh sách mô hình
+            </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={onTest}
+              disabled={!ep.baseUrl || busy}
+            >
+              Kiểm tra kết nối
+            </Button>
+            <span className="kit-sub">
+              {ep.modelCache?.models?.length
+                ? `Có ${ep.modelCache.models.length} mô hình, tải lúc ${fmtDateTime(ep.modelCache.updatedAt)}`
+                : "Chưa tải danh sách mô hình"}
+            </span>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
 
-const makeId = () =>
-  `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+/* ── Một việc dùng AI ── */
+function ScopeBox({ meta, scope, endpoints, models, env, cooling, gatewayOn, onChange }) {
+  const ids = scope.endpointIds || [];
+  const usable = endpoints.filter(
+    (ep) => ep.enabled !== false && (ids.length ? ids.includes(ep.id) : !meta.explicit)
+  );
+  const viaServer = gatewayOn && scope.enabled !== false && usable.length > 0;
+  return (
+    <div className="ht-box">
+      <header>
+        <strong>{meta.label}</strong>
+        <Tag tone={viaServer ? "good" : "default"}>
+          {viaServer ? "Dùng máy chủ AI" : "Dùng cấu hình sẵn"}
+        </Tag>
+      </header>
+      <p className="kit-sub">{meta.desc}</p>
+      <SwitchRow
+        label="Dùng máy chủ AI đã khai báo"
+        hint={
+          scope.enabled === false
+            ? "Đang tắt: việc này chỉ chạy bằng cấu hình sẵn trên máy chủ."
+            : viaServer
+              ? `Đang dùng: ${usable.map(nameOf).join(", ")}.`
+              : "Chưa có máy chủ AI nào dùng được cho việc này."
+        }
+        checked={scope.enabled !== false}
+        onChange={(on) => onChange({ enabled: on })}
+      />
+      {scope.enabled !== false ? (
+        <>
+          {endpoints.length ? (
+            <fieldset className="ht-picks">
+              <legend>
+                {ids.length
+                  ? "Chỉ dùng các máy chủ đã chọn"
+                  : meta.explicit
+                    ? "Chọn máy chủ AI, chưa chọn thì dùng cấu hình sẵn"
+                    : "Không chọn thì dùng mọi máy chủ đang bật"}
+              </legend>
+              {endpoints.map((ep) => (
+                <label className="ht-tick" key={ep.id}>
+                  <input
+                    type="checkbox"
+                    checked={ids.includes(ep.id)}
+                    onChange={(e) =>
+                      onChange({
+                        endpointIds: e.target.checked
+                          ? [...ids, ep.id]
+                          : ids.filter((id) => id !== ep.id),
+                      })
+                    }
+                  />
+                  {nameOf(ep)}
+                  {ep.enabled === false ? " (đang tắt)" : ""}
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
+          <TextField
+            select
+            label="Mô hình"
+            value={scope.model || ""}
+            onChange={(e) => onChange({ model: e.target.value })}
+            helperText="Máy chủ không có mô hình đã chọn thì tự dùng mô hình phù hợp khác."
+            fullWidth
+          >
+            <MenuItem value="">Theo mô hình mặc định của máy chủ</MenuItem>
+            {models.map((model) => (
+              <MenuItem key={model} value={model}>
+                {model}
+              </MenuItem>
+            ))}
+          </TextField>
+          <SwitchRow
+            label="Lỗi thì quay về cấu hình sẵn"
+            hint="Tắt thì khi mọi máy chủ AI đã chọn đều lỗi, việc này dừng luôn."
+            checked={scope.fallbackToEnv !== false}
+            onChange={(on) => onChange({ fallbackToEnv: on })}
+          />
+        </>
+      ) : null}
+      {cooling.map((x) => (
+        <Alert key={x.key} severity="warning" className="ht-gap">
+          {x.name} đang tạm nghỉ sau lỗi. {x.lastError}
+        </Alert>
+      ))}
+      <Fold title={env.apiKeySet ? "Cấu hình sẵn trên máy chủ" : "Cấu hình sẵn: chưa có khoá"}>
+        <Facts
+          rows={[
+            ["Mô hình", env.model || "Chưa đặt"],
+            ["Địa chỉ", env.baseUrl || "Chưa đặt"],
+            ["Khoá API", env.apiKeySet ? "Đã có" : "Chưa có"],
+          ]}
+        />
+      </Fold>
+    </div>
+  );
+}
 
-const normalizeConfig = (config = {}) => ({
-  enabled: config.enabled !== false,
-  strategy: config.strategy === "roundRobin" ? "roundRobin" : "failover",
-  timeoutMs: config.timeoutMs ?? 45000,
-  modelsRefreshTtlMs: config.modelsRefreshTtlMs ?? 900000,
-  failureCooldownMs: config.failureCooldownMs ?? 60000,
-  endpoints: Array.isArray(config.endpoints) ? config.endpoints : [],
-  scopes: {
-    cccd: { ...emptyScope, ...(config.scopes?.cccd || {}) },
-    poster: { ...emptyScope, ...(config.scopes?.poster || {}) },
-    default: { ...emptyScope, ...(config.scopes?.default || {}) },
-    pikora: { ...emptyScope, ...(config.scopes?.pikora || {}) },
-    seoImage: { ...emptyScope, ...(config.scopes?.seoImage || {}) },
-    gemini: { ...emptyScope, ...(config.scopes?.gemini || {}) },
-  },
-});
-
-const newEndpoint = () => ({
-  id: makeId(),
-  label: "AI endpoint",
-  baseUrl: "",
-  apiKey: "",
-  enabled: true,
-  priority: 100,
-  timeoutMs: 45000,
-  defaultModel: "",
-  notes: "",
-  modelCache: { models: [], updatedAt: null, error: "" },
-  health: {
-    status: "unknown",
-    lastCheckedAt: null,
-    lastOkAt: null,
-    lastError: "",
-    latencyMs: 0,
-    selectedModel: "",
-  },
-});
-
-const pickSuggestedModel = (models = []) => {
-  const list = models.filter(Boolean);
-  const preferred = [
-    /^gpt-5/i,
-    /^gpt-4\.1/i,
-    /^gpt-4o/i,
-    /vision/i,
-    /flash/i,
-  ];
-  for (const pattern of preferred) {
-    const found = list.find((model) => pattern.test(model));
-    if (found) return found;
-  }
-  return list[0] || "";
+/* ── Các lượt gọi AI ── */
+const LOG = {
+  start: { label: "Bắt đầu" },
+  attempt: { label: "Chọn máy chủ", tone: "info" },
+  sending: { label: "Đang gửi", tone: "info" },
+  ok: { label: "Thành công", tone: "good" },
+  error: { label: "Lỗi", tone: "bad" },
+  failed_all: { label: "Mọi máy chủ đều lỗi", tone: "bad" },
+  cache: { label: "Dùng danh sách đã lưu", tone: "good" },
 };
-
-const LOG_STATUS_LABEL = {
-  start: "Bắt đầu",
-  attempt: "Thử endpoint",
-  sending: "Đang gửi",
-  ok: "OK",
-  error: "Lỗi",
-  failed_all: "Lỗi tất cả",
-  cache: "Cache",
+const clock = (v) => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleTimeString("vi-VN", { hour12: false }) : "";
 };
-
-const logStatusColor = (status) => {
-  if (status === "ok" || status === "cache") return "success";
-  if (status === "error" || status === "failed_all") return "error";
-  if (status === "sending" || status === "attempt") return "info";
-  return "default";
-};
-
-const formatLogTime = (timestamp) => {
-  if (!timestamp) return "-";
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleTimeString();
-};
-
-const buildLogDetail = (log = {}) => {
-  const endpoint = log.endpointLabel || log.endpointId || "";
-  const parts = [
-    log.requestId ? `#${log.requestId}` : "",
-    log.scope ? `scope=${log.scope}` : "",
-    log.operation || "",
-    endpoint ? `endpoint=${endpoint}` : "",
-    log.baseUrl || "",
-    log.model ? `model=${log.model}` : "",
-    Number.isFinite(Number(log.latencyMs)) ? `${log.latencyMs}ms` : "",
-    Number.isFinite(Number(log.modelCount)) ? `${log.modelCount} model` : "",
-    log.message || "",
-    log.error ? `lỗi=${log.error}` : "",
-  ];
-  return parts.filter(Boolean).join(" | ");
-};
+function Logs() {
+  const { data, error, isLoading, isFetching, refetch } = useGetAiGatewayLogsQuery(
+    { limit: 120 },
+    { pollingInterval: 2000 }
+  );
+  const [show, setShow] = useState("all");
+  const all = data?.logs || [];
+  const logs = all.filter(
+    (x) =>
+      show === "all" ||
+      (show === "bad" ? ["error", "failed_all"].includes(x.status) : x.status === "ok")
+  );
+  return (
+    <Section
+      title="Các lượt gọi AI gần đây"
+      desc="120 dòng mới nhất, tự cập nhật 2 giây một lần. Máy chủ khởi động lại thì danh sách trống."
+      actions={
+        <>
+          <Pick
+            label="Kết quả"
+            value={show}
+            onChange={setShow}
+            options={[
+              { value: "all", label: "Tất cả" },
+              { value: "bad", label: "Lỗi" },
+              { value: "ok", label: "Thành công" },
+            ]}
+          />
+          <Button variant="outlined" color="inherit" onClick={refetch} disabled={isFetching}>
+            Tải lại
+          </Button>
+        </>
+      }
+      flush
+    >
+      {isLoading ? (
+        <div className="ht-bar">
+          <Loading rows={5} />
+        </div>
+      ) : error && !data ? (
+        <LoadError title="Chưa tải được nhật ký" error={error} onRetry={refetch} busy={isFetching} />
+      ) : !logs.length ? (
+        <Empty
+          icon="receipt_long"
+          title={all.length ? "Không có lượt nào khớp" : "Chưa có lượt gọi AI nào"}
+          text={
+            all.length
+              ? "Chọn Tất cả để xem lại toàn bộ."
+              : "Khi có việc dùng AI chạy, từng bước sẽ hiện ở đây."
+          }
+        />
+      ) : (
+        <table className="kit-table ht-cards">
+          <thead>
+            <tr>
+              <th>Lúc</th>
+              <th>Kết quả</th>
+              <th>Việc</th>
+              <th>Máy chủ, mô hình</th>
+              <th>Chi tiết</th>
+            </tr>
+          </thead>
+          <tbody>
+            {logs.map((x) => {
+              const s = LOG[x.status] || { label: x.status || "Không rõ" };
+              return (
+                <tr key={x.id}>
+                  <td className="ht-nowrap kit-num">{clock(x.timestamp)}</td>
+                  <td>
+                    <Tag tone={s.tone}>{s.label}</Tag>
+                  </td>
+                  <td>{SCOPES.find((m) => m.key === x.scope)?.label || x.scope}</td>
+                  <td>
+                    <span className="ht-two">
+                      <span title={x.baseUrl}>{x.endpointLabel || x.endpointId}</span>
+                      <small>{x.model}</small>
+                    </span>
+                  </td>
+                  <td>
+                    <span className="ht-two">
+                      <span>
+                        {[
+                          x.error,
+                          x.message,
+                          Number.isFinite(Number(x.latencyMs)) && x.latencyMs !== null
+                            ? `${x.latencyMs} ms`
+                            : "",
+                          Number.isFinite(Number(x.modelCount)) && x.modelCount !== null
+                            ? `${x.modelCount} mô hình`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </span>
+                      <small className="ht-mono">
+                        {[x.operation, x.requestId ? `#${x.requestId}` : ""]
+                          .filter(Boolean)
+                          .join(" ")}
+                      </small>
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Section>
+  );
+}
 
 export default function AiGatewaySettingsPage() {
-  const { data, isLoading, isError, refetch } = useGetAiGatewayConfigQuery();
-  const {
-    data: logsData,
-    isFetching: isFetchingLogs,
-    refetch: refetchLogs,
-  } = useGetAiGatewayLogsQuery({ limit: 120 }, { pollingInterval: 2000 });
+  const { data, isError, error, isFetching, refetch } = useGetAiGatewayConfigQuery();
   const [updateConfig, { isLoading: isSaving }] = useUpdateAiGatewayConfigMutation();
   const [listModels, { isLoading: isLoadingModels }] = useListAiGatewayModelsMutation();
   const [testEndpoint, { isLoading: isTesting }] = useTestAiGatewayEndpointMutation();
-  const [refreshEndpoints, { isLoading: isRefreshingSmart }] =
-    useRefreshAiGatewayEndpointsMutation();
-  const [form, setForm] = useState(null);
+  const [refreshEndpoints, { isLoading: isChecking }] = useRefreshAiGatewayEndpointsMutation();
+  const [{ base, form }, setState] = useState({ base: null, form: null });
   const [modelOptions, setModelOptions] = useState({});
+  const [tab, setTab] = useState("servers");
+  const [openId, setOpenId] = useState("");
+  const setForm = (fn) => setState((prev) => ({ ...prev, form: fn(prev.form) }));
 
   useEffect(() => {
-    if (data?.config) {
-      const next = normalizeConfig(data.config);
-      setForm(next);
-      const initialOptions = {};
-      next.endpoints.forEach((endpoint) => {
-        const cachedModels = Array.isArray(endpoint.modelCache?.models)
-          ? endpoint.modelCache.models
-          : [];
-        initialOptions[endpoint.id] = endpoint.defaultModel
-          ? [...new Set([endpoint.defaultModel, ...cachedModels])]
-          : cachedModels;
-      });
-      setModelOptions(initialOptions);
-    }
-  }, [data]);
-
-  const endpointLabelById = useMemo(() => {
-    const map = new Map();
-    (form?.endpoints || []).forEach((endpoint) => {
-      map.set(endpoint.id, endpoint.label || endpoint.baseUrl || endpoint.id);
-    });
-    return map;
-  }, [form?.endpoints]);
-  const aiLogs = logsData?.logs || [];
-
-  const updateRoot = (key, value) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
-  };
-
-  const updateEndpoint = (id, patch) => {
-    setForm((prev) => ({
+    if (!data?.config) return;
+    const next = normalizeConfig(data.config);
+    setState((prev) => ({
+      base: next,
+      form:
+        prev.form && editableOf(prev.form) !== editableOf(prev.base)
+          ? mergeServerState(prev.form, next)
+          : next,
+    }));
+    setModelOptions((prev) => ({
       ...prev,
-      endpoints: prev.endpoints.map((endpoint) =>
-        endpoint.id === id ? { ...endpoint, ...patch } : endpoint
+      ...Object.fromEntries(
+        next.endpoints.map((ep) => {
+          const cached = Array.isArray(ep.modelCache?.models) ? ep.modelCache.models : [];
+          return [ep.id, [...new Set([ep.defaultModel, ...cached].filter(Boolean))]];
+        })
       ),
     }));
-  };
+  }, [data]);
 
-  const updateScope = (scopeKey, patch) => {
+  const changes = useMemo(() => (form ? countChanges(base, form) : 0), [base, form]);
+
+  const updateRoot = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+  const updateEndpoint = (id, patch) =>
     setForm((prev) => ({
       ...prev,
-      scopes: {
-        ...prev.scopes,
-        [scopeKey]: { ...prev.scopes[scopeKey], ...patch },
-      },
+      endpoints: prev.endpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)),
     }));
-  };
+  const updateScope = (key, patch) =>
+    setForm((prev) => ({
+      ...prev,
+      scopes: { ...prev.scopes, [key]: { ...prev.scopes[key], ...patch } },
+    }));
 
   const addEndpoint = () => {
-    setForm((prev) => ({
-      ...prev,
-      endpoints: [...prev.endpoints, newEndpoint()],
-    }));
+    const ep = newEndpoint();
+    setForm((prev) => ({ ...prev, endpoints: [...prev.endpoints, ep] }));
+    setOpenId(ep.id);
+    setTab("servers");
   };
-
-  const removeEndpoint = (id) => {
+  const removeEndpoint = async (ep) => {
+    const used = SCOPES.filter((s) => form.scopes[s.key].endpointIds?.includes(ep.id));
+    const yes = await confirmDialog({
+      title: `Xoá ${nameOf(ep)}?`,
+      text: used.length
+        ? "Các việc sau đang chọn máy chủ này và sẽ bỏ chọn. Chỉ xoá thật khi bấm Lưu thay đổi."
+        : "Khoá API đã lưu của máy chủ này cũng mất. Chỉ xoá thật khi bấm Lưu thay đổi.",
+      items: used.map((s) => s.label),
+      confirm: "Xoá máy chủ AI",
+      danger: true,
+    });
+    if (!yes) return;
     setForm((prev) => ({
       ...prev,
-      endpoints: prev.endpoints.filter((endpoint) => endpoint.id !== id),
+      endpoints: prev.endpoints.filter((x) => x.id !== ep.id),
       scopes: Object.fromEntries(
-        Object.entries(prev.scopes).map(([scopeKey, scope]) => [
-          scopeKey,
-          {
-            ...scope,
-            endpointIds: (scope.endpointIds || []).filter((endpointId) => endpointId !== id),
-          },
+        Object.entries(prev.scopes).map(([key, scope]) => [
+          key,
+          { ...scope, endpointIds: (scope.endpointIds || []).filter((id) => id !== ep.id) },
         ])
       ),
     }));
   };
 
-  const handleFetchModels = async (endpoint) => {
+  const args = (ep) => ({
+    endpointId: ep.id,
+    baseUrl: ep.baseUrl,
+    apiKey: ep.apiKey,
+    timeoutMs: ep.timeoutMs,
+  });
+  const fetchModels = async (ep) => {
     try {
-      const result = await listModels({
-        endpointId: endpoint.id,
-        baseUrl: endpoint.baseUrl,
-        apiKey: endpoint.apiKey,
-        timeoutMs: endpoint.timeoutMs,
-      }).unwrap();
+      const result = await listModels(args(ep)).unwrap();
       const models = result.models || [];
-      setModelOptions((prev) => ({ ...prev, [endpoint.id]: models }));
-      if (!endpoint.defaultModel && (result.selectedModel || models.length)) {
-        updateEndpoint(endpoint.id, {
-          defaultModel: result.selectedModel || pickSuggestedModel(models),
-        });
+      setModelOptions((prev) => ({ ...prev, [ep.id]: models }));
+      if (!ep.defaultModel && (result.selectedModel || models.length)) {
+        updateEndpoint(ep.id, { defaultModel: result.selectedModel || pickSuggestedModel(models) });
       }
-      toast.success(`Đã tải ${models.length} model.`);
-    } catch (error) {
-      toast.error(error?.data?.message || error?.error || "Không tải được danh sách model.");
+      toast.success(`${nameOf(ep)} có ${models.length} mô hình.`);
+    } catch (e) {
+      toast.error(`Chưa tải được danh sách mô hình. ${errText(e)}`);
     }
   };
-
-  const handleTestEndpoint = async (endpoint) => {
+  const test = async (ep) => {
     try {
-      const result = await testEndpoint({
-        endpointId: endpoint.id,
-        baseUrl: endpoint.baseUrl,
-        apiKey: endpoint.apiKey,
-        timeoutMs: endpoint.timeoutMs,
-      }).unwrap();
-      toast.success(`Endpoint hoạt động: ${result.modelCount || 0} model, ${result.latencyMs}ms.`);
-    } catch (error) {
-      toast.error(error?.data?.message || error?.error || "Endpoint đang lỗi.");
+      const result = await testEndpoint(args(ep)).unwrap();
+      toast.success(
+        `${nameOf(ep)} hoạt động tốt: ${result.modelCount || 0} mô hình, trả lời sau ${result.latencyMs} ms.`
+      );
+    } catch (e) {
+      toast.error(`${nameOf(ep)} đang lỗi. ${errText(e)}`);
     }
   };
-
-  const handleRefreshSmart = async () => {
+  const checkAll = async () => {
     try {
       const result = await refreshEndpoints().unwrap();
-      const okCount = (result.results || []).filter((item) => item.ok).length;
-      toast.success(`Đã refresh ${okCount}/${result.total || 0} endpoint.`);
+      const good = (result.results || []).filter((x) => x.ok).length;
+      const total = result.total || 0;
+      if (good < total) toast.warning(`${good} trong ${total} máy chủ AI hoạt động.`);
+      else toast.success(`Cả ${total} máy chủ AI đều hoạt động.`);
       refetch();
-    } catch (error) {
-      toast.error(error?.data?.message || error?.error || "Không refresh được AI Gateway.");
+    } catch (e) {
+      toast.error(`Chưa kiểm tra được các máy chủ AI. ${errText(e)}`);
     }
   };
 
-  const handleSave = async () => {
+  const save = async () => {
+    const blank = form.endpoints.find((ep) => !String(ep.baseUrl || "").trim());
+    if (blank) {
+      setTab("servers");
+      setOpenId(blank.id);
+      toast.error(`${nameOf(blank)} chưa có địa chỉ. Nhập địa chỉ hoặc xoá máy chủ này.`);
+      return;
+    }
     try {
       await updateConfig({ aiGateway: form }).unwrap();
-      toast.success("Đã lưu cấu hình AI Gateway.");
+      // Lấy bản đang có làm gốc để dữ liệu mới từ máy chủ thay được cả ô khoá vừa nhập
+      setState((prev) => ({ base: prev.form, form: prev.form }));
+      toast.success("Đã lưu kết nối AI.");
       refetch();
-    } catch (error) {
-      toast.error(error?.data?.message || error?.error || "Không lưu được cấu hình.");
+    } catch (e) {
+      toast.error(`Chưa lưu được. ${errText(e)}`);
     }
   };
 
-  const buildScopeModelOptions = (scope) => {
-    const ids = scope.endpointIds?.length
-      ? scope.endpointIds
-      : (form?.endpoints || []).map((endpoint) => endpoint.id);
+  const modelsFor = (scope) => {
+    const ids = scope.endpointIds?.length ? scope.endpointIds : form.endpoints.map((ep) => ep.id);
     const models = ids.flatMap((id) => modelOptions[id] || []);
-    if (scope.model && !models.includes(scope.model)) models.unshift(scope.model);
-    return [...new Set(models)];
+    return [...new Set([scope.model, ...models].filter(Boolean))];
   };
-
-  if (isLoading || !form) {
-    return (
-      <DashboardLayout>
-        <DashboardNavbar />
-        <Box py={3}>
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <CircularProgress size={22} />
-              <Typography>Đang tải cấu hình AI Gateway...</Typography>
-            </Stack>
-          </Paper>
-        </Box>
-      </DashboardLayout>
-    );
-  }
+  const coolingFor = (key) =>
+    (Array.isArray(data?.health) ? data.health : [])
+      .filter((x) => x.cooling && String(x.key).startsWith(`${key}:`))
+      .map((x) => {
+        const id = String(x.key).split(":")[1];
+        const ep = form.endpoints.find((e) => e.id === id);
+        return { ...x, name: ep ? nameOf(ep) : "Cấu hình sẵn" };
+      });
+  const busy = isLoadingModels || isTesting;
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2}>
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack
-              direction={{ xs: "column", md: "row" }}
-              justifyContent="space-between"
-              alignItems={{ xs: "stretch", md: "center" }}
-              spacing={2}
+      <PageTop
+        desc="Khai báo máy chủ AI và chọn việc nào dùng máy chủ nào. Một máy lỗi thì tự chuyển sang máy khác."
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" onClick={refetch} disabled={isFetching}>
+              {isFetching ? "Đang tải…" : "Tải lại"}
+            </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={checkAll}
+              disabled={isChecking || !base?.endpoints.length}
             >
-              <Box>
-                <Typography variant="h5" fontWeight={700}>
-                  Cấu hình AI Gateway
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Quản lý endpoint OpenAI-compatible, tự tải model và xoay endpoint khi lỗi.
-                </Typography>
-              </Box>
-              <Stack direction="row" spacing={1}>
-                <Button variant="outlined" onClick={refetch} startIcon={<RefreshIcon />}>
-                  Tải lại
-                </Button>
-                <Button
-                  variant="outlined"
-                  onClick={handleRefreshSmart}
-                  disabled={isRefreshingSmart}
-                  startIcon={isRefreshingSmart ? <CircularProgress size={18} /> : <ScienceIcon />}
+              {isChecking ? "Đang kiểm tra…" : "Kiểm tra tất cả"}
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack ht">
+        {!form ? (
+          <Section>
+            {isError ? (
+              <LoadError
+                title="Chưa tải được kết nối AI"
+                error={error}
+                onRetry={refetch}
+                busy={isFetching}
+              />
+            ) : (
+              <Loading rows={6} />
+            )}
+          </Section>
+        ) : (
+          <>
+            {isError ? (
+              <Alert severity="error">Chưa đọc được bản mới nhất. {errText(error)}</Alert>
+            ) : null}
+            <Segments
+              label="Phần cài đặt"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: "servers", label: "Máy chủ AI", count: form.endpoints.length },
+                { value: "scopes", label: "Việc dùng AI" },
+                { value: "logs", label: "Nhật ký" },
+              ]}
+            />
+            {tab === "servers" ? (
+              <>
+                <Section
+                  title="Máy chủ AI"
+                  desc="Nơi xử lý các yêu cầu AI. Nhập địa chỉ, tải danh sách mô hình rồi chọn mô hình mặc định."
+                  actions={
+                    <Button variant="outlined" color="inherit" onClick={addEndpoint}>
+                      Thêm máy chủ AI
+                    </Button>
+                  }
                 >
-                  {isRefreshingSmart ? "Đang refresh..." : "Refresh thông minh"}
-                </Button>
-                <Button
-                  variant="contained"
-                  onClick={handleSave}
-                  disabled={isSaving}
-                  startIcon={isSaving ? <CircularProgress size={18} /> : <SaveIcon />}
-                >
-                  {isSaving ? "Đang lưu..." : "Lưu cấu hình"}
-                </Button>
-              </Stack>
-            </Stack>
-          </Paper>
-
-          {isError ? (
-            <Alert severity="error">Không đọc được cấu hình AI Gateway.</Alert>
-          ) : null}
-
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack spacing={2}>
-              <Typography variant="h6" fontWeight={700}>
-                Thiết lập chung
-              </Typography>
-              <Divider />
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                <Box>
-                  <Typography fontWeight={600}>Bật AI Gateway runtime</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Khi tắt, hệ thống quay về fallback từ ENV.
-                  </Typography>
-                </Box>
-                <Switch
-                  checked={form.enabled !== false}
-                  onChange={(event) => updateRoot("enabled", event.target.checked)}
-                />
-              </Stack>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                <TextField
-                  select
-                  label="Chiến lược"
-                  value={form.strategy}
-                  onChange={(event) => updateRoot("strategy", event.target.value)}
-                  fullWidth
-                >
-                  <MenuItem value="failover">Failover theo ưu tiên</MenuItem>
-                  <MenuItem value="roundRobin">Xoay vòng</MenuItem>
-                </TextField>
-                <TextField
-                  label="Timeout mỗi endpoint (ms)"
-                  type="number"
-                  value={form.timeoutMs}
-                  onChange={(event) => updateRoot("timeoutMs", Number(event.target.value))}
-                  fullWidth
-                />
-                <TextField
-                  label="Thời gian nghỉ khi lỗi (ms)"
-                  type="number"
-                  value={form.failureCooldownMs}
-                  onChange={(event) => updateRoot("failureCooldownMs", Number(event.target.value))}
-                  fullWidth
-                />
-                <TextField
-                  label="Refresh model cache (ms)"
-                  type="number"
-                  value={form.modelsRefreshTtlMs}
-                  onChange={(event) => updateRoot("modelsRefreshTtlMs", Number(event.target.value))}
-                  fullWidth
-                />
-              </Stack>
-            </Stack>
-          </Paper>
-
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack spacing={2}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                <Box>
-                  <Typography variant="h6" fontWeight={700}>
-                    Endpoint
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Nhập URL gateway, tải model từ API `/models`, rồi chọn model mặc định.
-                  </Typography>
-                </Box>
-                <Button variant="outlined" startIcon={<AddIcon />} onClick={addEndpoint}>
-                  Thêm endpoint
-                </Button>
-              </Stack>
-              <Divider />
-
-              {form.endpoints.length === 0 ? (
-                <Alert severity="info">Chưa có endpoint trong DB. Hệ thống đang dùng ENV fallback.</Alert>
-              ) : null}
-
-              {form.endpoints.map((endpoint, index) => {
-                const models = modelOptions[endpoint.id] || [];
-                const modelItems = endpoint.defaultModel && !models.includes(endpoint.defaultModel)
-                  ? [endpoint.defaultModel, ...models]
-                  : models;
-
-                return (
-                  <Paper key={endpoint.id} variant="outlined" sx={{ p: 2 }}>
-                    <Stack spacing={2}>
-                      <Stack direction="row" alignItems="center" justifyContent="space-between">
-                        <Typography fontWeight={700}>Endpoint #{index + 1}</Typography>
-                        <Stack direction="row" spacing={0.5} alignItems="center">
-                          {endpoint.apiKeySet ? <Chip size="small" label="Đã lưu key" /> : null}
-                          <Chip
-                            size="small"
-                            color={endpoint.health?.status === "ok" ? "success" : endpoint.health?.status === "error" ? "error" : "default"}
-                            label={
-                              endpoint.health?.status === "ok"
-                                ? `OK ${endpoint.health?.latencyMs || 0}ms`
-                                : endpoint.health?.status === "error"
-                                  ? "Lỗi"
-                                  : "Chưa kiểm tra"
-                            }
-                          />
-                          <Switch
-                            checked={endpoint.enabled !== false}
-                            onChange={(event) =>
-                              updateEndpoint(endpoint.id, { enabled: event.target.checked })
-                            }
-                          />
-                          <Tooltip title="Xóa endpoint">
-                            <IconButton color="error" onClick={() => removeEndpoint(endpoint.id)}>
-                              <DeleteIcon />
-                            </IconButton>
-                          </Tooltip>
-                        </Stack>
-                      </Stack>
-
-                      <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                        <TextField
-                          label="Tên"
-                          value={endpoint.label || ""}
-                          onChange={(event) =>
-                            updateEndpoint(endpoint.id, { label: event.target.value })
-                          }
-                          fullWidth
+                  {form.endpoints.length ? (
+                    <div className="ht-boxes">
+                      {form.endpoints.map((ep) => (
+                        <EndpointBox
+                          key={ep.id}
+                          ep={ep}
+                          models={modelOptions[ep.id] || []}
+                          open={openId === ep.id}
+                          onToggle={() => setOpenId((id) => (id === ep.id ? "" : ep.id))}
+                          onChange={(patch) => updateEndpoint(ep.id, patch)}
+                          onRemove={() => removeEndpoint(ep)}
+                          onModels={() => fetchModels(ep)}
+                          onTest={() => test(ep)}
+                          busy={busy}
                         />
-                        <TextField
-                          label="Base URL"
-                          value={endpoint.baseUrl || ""}
-                          onChange={(event) =>
-                            updateEndpoint(endpoint.id, { baseUrl: event.target.value })
-                          }
-                          placeholder="http://127.0.0.1:8317/v1"
-                          fullWidth
-                        />
-                      </Stack>
-
-                      <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                        <TextField
-                          label="API key"
-                          type="password"
-                          value={endpoint.apiKey || ""}
-                          onChange={(event) =>
-                            updateEndpoint(endpoint.id, { apiKey: event.target.value })
-                          }
-                          helperText={
-                            endpoint.apiKeySet
-                              ? "Để trống để giữ key đã lưu."
-                              : "Để trống nếu gateway không cần key hoặc dùng ENV fallback."
-                          }
-                          fullWidth
-                        />
-                        <TextField
-                          label="Ưu tiên"
-                          type="number"
-                          value={endpoint.priority ?? 100}
-                          onChange={(event) =>
-                            updateEndpoint(endpoint.id, { priority: Number(event.target.value) })
-                          }
-                          fullWidth
-                        />
-                        <TextField
-                          label="Timeout (ms)"
-                          type="number"
-                          value={endpoint.timeoutMs ?? 45000}
-                          onChange={(event) =>
-                            updateEndpoint(endpoint.id, { timeoutMs: Number(event.target.value) })
-                          }
-                          fullWidth
-                        />
-                      </Stack>
-
-                      <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                        <TextField
-                          select
-                          label="Model mặc định"
-                          value={endpoint.defaultModel || ""}
-                          onChange={(event) =>
-                            updateEndpoint(endpoint.id, { defaultModel: event.target.value })
-                          }
-                          helperText="Bấm tải models để chọn từ danh sách endpoint cung cấp."
-                          fullWidth
-                        >
-                          <MenuItem value="">Tự chọn theo scope hoặc ENV</MenuItem>
-                          {modelItems.map((model) => (
-                            <MenuItem key={model} value={model}>
-                              {model}
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                        <Button
-                          variant="outlined"
-                          onClick={() => handleFetchModels(endpoint)}
-                          disabled={!endpoint.baseUrl || isLoadingModels}
-                          startIcon={<RefreshIcon />}
-                          sx={{ minWidth: 160 }}
-                        >
-                          Tải models
-                        </Button>
-                        <Button
-                          variant="outlined"
-                          onClick={() => handleTestEndpoint(endpoint)}
-                          disabled={!endpoint.baseUrl || isTesting}
-                          startIcon={<ScienceIcon />}
-                          sx={{ minWidth: 150 }}
-                        >
-                          Test
-                        </Button>
-                      </Stack>
-
-                      <Alert
-                        severity={endpoint.health?.status === "error" ? "warning" : "info"}
-                      >
-                        Models cache: {endpoint.modelCache?.models?.length || 0} model
-                        {endpoint.modelCache?.updatedAt
-                          ? `, cập nhật ${new Date(endpoint.modelCache.updatedAt).toLocaleString()}`
-                          : ""}
-                        {endpoint.health?.selectedModel
-                          ? `, runtime chọn ${endpoint.health.selectedModel}`
-                          : ""}
-                        {endpoint.health?.lastError ? `, lỗi: ${endpoint.health.lastError}` : ""}
-                      </Alert>
-                    </Stack>
-                  </Paper>
-                );
-              })}
-            </Stack>
-          </Paper>
-
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack spacing={2}>
-              <Typography variant="h6" fontWeight={700}>
-                Phạm vi sử dụng
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Để trống model override để dùng model mặc định của từng endpoint.
-              </Typography>
-              <Divider />
-
-              {SCOPE_META.map((scopeMeta) => {
-                const scope = form.scopes[scopeMeta.key] || emptyScope;
-                const scopeModelOptions = buildScopeModelOptions(scope);
-
-                return (
-                  <Paper key={scopeMeta.key} variant="outlined" sx={{ p: 2 }}>
-                    <Stack spacing={2}>
-                      <Stack direction="row" justifyContent="space-between" alignItems="center">
-                        <Box>
-                          <Typography fontWeight={700}>{scopeMeta.label}</Typography>
-                          <Typography variant="body2" color="text.secondary">
-                            {scopeMeta.desc}
-                          </Typography>
-                        </Box>
-                        <Switch
-                          checked={scope.enabled !== false}
-                          onChange={(event) =>
-                            updateScope(scopeMeta.key, { enabled: event.target.checked })
-                          }
-                        />
-                      </Stack>
-
-                      <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                        <TextField
-                          select
-                          label="Endpoint được dùng"
-                          value={scope.endpointIds || []}
-                          onChange={(event) =>
-                            updateScope(scopeMeta.key, {
-                              endpointIds:
-                                typeof event.target.value === "string"
-                                  ? event.target.value.split(",")
-                                  : event.target.value,
-                            })
-                          }
-                          SelectProps={{
-                            multiple: true,
-                            renderValue: (selected) =>
-                              selected.length
-                                ? selected.map((id) => endpointLabelById.get(id) || id).join(", ")
-                                : scopeMeta.explicit
-                                  ? "Chưa chọn — dùng ENV"
-                                  : "Tất cả endpoint đang bật",
-                          }}
-                          fullWidth
-                        >
-                          {form.endpoints.map((endpoint) => (
-                            <MenuItem key={endpoint.id} value={endpoint.id}>
-                              <Checkbox checked={(scope.endpointIds || []).includes(endpoint.id)} />
-                              <ListItemText primary={endpoint.label || endpoint.baseUrl} />
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                        <TextField
-                          select
-                          label="Model override"
-                          value={scope.model || ""}
-                          onChange={(event) =>
-                            updateScope(scopeMeta.key, { model: event.target.value })
-                          }
-                          helperText="Không chọn để runtime tự chọn. Nếu override không có trên endpoint, hệ thống tự dùng model phù hợp khác."
-                          fullWidth
-                        >
-                          <MenuItem value="">Tự động theo endpoint</MenuItem>
-                          {scopeModelOptions.map((model) => (
-                            <MenuItem key={model} value={model}>
-                              {model}
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                      </Stack>
-
-                      <Stack direction="row" alignItems="center" justifyContent="space-between">
-                        <Typography>Fallback về ENV khi endpoint DB lỗi hoặc trống</Typography>
-                        <Switch
-                          checked={scope.fallbackToEnv !== false}
-                          onChange={(event) =>
-                            updateScope(scopeMeta.key, { fallbackToEnv: event.target.checked })
-                          }
-                        />
-                      </Stack>
-                    </Stack>
-                  </Paper>
-                );
-              })}
-            </Stack>
-          </Paper>
-
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack spacing={2}>
-              <Typography variant="h6" fontWeight={700}>
-                Fallback và trạng thái
-              </Typography>
-              <Divider />
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2} useFlexGap flexWrap="wrap">
-                {SCOPE_META.map((scopeMeta) => {
-                  const fallback = data?.envFallbacks?.[scopeMeta.key] || {};
-                  return (
-                    <Alert key={scopeMeta.key} severity={fallback.apiKeySet ? "info" : "warning"} sx={{ flex: 1, minWidth: 240 }}>
-                      <Typography fontWeight={700}>{scopeMeta.label}</Typography>
-                      <Typography variant="body2">Model ENV: {fallback.model || "-"}</Typography>
-                      <Typography variant="body2">Base URL ENV: {fallback.baseUrl || "-"}</Typography>
-                    </Alert>
-                  );
-                })}
-              </Stack>
-
-              {Array.isArray(data?.health) && data.health.length ? (
-                <Stack spacing={1}>
-                  {data.health.map((item) => (
-                    <Alert key={item.key} severity={item.cooling ? "warning" : "success"}>
-                      {item.key}: {item.cooling ? "đang nghỉ sau lỗi" : "sẵn sàng"}
-                      {item.lastError ? ` - ${item.lastError}` : ""}
-                    </Alert>
-                  ))}
-                </Stack>
-              ) : (
-                <Alert severity="info">Chưa có dữ liệu health trong runtime hiện tại.</Alert>
-              )}
-            </Stack>
-          </Paper>
-
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack spacing={2}>
-              <Stack
-                direction={{ xs: "column", md: "row" }}
-                justifyContent="space-between"
-                alignItems={{ xs: "stretch", md: "center" }}
-                spacing={1.5}
-              >
-                <Box>
-                  <Typography variant="h6" fontWeight={700}>
-                    Log realtime AI requests
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Theo dõi các request đang đi qua AI Gateway và endpoint được chọn.
-                  </Typography>
-                </Box>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip
-                    size="small"
-                    color={isFetchingLogs ? "info" : "default"}
-                    label={isFetchingLogs ? "Đang cập nhật" : "Tự cập nhật"}
+                      ))}
+                    </div>
+                  ) : (
+                    <Empty
+                      icon="hub"
+                      title="Chưa khai báo máy chủ AI nào"
+                      text="Mọi việc AI đang chạy bằng cấu hình sẵn trên máy chủ."
+                    />
+                  )}
+                </Section>
+                <Section title="Cách dùng chung">
+                  <SwitchRow
+                    label="Dùng các máy chủ AI khai báo ở đây"
+                    hint="Tắt thì mọi việc AI quay về cấu hình sẵn trên máy chủ, danh sách trên vẫn được giữ."
+                    checked={form.enabled !== false}
+                    onChange={(on) => updateRoot("enabled", on)}
                   />
+                  <div className="ht-form ht-gap">
+                    <TextField
+                      select
+                      label="Cách chọn máy chủ"
+                      value={form.strategy}
+                      onChange={(e) => updateRoot("strategy", e.target.value)}
+                      helperText={
+                        form.strategy === "roundRobin"
+                          ? "Chia đều lượt gọi cho các máy chủ."
+                          : "Luôn gọi máy có thứ tự nhỏ nhất, lỗi mới sang máy kế tiếp."
+                      }
+                      fullWidth
+                    >
+                      <MenuItem value="failover">Theo thứ tự, lỗi thì đổi máy</MenuItem>
+                      <MenuItem value="roundRobin">Xoay vòng</MenuItem>
+                    </TextField>
+                    <SecondsField
+                      label="Chờ trả lời tối đa (giây)"
+                      value={form.timeoutMs}
+                      min={1}
+                      max={300}
+                      onChange={(v) => updateRoot("timeoutMs", v)}
+                      hint="Cho cấu hình sẵn và máy chủ chưa đặt riêng."
+                    />
+                    <SecondsField
+                      label="Nghỉ sau khi lỗi (giây)"
+                      value={form.failureCooldownMs}
+                      min={1}
+                      max={600}
+                      onChange={(v) => updateRoot("failureCooldownMs", v)}
+                      hint="Máy vừa lỗi không được gọi trong thời gian này. Lỗi liên tiếp thì nghỉ lâu hơn."
+                    />
+                    <SecondsField
+                      label="Tải lại danh sách mô hình sau (giây)"
+                      value={form.modelsRefreshTtlMs}
+                      min={60}
+                      max={86400}
+                      onChange={(v) => updateRoot("modelsRefreshTtlMs", v)}
+                      hint="Từ 60 giây đến 1 ngày."
+                    />
+                  </div>
+                </Section>
+              </>
+            ) : null}
+            {tab === "scopes" ? (
+              <>
+                {form.enabled === false ? (
+                  <Alert severity="warning">
+                    Đang tắt dùng máy chủ AI ở thẻ Máy chủ AI, nên mọi việc dưới đây chạy bằng cấu
+                    hình sẵn.
+                  </Alert>
+                ) : null}
+                <div className="ht-vm">
+                  {SCOPES.map((meta) => (
+                    <ScopeBox
+                      key={meta.key}
+                      meta={meta}
+                      scope={form.scopes[meta.key]}
+                      endpoints={form.endpoints}
+                      models={modelsFor(form.scopes[meta.key])}
+                      env={data?.envFallbacks?.[meta.key] || {}}
+                      cooling={coolingFor(meta.key)}
+                      gatewayOn={form.enabled !== false}
+                      onChange={(patch) => updateScope(meta.key, patch)}
+                    />
+                  ))}
+                </div>
+              </>
+            ) : null}
+            {tab === "logs" ? <Logs /> : null}
+            {changes ? (
+              <div className="ht-save" role="status">
+                <span>{changes} mục chưa lưu</span>
+                <div className="kit-row">
                   <Button
                     variant="outlined"
-                    onClick={refetchLogs}
-                    startIcon={<RefreshIcon />}
-                    size="small"
+                    color="inherit"
+                    disabled={isSaving}
+                    onClick={() => setState((prev) => ({ ...prev, form: prev.base }))}
                   >
-                    Tải log
+                    Bỏ thay đổi
                   </Button>
-                </Stack>
-              </Stack>
-              <Divider />
-
-              {aiLogs.length ? (
-                <Box
-                  sx={{
-                    maxHeight: 360,
-                    overflow: "auto",
-                    border: "1px solid",
-                    borderColor: "divider",
-                    borderRadius: 1,
-                  }}
-                >
-                  <Stack divider={<Divider />}>
-                    {aiLogs.map((log) => (
-                      <Box key={log.id} sx={{ p: 1.25 }}>
-                        <Stack
-                          direction={{ xs: "column", md: "row" }}
-                          spacing={1}
-                          alignItems={{ xs: "flex-start", md: "center" }}
-                        >
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={{ fontFamily: "monospace", minWidth: 96 }}
-                          >
-                            {formatLogTime(log.timestamp)}
-                          </Typography>
-                          <Chip
-                            size="small"
-                            color={logStatusColor(log.status)}
-                            label={LOG_STATUS_LABEL[log.status] || log.status || "Log"}
-                          />
-                          <Typography
-                            variant="body2"
-                            sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
-                          >
-                            {buildLogDetail(log)}
-                          </Typography>
-                        </Stack>
-                      </Box>
-                    ))}
-                  </Stack>
-                </Box>
-              ) : (
-                <Alert severity="info">Chưa có request AI nào trong runtime hiện tại.</Alert>
-              )}
-            </Stack>
-          </Paper>
-        </Stack>
-      </Box>
+                  <Button variant="contained" onClick={save} disabled={isSaving}>
+                    {isSaving ? "Đang lưu…" : "Lưu thay đổi"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

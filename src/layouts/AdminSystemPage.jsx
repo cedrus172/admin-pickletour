@@ -1,43 +1,27 @@
-import React, { useEffect, useState, useMemo, useCallback } from "react";
-import {
-  Box,
-  Stack,
-  Card,
-  CardContent,
-  Typography,
-  Tabs,
-  Tab,
-  LinearProgress,
-  Chip,
-  Select,
-  MenuItem,
-  Slider,
-  Switch,
-  FormControlLabel,
-  Button,
-  TextField,
-  Divider,
-  IconButton,
-  Tooltip,
-  Snackbar,
-  Alert,
-  useTheme,
-  useMediaQuery,
-} from "dreamspos/ui";
+/* eslint-disable react/prop-types */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
+import { Alert, Button, Skeleton, TextField } from "dreamspos/ui";
 import { DataGrid } from "dreamspos/ui/DataGrid";
-
-import RefreshIcon from "@mui/icons-material/Refresh";
-import MemoryIcon from "@mui/icons-material/Memory";
-import StorageIcon from "@mui/icons-material/Storage";
-import RouterIcon from "@mui/icons-material/Router";
-import TerminalIcon from "@mui/icons-material/Terminal";
-import DescriptionIcon from "@mui/icons-material/Description";
-import LanIcon from "@mui/icons-material/Lan";
-import AssessmentIcon from "@mui/icons-material/Assessment";
-import HighlightOffIcon from "@mui/icons-material/HighlightOff";
-import RestartAltIcon from "@mui/icons-material/RestartAlt";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtBytes,
+  fmtNumber,
+} from "dreamspos/kit";
 import {
   useGetSystemSummaryQuery,
   useGetDiskUsageQuery,
@@ -54,279 +38,151 @@ import {
 } from "slices/adminSystemApiSlice";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import PropTypes from "prop-types";
-const TAB_KEYS = ["overview", "processes", "network", "ports", "logs", "terminal"];
+import Footer from "examples/Footer";
+import { Bar, LiveMark, Verdict, errorText, fmtDec, has, level } from "./giamsat/parts";
 
-const bytesToGB = (bytes) => (bytes / 1024 / 1024 / 1024).toFixed(2);
-
-const formatPercent = (val) => (typeof val === "number" ? `${val.toFixed(1)}%` : "-");
-
-const formatBytes = (bytes) => {
-  if (!bytes && bytes !== 0) return "-";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+const TABS = [
+  { value: "overview", label: "Tổng quan" },
+  { value: "processes", label: "Dịch vụ và chương trình" },
+  { value: "logs", label: "Nhật ký" },
+  { value: "network", label: "Mạng" },
+  { value: "ports", label: "Cổng đang mở" },
+  { value: "terminal", label: "Lệnh kiểm tra" },
+];
+// Nhịp tự cập nhật của từng mục, khớp với pollingInterval bên dưới
+const EVERY = { overview: 10, processes: 10, network: 10, ports: 20 };
+const LOG_LABEL = {
+  syslog: "Hệ điều hành",
+  auth: "Đăng nhập máy chủ",
+  nginx_access: "Lượt truy cập web",
+  nginx_error: "Lỗi web",
+  app: "Ứng dụng PickleTour",
 };
+const COMMAND_LABEL = {
+  df: "Dung lượng ổ đĩa",
+  free: "Bộ nhớ còn trống",
+  top: "Chương trình đang chạy nặng nhất",
+  ps: "Chương trình tốn bộ nhớ nhất",
+  pm2: "Các dịch vụ PickleTour (PM2)",
+  netstat: "Cổng đang mở",
+};
+const CPU_WARN = 70;
+const FULL_WARN = 80;
+const FULL_BAD = 90;
+
+const percent = (v) => (has(v) ? `${fmtDec(v, 1)}%` : "—");
+const quiet = (tone) => (tone === "good" ? undefined : tone);
+// Máy chủ trả cpuPercent/memRss, bản cũ đọc CPUPercent/MemRSS
+const serviceCpu = (svc) => svc.cpuPercent ?? svc.CPUPercent;
+const serviceRam = (svc) => svc.memRss ?? svc.MemRSS;
 
 const formatUptime = (seconds) => {
-  if (!seconds) return "-";
-  const days = Math.floor(seconds / 86400);
-  const hours = Math.floor((seconds % 86400) / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const parts = [];
-  if (days) parts.push(`${days}d`);
-  if (hours) parts.push(`${hours}h`);
-  if (mins) parts.push(`${mins}m`);
-  if (!parts.length) parts.push(`${Math.floor(seconds)}s`);
-  return parts.join(" ");
+  if (!has(seconds) || !Number(seconds)) return "—";
+  const n = Number(seconds);
+  const days = Math.floor(n / 86400);
+  const hours = Math.floor((n % 86400) / 3600);
+  const mins = Math.floor((n % 3600) / 60);
+  if (days) return hours ? `${days} ngày ${hours} giờ` : `${days} ngày`;
+  if (hours) return mins ? `${hours} giờ ${mins} phút` : `${hours} giờ`;
+  return mins ? `${mins} phút` : `${Math.floor(n)} giây`;
 };
 
-const statusColor = (running) => (running ? "success" : "error");
+const bytesCell = ({ value }) => <span className="kit-num">{fmtBytes(value ?? 0)}</span>;
+const percentCell = ({ value }) => <span className="kit-num">{fmtDec(value || 0, 1)}%</span>;
+const codeCell = ({ value }) => <span className="gs-code">{value || "—"}</span>;
 
-/* ======================= DataGrid Columns base ======================= */
-
-// Disk usage
-const diskColumns = [
-  {
-    field: "mountpoint",
-    headerName: "Mount",
-    flex: 1,
-    minWidth: 140,
-    renderCell: (params) => (
-      <Tooltip title={params.value || ""}>
-        <Typography
-          variant="body2"
-          sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-        >
-          {params.value}
-        </Typography>
-      </Tooltip>
-    ),
-  },
-  {
-    field: "device",
-    headerName: "Device",
-    flex: 1,
-    minWidth: 140,
-    renderCell: (params) => (
-      <Tooltip title={params.value || ""}>
-        <Typography
-          variant="body2"
-          sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-        >
-          {params.value}
-        </Typography>
-      </Tooltip>
-    ),
-  },
-  {
-    field: "fstype",
-    headerName: "FS",
-    width: 80,
-  },
-  {
-    field: "total",
-    headerName: "Size",
-    type: "number",
-    minWidth: 120,
-    valueFormatter: (params) => formatBytes(Number(params.value || 0)),
-  },
-  {
-    field: "used",
-    headerName: "Used",
-    type: "number",
-    minWidth: 120,
-    valueFormatter: (params) => formatBytes(Number(params.value || 0)),
-  },
-  {
-    field: "usedPercent",
-    headerName: "Used %",
-    type: "number",
-    minWidth: 160,
-    renderCell: (params) => {
-      const val = Number(params.value || 0);
-      return (
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
-          <Typography variant="body2" sx={{ minWidth: 40 }}>
-            {formatPercent(val)}
-          </Typography>
-          <LinearProgress
-            variant="determinate"
-            value={Math.min(val, 100)}
-            color={val > 90 ? "error" : "primary"}
-            sx={{ flex: 1, height: 6, borderRadius: 1 }}
-          />
-        </Box>
-      );
-    },
-    sortComparator: (v1, v2) => Number(v1 || 0) - Number(v2 || 0),
-  },
-];
-
-// Processes (base)
 const baseProcessColumns = [
-  { field: "pid", headerName: "PID", width: 90 },
-  { field: "name", headerName: "Name", flex: 1, minWidth: 140 },
-  { field: "user", headerName: "User", width: 120 },
+  { field: "name", headerName: "Chương trình", width: 170 },
   {
     field: "cpuPercent",
-    headerName: "CPU %",
+    headerName: "Bộ xử lý",
     type: "number",
     width: 110,
-    valueFormatter: (params) =>
-      params.value || params.value === 0 ? Number(params.value).toFixed(1) : "0.0",
+    renderCell: percentCell,
   },
   {
     field: "memPercent",
-    headerName: "RAM %",
+    headerName: "Bộ nhớ",
     type: "number",
-    width: 110,
-    valueFormatter: (params) =>
-      params.value || params.value === 0 ? Number(params.value).toFixed(1) : "0.0",
+    width: 100,
+    renderCell: percentCell,
   },
-  {
-    field: "memRss",
-    headerName: "RSS",
-    width: 140,
-    valueFormatter: (params) => formatBytes(Number(params.value || 0)),
-  },
-  {
-    field: "command",
-    headerName: "Command",
-    flex: 2,
-    minWidth: 260,
-    renderCell: (params) => (
-      <Tooltip title={params.value || ""}>
-        <Typography
-          variant="body2"
-          sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-        >
-          {params.value || "-"}
-        </Typography>
-      </Tooltip>
-    ),
-  },
+  { field: "memRss", headerName: "Dung lượng", type: "number", width: 120, renderCell: bytesCell },
+  { field: "user", headerName: "Tài khoản chạy", width: 140 },
+  { field: "pid", headerName: "Mã (PID)", width: 100 },
+  { field: "command", headerName: "Lệnh", flex: 1, minWidth: 280, renderCell: codeCell },
 ];
 
-// Services (base)
-const baseServicesColumns = [
-  {
-    field: "name",
-    headerName: "Service",
-    flex: 1,
-    minWidth: 160,
-  },
-  {
-    field: "running",
-    headerName: "Status",
-    width: 120,
-    sortable: false,
-    renderCell: (params) => (
-      <Chip
-        size="small"
-        label={params.value ? "running" : "stopped"}
-        color={params.value ? "success" : "error"}
-      />
-    ),
-  },
-  {
-    field: "CPUPercent",
-    headerName: "CPU %",
-    type: "number",
-    width: 120,
-    valueFormatter: (params) =>
-      params.value || params.value === 0 ? Number(params.value).toFixed(1) : "0.0",
-  },
-  {
-    field: "MemRSS",
-    headerName: "RAM RSS",
-    width: 160,
-    valueFormatter: (params) => formatBytes(Number(params.value || 0)),
-  },
-];
-
-// Network
 const networkColumns = [
-  {
-    field: "name",
-    headerName: "Name",
-    width: 140,
-  },
-  {
-    field: "ipv4",
-    headerName: "IPv4",
-    width: 160,
-  },
-  {
-    field: "ipv6",
-    headerName: "IPv6",
-    flex: 1,
-    minWidth: 220,
-  },
-  {
-    field: "hardwareAddr",
-    headerName: "MAC",
-    width: 160,
-  },
-  {
-    field: "bytesRecv",
-    headerName: "Bytes RX",
-    type: "number",
-    width: 150,
-    valueFormatter: (params) => formatBytes(Number(params.value || 0)),
-  },
-  {
-    field: "bytesSent",
-    headerName: "Bytes TX",
-    type: "number",
-    width: 150,
-    valueFormatter: (params) => formatBytes(Number(params.value || 0)),
-  },
+  { field: "name", headerName: "Cổng mạng", width: 140 },
+  { field: "ipv4", headerName: "IPv4", width: 160, renderCell: codeCell },
+  { field: "bytesRecv", headerName: "Đã nhận", type: "number", width: 120, renderCell: bytesCell },
+  { field: "bytesSent", headerName: "Đã gửi", type: "number", width: 120, renderCell: bytesCell },
   {
     field: "packetsRecv",
-    headerName: "Packets RX",
+    headerName: "Gói nhận",
     type: "number",
-    width: 140,
+    width: 130,
+    renderCell: ({ value }) => fmtNumber(value),
   },
   {
     field: "packetsSent",
-    headerName: "Packets TX",
+    headerName: "Gói gửi",
     type: "number",
-    width: 140,
+    width: 130,
+    renderCell: ({ value }) => fmtNumber(value),
   },
+  { field: "ipv6", headerName: "IPv6", flex: 1, minWidth: 220, renderCell: codeCell },
+  { field: "hardwareAddr", headerName: "Địa chỉ MAC", width: 170, renderCell: codeCell },
 ];
+const plainGrid = { border: "none" };
 
-// Sparkline đơn giản (CPU/RAM history)
-const MiniSparkline = ({ data, max = 100 }) => {
-  if (!data || data.length === 0) {
-    return (
-      <Typography variant="caption" color="text.secondary">
-        Không có history.
-      </Typography>
-    );
-  }
-  const values = data.map((d) => (typeof d === "number" ? d : d.value));
-  const maxVal = Math.max(max, ...values, 1);
+// Biểu đồ cột nhỏ của các lần đo gần nhất
+function MiniSparkline({ data, warn }) {
+  if (!data.length) return <p className="kit-sub">Chưa có lần đo nào.</p>;
   return (
-    <Box sx={{ display: "flex", alignItems: "flex-end", gap: 0.3, height: 40, mt: 1 }}>
-      {values.map((v, idx) => (
-        <Box
-          key={idx}
-          sx={{
-            width: 3,
-            borderRadius: 1,
-            height: `${(v / maxVal) * 100}%`,
-            bgcolor: v > 90 ? "error.main" : v > 70 ? "warning.main" : "primary.main",
-            opacity: 0.9,
-          }}
+    <div className="sy-spark" aria-hidden="true">
+      {data.map((d) => (
+        <i
+          key={d.ts}
+          data-tone={quiet(level(d.value, warn, FULL_BAD))}
+          style={{ height: `${Math.max(2, Math.min(100, d.value))}%` }}
         />
       ))}
-    </Box>
+    </div>
   );
-};
+}
 
-// Highlight text trong log
+function LoadError({ error, what, onRetry }) {
+  return (
+    <Alert
+      severity="error"
+      action={
+        <Button size="small" onClick={onRetry}>
+          Tải lại
+        </Button>
+      }
+    >
+      Chưa tải được {what}. {errorText(error, "Dịch vụ theo dõi máy chủ không trả lời.")}
+    </Alert>
+  );
+}
+
+function Loading() {
+  return (
+    <div aria-busy="true">
+      <Skeleton height={36} />
+      <Skeleton height={36} />
+      <Skeleton height={36} />
+    </div>
+  );
+}
+
+function ServiceTag({ running }) {
+  return running ? <Tag tone="good">Đang chạy</Tag> : <Tag tone="bad">Đã dừng</Tag>;
+}
+
+// Tô chữ đang tìm trong nhật ký
 const renderHighlightedText = (text, query) => {
   if (!query) return text;
   const lower = text.toLowerCase();
@@ -340,11 +196,8 @@ const renderHighlightedText = (text, query) => {
     if (index > start) {
       parts.push(text.slice(start, index));
     }
-    parts.push(
-      <Box key={`h-${key++}`} component="span" sx={{ bgcolor: "warning.main", color: "black" }}>
-        {text.slice(index, index + query.length)}
-      </Box>
-    );
+    parts.push(<mark key={`h-${key}`}>{text.slice(index, index + query.length)}</mark>);
+    key += 1;
     start = index + query.length;
     index = lower.indexOf(q, start);
   }
@@ -354,9 +207,7 @@ const renderHighlightedText = (text, query) => {
   return parts;
 };
 
-const AdminSystemPage = () => {
-  const theme = useTheme();
-  const isMdUp = useMediaQuery(theme.breakpoints.up("md"));
+export default function AdminSystemPage() {
   const [tab, setTab] = useState("overview");
 
   // === STATE cho processes tab ===
@@ -386,27 +237,12 @@ const AdminSystemPage = () => {
   const [cpuHistory, setCpuHistory] = useState([]);
   const [memHistory, setMemHistory] = useState([]);
 
-  // Snackbar cho các action
-  const [snackbar, setSnackbar] = useState({
-    open: false,
-    severity: "success",
-    message: "",
-  });
-
-  const showSnackbar = useCallback((severity, message) => {
-    setSnackbar({ open: true, severity, message });
-  }, []);
-
-  const handleCloseSnackbar = useCallback((event, reason) => {
-    if (reason === "clickaway") return;
-    setSnackbar((prev) => ({ ...prev, open: false }));
-  }, []);
-
   // ======== QUERIES ========
 
   // Overview: summary + disk + services
   const {
     data: summary,
+    error: summaryError,
     isLoading: summaryLoading,
     refetch: refetchSummary,
   } = useGetSystemSummaryQuery(undefined, {
@@ -415,6 +251,7 @@ const AdminSystemPage = () => {
 
   const {
     data: disk,
+    error: diskError,
     isLoading: diskLoading,
     refetch: refetchDisk,
   } = useGetDiskUsageQuery(undefined, {
@@ -423,6 +260,7 @@ const AdminSystemPage = () => {
 
   const {
     data: services,
+    error: servicesError,
     isLoading: servicesLoading,
     refetch: refetchServices,
   } = useGetServicesStatusQuery(undefined, {
@@ -432,6 +270,7 @@ const AdminSystemPage = () => {
   // Processes tab
   const {
     data: processes,
+    error: processesError,
     isLoading: processesLoading,
     refetch: refetchProcesses,
   } = useGetTopProcessesQuery(
@@ -444,6 +283,7 @@ const AdminSystemPage = () => {
   // Network tab
   const {
     data: network,
+    error: networkError,
     isLoading: networkLoading,
     refetch: refetchNetwork,
   } = useGetNetworkSummaryQuery(undefined, {
@@ -453,6 +293,7 @@ const AdminSystemPage = () => {
   // Ports tab
   const {
     data: ports,
+    error: portsError,
     isLoading: portsLoading,
     refetch: refetchPorts,
   } = useGetOpenPortsQuery(undefined, {
@@ -462,12 +303,14 @@ const AdminSystemPage = () => {
   // Logs tab
   const {
     data: logTypes,
+    error: logTypesError,
     isLoading: logTypesLoading,
     refetch: refetchLogTypes,
   } = useGetLogTypesQuery();
 
   const {
     data: logTail,
+    error: logTailError,
     isLoading: logTailLoading,
     refetch: refetchLogTail,
   } = useGetLogTailQuery(
@@ -481,6 +324,7 @@ const AdminSystemPage = () => {
   // Terminal tab
   const {
     data: safeCommands,
+    error: commandsError,
     isLoading: commandsLoading,
     refetch: refetchCommands,
   } = useGetSafeCommandsQuery();
@@ -535,20 +379,16 @@ const AdminSystemPage = () => {
       }).unwrap();
       let out = result.output || "";
       if (!out.trim()) {
-        out = "(no output)";
+        out = "(Lệnh chạy xong, không in ra gì)";
       }
-      const errText = result.error ? `\n[error]\n${result.error}` : "";
+      const errText = result.error ? `\n[Lỗi]\n${result.error}` : "";
       setTerminalOutput(out + errText);
     } catch (err) {
-      const msg = err?.data?.error || err?.error || "Có lỗi khi chạy command";
+      const msg = err?.data?.error || err?.error || "Chưa chạy được lệnh, thử lại sau";
       setTerminalError(msg);
-      showSnackbar("error", msg);
+      toast.error(msg);
     }
-  }, [selectedCmdKey, execSafeCommand, showSnackbar]);
-
-  const handleRunCommand = () => {
-    runSafeCommand();
-  };
+  }, [selectedCmdKey, execSafeCommand]);
 
   // Auto-run terminal command
   useEffect(() => {
@@ -562,923 +402,825 @@ const AdminSystemPage = () => {
   const handleKillProcess = useCallback(
     async (row) => {
       if (!row?.pid) return;
-      const ok = window.confirm(`Kill process PID ${row.pid} (${row.name || "-"})?`);
+      const ok = await confirmDialog({
+        title: `Buộc dừng ${row.name || "chương trình này"}?`,
+        text: "Chương trình sẽ bị tắt ngay, việc đang làm dở có thể mất. Nếu đây là dịch vụ của PickleTour, người dùng có thể bị gián đoạn cho tới khi nó chạy lại.",
+        items: [`Mã chương trình (PID): ${row.pid}`],
+        confirm: "Buộc dừng",
+        danger: true,
+      });
       if (!ok) return;
       try {
         await killProcess({ pid: row.pid }).unwrap();
-        showSnackbar("success", `Đã gửi lệnh kill PID ${row.pid}.`);
+        toast.success(`Đã gửi lệnh dừng ${row.name || `chương trình ${row.pid}`}`);
         refetchProcesses();
       } catch (err) {
-        const msg = err?.data?.error || err?.error || "Kill process thất bại";
-        showSnackbar("error", msg);
+        toast.error(errorText(err, "Chưa dừng được chương trình"));
       }
     },
-    [killProcess, refetchProcesses, showSnackbar]
+    [killProcess, refetchProcesses]
   );
 
-  const handleServiceRestart = useCallback(
-    async (row) => {
-      if (!row?.name) return;
-      const ok = window.confirm(`Restart service ${row.name}?`);
-      if (!ok) return;
-      try {
-        await serviceAction({ name: row.name, action: "restart" }).unwrap();
-        showSnackbar("success", `Đã gửi lệnh restart ${row.name}.`);
-        refetchServices();
-      } catch (err) {
-        const msg = err?.data?.error || err?.error || "Restart service thất bại";
-        showSnackbar("error", msg);
-      }
-    },
-    [serviceAction, refetchServices, showSnackbar]
-  );
-
-  const handleCopyOutput = useCallback(() => {
-    if (!terminalOutput) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard
-        .writeText(terminalOutput)
-        .then(() => {
-          showSnackbar("success", "Đã copy output vào clipboard.");
-        })
-        .catch(() => {
-          showSnackbar("error", "Copy clipboard thất bại.");
-        });
+  const handleServiceRestart = async (row) => {
+    if (!row?.name) return;
+    const ok = await confirmDialog({
+      title: `Khởi động lại ${row.name}?`,
+      text: "Dịch vụ sẽ ngừng trong giây lát rồi chạy lại. Người đang dùng tính năng này có thể bị ngắt.",
+      confirm: "Khởi động lại",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await serviceAction({ name: row.name, action: "restart" }).unwrap();
+      toast.success(`Đã gửi lệnh khởi động lại ${row.name}`);
+      refetchServices();
+    } catch (err) {
+      toast.error(errorText(err, "Chưa khởi động lại được dịch vụ"));
     }
-  }, [terminalOutput, showSnackbar]);
-
-  const handleChangeTab = (event, newValue) => {
-    setTab(newValue);
   };
 
-  // Columns có thêm action (kill / restart)
+  const handleCopyOutput = () => {
+    if (!terminalOutput || !navigator?.clipboard?.writeText) return;
+    navigator.clipboard
+      .writeText(terminalOutput)
+      .then(() => toast.success("Đã chép kết quả"))
+      .catch(() => toast.error("Trình duyệt không cho chép, hãy bôi đen rồi chép tay"));
+  };
+
   const processColumns = useMemo(
     () => [
       ...baseProcessColumns,
       {
         field: "actions",
-        headerName: "Actions",
-        width: 110,
+        headerName: "",
+        width: 60,
         sortable: false,
-        filterable: false,
-        disableColumnMenu: true,
-        renderCell: (params) => (
-          <Tooltip title="Kill process (SIGTERM)">
-            <span>
-              <IconButton size="small" color="error" onClick={() => handleKillProcess(params.row)}>
-                <HighlightOffIcon fontSize="small" />
-              </IconButton>
-            </span>
-          </Tooltip>
+        renderCell: ({ row }) => (
+          <MoreMenu
+            label={`Thao tác với ${row.name || row.pid}`}
+            items={[
+              {
+                label: "Buộc dừng",
+                hint: "Tắt ngay chương trình này",
+                icon: "cancel",
+                danger: true,
+                disabled: killLoading,
+                onClick: () => handleKillProcess(row),
+              },
+            ]}
+          />
         ),
       },
     ],
-    [handleKillProcess]
+    [handleKillProcess, killLoading]
   );
 
-  const servicesColumns = useMemo(
-    () => [
-      ...baseServicesColumns,
-      {
-        field: "actions",
-        headerName: "Actions",
-        width: 130,
-        sortable: false,
-        filterable: false,
-        disableColumnMenu: true,
-        renderCell: (params) => (
-          <Stack direction="row" spacing={0.5}>
-            <Tooltip title="Restart service">
-              <span>
-                <IconButton size="small" onClick={() => handleServiceRestart(params.row)}>
-                  <RestartAltIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-        ),
-      },
-    ],
-    [handleServiceRestart]
+  const reload = {
+    overview: () => {
+      refetchSummary();
+      refetchDisk();
+      refetchServices();
+    },
+    processes: () => {
+      refetchProcesses();
+      refetchServices();
+    },
+    network: refetchNetwork,
+    ports: refetchPorts,
+    logs: () => {
+      refetchLogTypes();
+      if (selectedLogType) refetchLogTail();
+    },
+    terminal: refetchCommands,
+  };
+
+  const mem = summary?.memory;
+  const disks = disk || [];
+  const fullest = disks.reduce(
+    (top, d) => (Number(d.usedPercent || 0) > Number(top?.usedPercent || -1) ? d : top),
+    null
   );
+  const serviceList = services || [];
+  const stopped = serviceList.filter((svc) => !svc.running);
 
-  // ====== RENDER TABS ======
-
-  const renderOverviewTab = () => {
-    const mem = summary?.memory;
-    const memPercent = mem?.usedPercent || 0;
-
-    const diskRows =
-      disk?.map((d, idx) => ({
-        id: `${d.device}-${d.mountpoint}-${idx}`,
-        ...d,
-      })) || [];
-
+  const renderVerdict = () => {
+    if (!summary && !disk && !services) {
+      if (summaryLoading || diskLoading || servicesLoading) {
+        return <Skeleton variant="rounded" height={84} />;
+      }
+      return (
+        <Verdict
+          tone="bad"
+          title="Không đọc được tình trạng máy chủ"
+          text={`Dịch vụ theo dõi máy chủ không trả lời nên trang này chưa có số liệu. Web và ứng dụng PickleTour có thể vẫn chạy bình thường. ${errorText(
+            summaryError || diskError || servicesError,
+            ""
+          )}`}
+          end={
+            <Button variant="outlined" color="inherit" onClick={reload.overview}>
+              Thử lại
+            </Button>
+          }
+        />
+      );
+    }
+    const issues = [];
+    if (stopped.length) {
+      issues.push({
+        tone: "bad",
+        text: `${fmtNumber(stopped.length)} dịch vụ đã dừng: ${stopped
+          .map((svc) => svc.name)
+          .join(", ")}.`,
+        action: tab === "processes" ? undefined : "Mở để khởi động lại",
+        onClick: tab === "processes" ? undefined : () => setTab("processes"),
+      });
+    }
+    disks.forEach((d) => {
+      const tone = level(d.usedPercent, FULL_WARN, FULL_BAD);
+      if (tone === "warn" || tone === "bad") {
+        issues.push({
+          tone,
+          text: `Ổ đĩa ${d.mountpoint} đã dùng ${percent(d.usedPercent)}, còn trống ${fmtBytes(
+            Number(d.total || 0) - Number(d.used || 0)
+          )}.`,
+        });
+      }
+    });
+    const ram = level(mem?.usedPercent, FULL_WARN, FULL_BAD);
+    if (ram === "warn" || ram === "bad") {
+      issues.push({ tone: ram, text: `Bộ nhớ đã dùng ${percent(mem.usedPercent)}.` });
+    }
+    const cpu = level(summary?.cpu?.usagePercent, CPU_WARN, FULL_BAD);
+    if (cpu === "warn" || cpu === "bad") {
+      issues.push({ tone: cpu, text: `Bộ xử lý đang chạy ${percent(summary.cpu.usagePercent)}.` });
+    }
+    const failed = [
+      summaryError && "bộ xử lý và bộ nhớ",
+      diskError && "ổ đĩa",
+      servicesError && "dịch vụ",
+    ].filter(Boolean);
+    if (failed.length) {
+      issues.push({ tone: "warn", text: `Chưa đọc được số liệu ${failed.join(", ")}.` });
+    }
+    if (!issues.length) {
+      return (
+        <Verdict
+          tone="good"
+          title="Máy chủ đang chạy tốt"
+          text="Các dịch vụ theo dõi đều chạy, bộ nhớ và ổ đĩa còn đủ."
+        />
+      );
+    }
+    const bad = issues.some((it) => it.tone === "bad");
     return (
-      <Stack spacing={2}>
-        <Stack direction={isMdUp ? "row" : "column"} spacing={2} alignItems="stretch">
-          <Card sx={{ flex: 1, minWidth: 0 }}>
-            <CardContent>
-              <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <AssessmentIcon fontSize="small" />
-                  <Typography variant="h6">System</Typography>
-                </Stack>
-                <IconButton size="small" onClick={() => refetchSummary()}>
-                  <RefreshIcon fontSize="small" />
-                </IconButton>
-              </Stack>
-
-              {summaryLoading && !summary ? (
-                <LinearProgress />
-              ) : (
-                <>
-                  <Typography variant="body2">
-                    Host: <b>{summary?.hostname || "-"}</b>
-                  </Typography>
-                  <Typography variant="body2">
-                    OS: {summary?.platform} {summary?.platformVersion}
-                  </Typography>
-                  <Typography variant="body2">Kernel: {summary?.kernelVersion}</Typography>
-                  <Typography variant="body2">
-                    Uptime: {formatUptime(summary?.uptimeSeconds)}
-                  </Typography>
-                  <Box mt={1.5}>
-                    <Typography variant="body2" gutterBottom>
-                      CPU: {summary?.cpu?.brand} (
-                      {summary?.cpu?.physicalCores || summary?.cpu?.cores} cores)
-                    </Typography>
-                    <Typography variant="body2">
-                      Load avg (1/5/15):{" "}
-                      {summary?.loadAvg
-                        ? `${summary.loadAvg.load1.toFixed(2)} / ${summary.loadAvg.load5.toFixed(
-                            2
-                          )} / ${summary.loadAvg.load15.toFixed(2)}`
-                        : "-"}
-                    </Typography>
-                    <Typography variant="body2">
-                      CPU usage: {formatPercent(summary?.cpu?.usagePercent)}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      CPU history (last ~{cpuHistory.length} samples)
-                    </Typography>
-                    <MiniSparkline data={cpuHistory} max={100} />
-                  </Box>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card sx={{ flex: 1, minWidth: 0 }}>
-            <CardContent>
-              <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <MemoryIcon fontSize="small" />
-                  <Typography variant="h6">Memory</Typography>
-                </Stack>
-                <IconButton size="small" onClick={() => refetchSummary()}>
-                  <RefreshIcon fontSize="small" />
-                </IconButton>
-              </Stack>
-
-              {summaryLoading && !summary ? (
-                <LinearProgress />
-              ) : mem ? (
-                <>
-                  <LinearProgress
-                    variant="determinate"
-                    value={Math.min(100, memPercent)}
-                    sx={{ mb: 1.5 }}
-                  />
-                  <Typography variant="body2">
-                    {bytesToGB(mem.used)} GB / {bytesToGB(mem.total)} GB ({memPercent.toFixed(1)}%)
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    RAM history
-                  </Typography>
-                  <MiniSparkline data={memHistory} max={100} />
-                </>
-              ) : (
-                <Typography variant="body2">Không có dữ liệu RAM.</Typography>
-              )}
-            </CardContent>
-          </Card>
-        </Stack>
-
-        <Stack direction={isMdUp ? "row" : "column"} spacing={2} alignItems="stretch">
-          {/* Disk - DataGrid */}
-          <Card sx={{ flex: 1, minWidth: 0 }}>
-            <CardContent>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <StorageIcon fontSize="small" />
-                  <Typography variant="h6">Disk usage</Typography>
-                </Stack>
-                <IconButton size="small" onClick={() => refetchDisk()}>
-                  <RefreshIcon fontSize="small" />
-                </IconButton>
-              </Stack>
-
-              {diskLoading && !disk ? (
-                <LinearProgress />
-              ) : !disk || disk.length === 0 ? (
-                <Typography variant="body2">Không có dữ liệu disk.</Typography>
-              ) : (
-                <Box sx={{ width: "100%" }}>
-                  <DataGrid
-                    autoHeight
-                    density="compact"
-                    rows={diskRows}
-                    columns={diskColumns}
-                    pageSizeOptions={[5, 10, 25]}
-                    initialState={{
-                      pagination: { paginationModel: { pageSize: 5, page: 0 } },
-                    }}
-                    disableRowSelectionOnClick
-                    loading={diskLoading}
-                  />
-                </Box>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Services quick status */}
-          <Card sx={{ flex: 1, minWidth: 0 }}>
-            <CardContent>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <LanIcon fontSize="small" />
-                  <Typography variant="h6">Services</Typography>
-                </Stack>
-                <IconButton size="small" onClick={() => refetchServices()}>
-                  <RefreshIcon fontSize="small" />
-                </IconButton>
-              </Stack>
-
-              {servicesLoading && !services ? (
-                <LinearProgress />
-              ) : !services || services.length === 0 ? (
-                <Typography variant="body2">
-                  Không thấy service nào trong danh sách theo dõi.
-                </Typography>
-              ) : (
-                <Stack spacing={1}>
-                  {services.map((svc) => (
-                    <Stack
-                      key={svc.name}
-                      direction="row"
-                      alignItems="center"
-                      justifyContent="space-between"
-                    >
-                      <Typography variant="body2">{svc.name}</Typography>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Chip
-                          label={svc.running ? "running" : "stopped"}
-                          size="small"
-                          color={statusColor(svc.running)}
-                        />
-                        <Typography variant="caption" color="text.secondary">
-                          CPU {svc.CPUPercent ? svc.CPUPercent.toFixed(1) : "0"}% • RAM{" "}
-                          {formatBytes(svc.MemRSS)}
-                        </Typography>
-                      </Stack>
-                    </Stack>
-                  ))}
-                </Stack>
-              )}
-            </CardContent>
-          </Card>
-        </Stack>
-      </Stack>
+      <Verdict
+        tone={bad ? "bad" : "warn"}
+        title={bad ? "Máy chủ đang có vấn đề" : "Máy chủ vẫn chạy, có chỗ cần để ý"}
+        issues={issues}
+      />
     );
   };
+
+  const renderServices = (withActions) => {
+    if (servicesError) {
+      return (
+        <div className="kit-card-body">
+          <LoadError error={servicesError} what="danh sách dịch vụ" onRetry={refetchServices} />
+        </div>
+      );
+    }
+    if (servicesLoading && !services) {
+      return (
+        <div className="kit-card-body">
+          <Loading />
+        </div>
+      );
+    }
+    if (!serviceList.length) {
+      return (
+        <Empty
+          icon="dns"
+          title="Chưa theo dõi dịch vụ nào"
+          text="Danh sách dịch vụ cần theo dõi được đặt trên máy chủ."
+        />
+      );
+    }
+    return (
+      <table className="kit-table">
+        <thead>
+          <tr>
+            <th>Dịch vụ</th>
+            <th>Tình trạng</th>
+            <th className="kit-end sy-extra">Bộ xử lý</th>
+            <th className="kit-end">Bộ nhớ</th>
+            {withActions ? <th aria-label="Thao tác" /> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {serviceList.map((svc) => (
+            <tr key={svc.name}>
+              <td>
+                <strong>{svc.name}</strong>
+              </td>
+              <td>
+                <ServiceTag running={svc.running} />
+              </td>
+              <td className="kit-end kit-num sy-extra">{percent(serviceCpu(svc) || 0)}</td>
+              <td className="kit-end kit-num">{fmtBytes(serviceRam(svc))}</td>
+              {withActions ? (
+                <td className="kit-end">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={serviceActionLoading}
+                    onClick={() => handleServiceRestart(svc)}
+                  >
+                    Khởi động lại
+                  </Button>
+                </td>
+              ) : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  };
+
+  const renderDisks = () => {
+    if (diskError) {
+      return (
+        <div className="kit-card-body">
+          <LoadError error={diskError} what="dung lượng ổ đĩa" onRetry={refetchDisk} />
+        </div>
+      );
+    }
+    if (diskLoading && !disk) {
+      return (
+        <div className="kit-card-body">
+          <Loading />
+        </div>
+      );
+    }
+    if (!disks.length) return <Empty icon="storage" title="Máy chủ không báo ổ đĩa nào" />;
+    return (
+      <table className="kit-table">
+        <thead>
+          <tr>
+            <th>Ổ đĩa</th>
+            <th>Đã dùng</th>
+            <th className="kit-end">Còn trống</th>
+          </tr>
+        </thead>
+        <tbody>
+          {disks.map((d) => (
+            <tr key={`${d.device}-${d.mountpoint}`}>
+              <td>
+                <strong>{d.mountpoint}</strong>
+                <div className="kit-sub gs-code">
+                  {[d.device, d.fstype].filter(Boolean).join(", ")}
+                </div>
+              </td>
+              <td className="sy-disk">
+                <div className="kit-num">
+                  {percent(d.usedPercent)}{" "}
+                  <span className="kit-sub">
+                    {fmtBytes(d.used)} / {fmtBytes(d.total)}
+                  </span>
+                </div>
+                <Bar
+                  value={d.usedPercent}
+                  tone={quiet(level(d.usedPercent, FULL_WARN, FULL_BAD))}
+                />
+              </td>
+              <td className="kit-end kit-num">
+                {fmtBytes(Number(d.total || 0) - Number(d.used || 0))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  };
+
+  const renderOverviewTab = () => (
+    <>
+      {summary || disk ? (
+        <Stats
+          items={[
+            {
+              label: "Bộ xử lý",
+              value: percent(summary?.cpu?.usagePercent),
+              note: has(summary?.cpu?.physicalCores || summary?.cpu?.cores)
+                ? `${fmtNumber(summary.cpu.physicalCores || summary.cpu.cores)} nhân`
+                : undefined,
+              tone: quiet(level(summary?.cpu?.usagePercent, CPU_WARN, FULL_BAD)),
+            },
+            {
+              label: "Bộ nhớ",
+              value: percent(mem?.usedPercent),
+              note: mem ? `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}` : undefined,
+              tone: quiet(level(mem?.usedPercent, FULL_WARN, FULL_BAD)),
+            },
+            {
+              label: "Ổ đĩa đầy nhất",
+              value: percent(fullest?.usedPercent),
+              note: fullest ? `Ổ ${fullest.mountpoint}` : undefined,
+              tone: quiet(level(fullest?.usedPercent, FULL_WARN, FULL_BAD)),
+            },
+            {
+              label: "Đã chạy liên tục",
+              value: formatUptime(summary?.uptimeSeconds),
+              note: "Từ lần khởi động gần nhất",
+            },
+          ]}
+        />
+      ) : null}
+      <div className="kit-cols">
+        <Section flush title="Dịch vụ">
+          {renderServices(false)}
+        </Section>
+        <Section flush title="Ổ đĩa">
+          {renderDisks()}
+        </Section>
+      </div>
+      {summary ? (
+        <Section title="Từ lúc mở trang" desc="Mỗi cột là một lần đo, cách nhau 10 giây.">
+          <div className="kit-cols">
+            <div>
+              <h6 className="gs-h">Bộ xử lý</h6>
+              <MiniSparkline data={cpuHistory} warn={CPU_WARN} />
+            </div>
+            <div>
+              <h6 className="gs-h">Bộ nhớ</h6>
+              <MiniSparkline data={memHistory} warn={FULL_WARN} />
+            </div>
+          </div>
+          <Fold title="Thông tin máy">
+            <Facts
+              rows={[
+                ["Tên máy", summary.hostname || "—"],
+                [
+                  "Hệ điều hành",
+                  [summary.platform, summary.platformVersion].filter(Boolean).join(" ") || "—",
+                ],
+                ["Nhân hệ điều hành", summary.kernelVersion || "—"],
+                ["Loại bộ xử lý", summary.cpu?.brand || "—"],
+                [
+                  "Tải trung bình 1, 5, 15 phút",
+                  summary.loadAvg
+                    ? [summary.loadAvg.load1, summary.loadAvg.load5, summary.loadAvg.load15]
+                        .map((v) => fmtDec(v, 2))
+                        .join(" / ")
+                    : "—",
+                ],
+              ]}
+            />
+          </Fold>
+        </Section>
+      ) : null}
+    </>
+  );
 
   const renderProcessesTab = () => {
-    const processRows =
-      processes?.map((p) => ({
-        id: p.pid,
-        ...p,
-      })) || [];
+    const processRows = (processes || []).map((p) => ({ id: p.pid, ...p }));
+    const q = procSearch.trim().toLowerCase();
+    const rows = q
+      ? processRows.filter((row) =>
+          [row.pid, row.name, row.user, row.command].some((v) =>
+            String(v || "")
+              .toLowerCase()
+              .includes(q)
+          )
+        )
+      : processRows;
 
-    const filteredProcessRows =
-      procSearch.trim().length > 0
-        ? processRows.filter((row) => {
-            const q = procSearch.toLowerCase();
-            return (
-              String(row.pid).includes(q) ||
-              (row.name && row.name.toLowerCase().includes(q)) ||
-              (row.user && row.user.toLowerCase().includes(q)) ||
-              (row.command && row.command.toLowerCase().includes(q))
-            );
-          })
-        : processRows;
-
-    const servicesRows =
-      services?.map((svc, idx) => ({
-        id: svc.name || idx,
-        ...svc,
-      })) || [];
-
-    // Aggregation CPU/RAM theo user
-    const userAggMap = {};
+    const byUser = {};
     processRows.forEach((p) => {
-      const user = p.user || "unknown";
-      if (!userAggMap[user]) {
-        userAggMap[user] = { cpu: 0, mem: 0, count: 0 };
-      }
-      userAggMap[user].cpu += Number(p.cpuPercent || 0);
-      userAggMap[user].mem += Number(p.memRss || 0);
-      userAggMap[user].count += 1;
+      const user = p.user || "Chưa rõ";
+      if (!byUser[user]) byUser[user] = { user, cpu: 0, mem: 0, count: 0 };
+      byUser[user].cpu += Number(p.cpuPercent || 0);
+      byUser[user].mem += Number(p.memRss || 0);
+      byUser[user].count += 1;
     });
+    const topUsers = Object.values(byUser)
+      .sort((a, b) => b.cpu - a.cpu)
+      .slice(0, 5);
+    const maxCpu = topUsers.reduce((m, u) => Math.max(m, u.cpu), 0) || 1;
 
-    const userAgg = Object.entries(userAggMap).map(([user, v]) => ({
-      user,
-      ...v,
-    }));
-    userAgg.sort((a, b) => b.cpu - a.cpu);
-    const topUserAgg = userAgg.slice(0, 5);
-    const maxUserCpu = topUserAgg.reduce((m, u) => Math.max(m, u.cpu), 0) || 1;
-
-    return (
-      <Stack spacing={2}>
-        <Stack
-          direction={isMdUp ? "row" : "column"}
-          spacing={2}
-          alignItems={isMdUp ? "center" : "flex-start"}
-          justifyContent="space-between"
-        >
-          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-            <Typography variant="h6">Top processes</Typography>
-            <Select size="small" value={procSortBy} onChange={(e) => setProcSortBy(e.target.value)}>
-              <MenuItem value="cpu">Sort by CPU%</MenuItem>
-              <MenuItem value="mem">Sort by RAM</MenuItem>
-            </Select>
-            <TextField
-              size="small"
-              label="Limit"
-              type="number"
-              value={procLimit}
-              onChange={(e) =>
-                setProcLimit(Math.max(5, Math.min(100, Number(e.target.value) || 10)))
-              }
-              sx={{ width: 100 }}
-            />
-            <TextField
-              size="small"
-              label="Search"
-              placeholder="PID / name / user / command"
-              value={procSearch}
-              onChange={(e) => setProcSearch(e.target.value)}
-              sx={{ minWidth: 220 }}
-            />
-          </Stack>
-          <IconButton size="small" onClick={() => refetchProcesses()}>
-            <RefreshIcon fontSize="small" />
-          </IconButton>
-        </Stack>
-
-        {processesLoading && !processes ? (
-          <LinearProgress />
-        ) : !processes || processes.length === 0 ? (
-          <Typography variant="body2">Không có dữ liệu process.</Typography>
-        ) : (
-          <Stack spacing={2}>
-            <Box sx={{ width: "100%" }}>
-              <DataGrid
-                autoHeight
-                density="compact"
-                rows={filteredProcessRows}
-                columns={processColumns}
-                pageSizeOptions={[10, 25, 50]}
-                initialState={{
-                  pagination: { paginationModel: { pageSize: 10, page: 0 } },
-                }}
-                disableRowSelectionOnClick
-                loading={processesLoading || killLoading}
-              />
-            </Box>
-
-            {topUserAgg.length > 0 && (
-              <Card sx={{ mt: 1 }}>
-                <CardContent>
-                  <Typography variant="subtitle1" gutterBottom>
-                    CPU / RAM theo user (top {topUserAgg.length})
-                  </Typography>
-                  <Stack spacing={1.2}>
-                    {topUserAgg.map((u) => (
-                      <Box key={u.user}>
-                        <Stack direction="row" alignItems="center" justifyContent="space-between">
-                          <Typography variant="body2">{u.user}</Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            CPU {u.cpu.toFixed(1)} • RAM {formatBytes(u.mem)} • {u.count} proc
-                          </Typography>
-                        </Stack>
-                        <LinearProgress
-                          variant="determinate"
-                          value={Math.min(100, (u.cpu / maxUserCpu) * 100)}
-                          sx={{ mt: 0.5, height: 6, borderRadius: 1 }}
-                        />
-                      </Box>
-                    ))}
-                  </Stack>
-                </CardContent>
-              </Card>
-            )}
-          </Stack>
-        )}
-
-        <Divider sx={{ my: 2 }} />
-
-        {/* Services dưới tab này dùng DataGrid luôn */}
-        <Typography variant="h6">Services status</Typography>
-        {servicesLoading && !services ? (
-          <LinearProgress />
-        ) : !services || services.length === 0 ? (
-          <Typography variant="body2">Không có dữ liệu service.</Typography>
-        ) : (
-          <Box sx={{ width: "100%" }}>
-            <DataGrid
-              autoHeight
-              density="compact"
-              rows={servicesRows}
-              columns={servicesColumns}
-              pageSizeOptions={[5, 10, 25]}
-              initialState={{
-                pagination: { paginationModel: { pageSize: 5, page: 0 } },
-              }}
-              disableRowSelectionOnClick
-              loading={servicesLoading || serviceActionLoading}
-            />
-          </Box>
-        )}
-      </Stack>
-    );
-  };
-
-  const renderNetworkTab = () => {
-    let networkRows =
-      network?.map((iface, idx) => ({
-        id: iface.name || idx,
-        ...iface,
-      })) || [];
-
-    if (networkOnlyWithIP) {
-      networkRows = networkRows.filter(
-        (iface) =>
-          (iface.ipv4 && String(iface.ipv4).trim().length > 0) ||
-          (iface.ipv6 && String(iface.ipv6).trim().length > 0)
+    let table;
+    if (processesError) {
+      table = (
+        <div className="kit-card-body">
+          <LoadError
+            error={processesError}
+            what="danh sách chương trình"
+            onRetry={refetchProcesses}
+          />
+        </div>
+      );
+    } else if (processesLoading && !processes) {
+      table = (
+        <div className="kit-card-body">
+          <Loading />
+        </div>
+      );
+    } else if (!rows.length) {
+      table = (
+        <Empty
+          icon={q ? "search_off" : "memory"}
+          title={q ? "Không có chương trình nào khớp" : "Máy chủ không báo chương trình nào"}
+          text={q ? "Thử gõ ngắn hơn hoặc tăng số dòng lấy về." : undefined}
+        />
+      );
+    } else {
+      table = (
+        <div className="gs-stick">
+          {" "}
+          <DataGrid
+            autoHeight
+            density="compact"
+            rows={rows}
+            columns={processColumns}
+            pageSizeOptions={[10, 25, 50]}
+            initialState={{ pagination: { paginationModel: { pageSize: 10, page: 0 } } }}
+            disableRowSelectionOnClick
+            sx={plainGrid}
+          />
+        </div>
       );
     }
 
     return (
-      <Stack spacing={2}>
-        <Stack
-          direction={isMdUp ? "row" : "column"}
-          justifyContent="space-between"
-          alignItems={isMdUp ? "center" : "flex-start"}
-          spacing={2}
+      <>
+        <Section
+          flush
+          title="Dịch vụ của PickleTour"
+          desc="Dịch vụ đã dừng thì tính năng tương ứng ngừng hoạt động. Khởi động lại khi dịch vụ dừng hoặc treo."
         >
-          <Stack direction="row" spacing={1} alignItems="center">
-            <RouterIcon fontSize="small" />
-            <Typography variant="h6">Network interfaces</Typography>
-          </Stack>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={networkOnlyWithIP}
-                  onChange={(e) => setNetworkOnlyWithIP(e.target.checked)}
-                />
+          {renderServices(true)}
+        </Section>
+        <Section flush title="Chương trình đang chạy">
+          <div className="sy-pad">
+            <FilterBar
+              onClear={
+                q || procSortBy !== "cpu"
+                  ? () => {
+                      setProcSearch("");
+                      setProcSortBy("cpu");
+                    }
+                  : undefined
               }
-              label="Only interfaces with IP"
-            />
-            <IconButton size="small" onClick={() => refetchNetwork()}>
-              <RefreshIcon fontSize="small" />
-            </IconButton>
-          </Stack>
-        </Stack>
+            >
+              <SearchBox
+                value={procSearch}
+                onChange={setProcSearch}
+                placeholder="Tìm tên, mã, tài khoản, lệnh"
+              />
+              <Segments
+                label="Xếp theo"
+                value={procSortBy}
+                onChange={setProcSortBy}
+                options={[
+                  { value: "cpu", label: "Tốn bộ xử lý" },
+                  { value: "mem", label: "Tốn bộ nhớ" },
+                ]}
+              />
+              <Pick
+                label="Lấy"
+                value={procLimit}
+                onChange={setProcLimit}
+                options={[20, 5, 10, 50, 100].map((n) => ({ value: n, label: `${n} dòng` }))}
+              />
+            </FilterBar>
+          </div>
+          {table}
+        </Section>
+        {topUsers.length ? (
+          <Section
+            title="Theo tài khoản chạy"
+            desc="Cộng từ các chương trình ở bảng trên, tối đa 5 tài khoản."
+          >
+            <div className="gs-gap">
+              {topUsers.map((u) => (
+                <div key={u.user}>
+                  <div className="sy-user">
+                    <strong>{u.user}</strong>
+                    <span className="kit-sub kit-num">
+                      Bộ xử lý {fmtDec(u.cpu, 1)}%, bộ nhớ {fmtBytes(u.mem)}, {fmtNumber(u.count)}{" "}
+                      chương trình
+                    </span>
+                  </div>
+                  <Bar value={(u.cpu / maxCpu) * 100} />
+                </div>
+              ))}
+            </div>
+          </Section>
+        ) : null}
+      </>
+    );
+  };
 
-        {networkLoading && !network ? (
-          <LinearProgress />
-        ) : !network || network.length === 0 ? (
-          <Typography variant="body2">Không có dữ liệu network.</Typography>
-        ) : (
-          <Box sx={{ width: "100%" }}>
-            <DataGrid
-              autoHeight
-              density="compact"
-              rows={networkRows}
-              columns={networkColumns}
-              pageSizeOptions={[5, 10, 25]}
-              initialState={{
-                pagination: { paginationModel: { pageSize: 5, page: 0 } },
-              }}
-              disableRowSelectionOnClick
-              loading={networkLoading}
-            />
-          </Box>
-        )}
-      </Stack>
+  const renderNetworkTab = () => {
+    const all = (network || []).map((iface, idx) => ({ id: iface.name || idx, ...iface }));
+    const rows = networkOnlyWithIP
+      ? all.filter((i) => String(i.ipv4 || "").trim() || String(i.ipv6 || "").trim())
+      : all;
+    let table;
+    if (networkError) {
+      table = (
+        <div className="kit-card-body">
+          <LoadError error={networkError} what="thông tin mạng" onRetry={refetchNetwork} />
+        </div>
+      );
+    } else if (networkLoading && !network) {
+      table = (
+        <div className="kit-card-body">
+          <Loading />
+        </div>
+      );
+    } else if (!rows.length) {
+      table = <Empty icon="lan" title="Không có cổng mạng nào để hiện" />;
+    } else {
+      table = (
+        <DataGrid
+          autoHeight
+          density="compact"
+          rows={rows}
+          columns={networkColumns}
+          pageSizeOptions={[5, 10, 25]}
+          initialState={{ pagination: { paginationModel: { pageSize: 5, page: 0 } } }}
+          disableRowSelectionOnClick
+          sx={plainGrid}
+        />
+      );
+    }
+    return (
+      <Section
+        flush
+        title="Cổng mạng của máy chủ"
+        desc="Lượng dữ liệu tính từ lần máy khởi động gần nhất."
+        actions={
+          <Segments
+            label="Lọc cổng mạng"
+            value={networkOnlyWithIP}
+            onChange={setNetworkOnlyWithIP}
+            options={[
+              { value: true, label: "Đang có địa chỉ" },
+              { value: false, label: "Tất cả" },
+            ]}
+          />
+        }
+      >
+        {table}
+      </Section>
     );
   };
 
   const renderPortsTab = () => {
-    const outputText = ports?.output || "";
-    const displayText =
-      portsFilter.trim().length > 0 && outputText
-        ? outputText
-            .split("\n")
-            .filter((line) => line.toLowerCase().includes(portsFilter.toLowerCase()))
-            .join("\n")
-        : outputText;
-
+    const q = portsFilter.trim().toLowerCase();
+    const output = ports?.output || "";
+    const shown = q
+      ? output
+          .split("\n")
+          .filter((line) => line.toLowerCase().includes(q))
+          .join("\n")
+      : output;
+    let body;
+    if (portsError) {
+      body = <LoadError error={portsError} what="danh sách cổng" onRetry={refetchPorts} />;
+    } else if (portsLoading && !ports) {
+      body = <Loading />;
+    } else {
+      body = (
+        <pre className="gs-pre" data-nowrap="">
+          {shown || (q ? "Không có dòng nào khớp." : "Máy chủ không báo cổng nào.")}
+        </pre>
+      );
+    }
     return (
-      <Stack spacing={2}>
-        <Stack
-          direction={isMdUp ? "row" : "column"}
-          justifyContent="space-between"
-          alignItems={isMdUp ? "center" : "flex-start"}
-          spacing={2}
-        >
-          <Stack direction="row" spacing={1} alignItems="center">
-            <LanIcon fontSize="small" />
-            <Typography variant="h6">Open ports (ss / netstat)</Typography>
-          </Stack>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            <TextField
-              size="small"
-              label="Filter"
-              placeholder="port / addr / process"
-              value={portsFilter}
-              onChange={(e) => setPortsFilter(e.target.value)}
-              sx={{ minWidth: 220 }}
-            />
-            <IconButton size="small" onClick={() => refetchPorts()}>
-              <RefreshIcon fontSize="small" />
-            </IconButton>
-          </Stack>
-        </Stack>
-
-        {portsLoading && !ports ? (
-          <LinearProgress />
-        ) : !ports ? (
-          <Typography variant="body2">Không có dữ liệu ports.</Typography>
-        ) : (
-          <Box
-            component="pre"
-            sx={{
-              p: 2,
-              bgcolor: "background.default",
-              borderRadius: 1,
-              maxHeight: 500,
-              overflow: "auto",
-              fontSize: 13,
-              fontFamily: "Roboto Mono, monospace",
-            }}
-          >
-            <Typography variant="caption" color="text.secondary">
-              Tool: {ports.tool}
-            </Typography>
-            {"\n\n"}
-            {displayText}
-          </Box>
-        )}
-      </Stack>
+      <Section
+        title="Cổng đang mở"
+        desc={`Dành cho kỹ thuật: chương trình nào đang nhận kết nối ở cổng nào${
+          ports?.tool ? ` (đọc bằng lệnh ${ports.tool})` : ""
+        }.`}
+      >
+        <div className="gs-gap">
+          <SearchBox
+            value={portsFilter}
+            onChange={setPortsFilter}
+            placeholder="Tìm số cổng, địa chỉ, chương trình"
+          />
+          {body}
+        </div>
+      </Section>
     );
   };
 
   const renderLogsTab = () => {
-    return (
-      <Stack spacing={2}>
-        <Stack
-          direction={isMdUp ? "row" : "column"}
-          spacing={2}
-          alignItems={isMdUp ? "center" : "flex-start"}
-          justifyContent="space-between"
-        >
-          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-            <Stack direction="row" spacing={1} alignItems="center">
-              <DescriptionIcon fontSize="small" />
-              <Typography variant="h6">Logs</Typography>
-            </Stack>
-
-            <Select
-              size="small"
-              value={selectedLogType}
-              onChange={(e) => setSelectedLogType(e.target.value)}
-              disabled={logTypesLoading || !logTypes}
-              sx={{ minWidth: 220 }}
-            >
-              {logTypes?.map((lt) => (
-                <MenuItem key={lt.key} value={lt.key}>
-                  {lt.label}
-                </MenuItem>
-              ))}
-            </Select>
-
-            <Box sx={{ width: 220, px: 1 }}>
-              <Typography variant="caption">Lines: {logLines}</Typography>
-              <Slider
-                size="small"
-                min={100}
-                max={2000}
-                step={100}
-                value={logLines}
-                onChange={(_, val) => setLogLines(val)}
-              />
-            </Box>
-          </Stack>
-
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={logAutoRefresh}
-                  onChange={(e) => setLogAutoRefresh(e.target.checked)}
-                />
-              }
-              label="Auto refresh 5s"
-            />
-            <TextField
-              size="small"
-              label="Search"
-              value={logSearch}
-              onChange={(e) => setLogSearch(e.target.value)}
-              sx={{ minWidth: 160 }}
-            />
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={logShowOnlyMatches}
-                  onChange={(e) => setLogShowOnlyMatches(e.target.checked)}
-                  disabled={!logSearch}
-                />
-              }
-              label="Only matches"
-            />
-            <Tooltip title="Refresh log">
-              <span>
-                <IconButton
-                  size="small"
-                  onClick={() => refetchLogTail()}
-                  disabled={!selectedLogType}
-                >
-                  <RefreshIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-        </Stack>
-
-        {logTailLoading && !logTail ? (
-          <LinearProgress />
-        ) : !selectedLogType ? (
-          <Typography variant="body2">Chọn một log để xem.</Typography>
-        ) : !logTail ? (
-          <Typography variant="body2">Không đọc được log.</Typography>
-        ) : (
-          (() => {
-            const rawText = logTail.text || "";
-            const lines = rawText.split("\n");
-            const q = logSearch.trim().toLowerCase();
-            const filteredLines =
-              q && logShowOnlyMatches ? lines.filter((ln) => ln.toLowerCase().includes(q)) : lines;
-
-            return (
-              <Box
-                sx={{
-                  p: 2,
-                  bgcolor: "background.default",
-                  borderRadius: 1,
-                  maxHeight: 550,
-                  overflow: "auto",
-                  fontSize: 13,
-                  fontFamily: "Roboto Mono, monospace",
-                  whiteSpace: "pre",
-                }}
-              >
-                <Typography variant="caption" color="text.secondary">
-                  {logTail.label} — {logTail.path} (last {logTail.lines} lines)
-                </Typography>
-                {"\n\n"}
-                {filteredLines.map((line, idx) => (
-                  <Box component="span" key={idx}>
-                    {renderHighlightedText(line, logSearch)}
+    const q = logSearch.trim().toLowerCase();
+    const lines = (logTail?.text || "").split("\n");
+    const shown =
+      q && logShowOnlyMatches ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
+    let body;
+    if (logTypesError || logTailError) {
+      body = (
+        <LoadError error={logTypesError || logTailError} what="nhật ký" onRetry={reload.logs} />
+      );
+    } else if (logTypesLoading || logTailLoading) {
+      body = <Loading />;
+    } else if (!selectedLogType || !logTail) {
+      body = (
+        <Empty
+          icon="description"
+          title={selectedLogType ? "Không đọc được nhật ký này" : "Máy chủ chưa có nhật ký nào"}
+          text={selectedLogType ? "Thử chọn nhật ký khác hoặc bấm Tải lại." : undefined}
+        />
+      );
+    } else {
+      body = (
+        <>
+          <pre className="gs-pre" data-nowrap="">
+            {q && logShowOnlyMatches && !shown.length
+              ? "Không có dòng nào khớp."
+              : shown.map((line, idx) => (
+                  // eslint-disable-next-line react/no-array-index-key
+                  <span key={idx}>
+                    {renderHighlightedText(line, logSearch.trim())}
                     {"\n"}
-                  </Box>
+                  </span>
                 ))}
-              </Box>
-            );
-          })()
-        )}
-      </Stack>
+          </pre>
+          <p className="kit-sub">
+            {fmtNumber(logTail.lines)} dòng cuối của tệp{" "}
+            <span className="gs-code">{logTail.path}</span>
+          </p>
+        </>
+      );
+    }
+    return (
+      <Section>
+        <div className="gs-gap">
+          <FilterBar
+            onClear={
+              logSearch
+                ? () => {
+                    setLogSearch("");
+                    setLogShowOnlyMatches(false);
+                  }
+                : undefined
+            }
+          >
+            {logTypes?.length ? (
+              <Pick
+                label="Nhật ký"
+                value={selectedLogType}
+                onChange={setSelectedLogType}
+                options={logTypes.map((lt) => ({
+                  value: lt.key,
+                  label: LOG_LABEL[lt.key] || lt.label,
+                }))}
+              />
+            ) : null}
+            <Pick
+              label="Số dòng"
+              value={logLines}
+              onChange={setLogLines}
+              options={[300, 100, 200, 500, 1000, 1500, 2000].map((n) => ({
+                value: n,
+                label: fmtNumber(n),
+              }))}
+            />
+            <SearchBox value={logSearch} onChange={setLogSearch} placeholder="Tìm trong nhật ký" />
+            <Segments
+              label="Dòng hiển thị"
+              value={logShowOnlyMatches}
+              onChange={setLogShowOnlyMatches}
+              options={[
+                { value: false, label: "Mọi dòng" },
+                { value: true, label: "Chỉ dòng khớp" },
+              ]}
+            />
+          </FilterBar>
+          <SwitchRow
+            label="Theo dõi liên tục"
+            hint="Tự đọc lại nhật ký mỗi 5 giây."
+            checked={logAutoRefresh}
+            onChange={setLogAutoRefresh}
+          />
+          {body}
+        </div>
+      </Section>
     );
   };
 
-  const renderTerminalTab = () => {
-    return (
-      <Stack spacing={2}>
-        <Stack
-          direction={isMdUp ? "row" : "column"}
-          spacing={2}
-          justifyContent="space-between"
-          alignItems={isMdUp ? "center" : "flex-start"}
-        >
-          <Stack direction="row" spacing={1} alignItems="center">
-            <TerminalIcon fontSize="small" />
-            <Typography variant="h6">Terminal (safe commands)</Typography>
-          </Stack>
-
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-            <Select
-              size="small"
+  const renderTerminalTab = () => (
+    <Section
+      title="Lệnh kiểm tra"
+      desc="Chỉ gồm các lệnh đọc thông tin đã được duyệt sẵn, không thay đổi gì trên máy chủ."
+    >
+      <div className="gs-gap">
+        {commandsError ? (
+          <LoadError error={commandsError} what="danh sách lệnh" onRetry={refetchCommands} />
+        ) : null}
+        {commandsLoading ? <Loading /> : null}
+        {safeCommands?.length ? (
+          <div className="kit-row">
+            <Pick
+              label="Xem"
               value={selectedCmdKey}
-              onChange={(e) => setSelectedCmdKey(e.target.value)}
-              disabled={commandsLoading || !safeCommands}
-              sx={{ minWidth: 260 }}
-            >
-              {safeCommands?.map((cmd) => (
-                <MenuItem key={cmd.key} value={cmd.key}>
-                  {cmd.label}
-                </MenuItem>
-              ))}
-            </Select>
-
+              onChange={setSelectedCmdKey}
+              options={safeCommands.map((c) => ({
+                value: c.key,
+                label: COMMAND_LABEL[c.key] || c.label,
+              }))}
+            />
             <Button
               variant="contained"
-              size="small"
-              onClick={handleRunCommand}
+              onClick={runSafeCommand}
               disabled={!selectedCmdKey || execLoading}
             >
-              {execLoading ? "Running..." : "Run"}
+              {execLoading ? "Đang chạy…" : "Chạy lệnh"}
             </Button>
-            <IconButton
-              size="small"
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={handleCopyOutput}
+              disabled={!terminalOutput}
+            >
+              Chép kết quả
+            </Button>
+            <Button
+              color="inherit"
+              disabled={!terminalOutput && !terminalError}
               onClick={() => {
                 setTerminalOutput("");
                 setTerminalError("");
               }}
             >
-              <RefreshIcon fontSize="small" />
-            </IconButton>
-            <Tooltip title="Copy output">
-              <span>
-                <IconButton size="small" onClick={handleCopyOutput} disabled={!terminalOutput}>
-                  <ContentCopyIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={terminalAutoRun}
-                  onChange={(e) => setTerminalAutoRun(e.target.checked)}
-                />
-              }
-              label="Auto run"
-            />
-            <TextField
-              size="small"
-              label="Interval (s)"
-              type="number"
-              value={terminalIntervalSec}
-              onChange={(e) =>
-                setTerminalIntervalSec(Math.max(5, Math.min(3600, Number(e.target.value) || 30)))
-              }
-              sx={{ width: 130 }}
-              disabled={!terminalAutoRun}
-            />
-          </Stack>
-        </Stack>
-
-        {terminalError && (
-          <Typography variant="body2" color="error" sx={{ whiteSpace: "pre-wrap" }}>
-            {terminalError}
-          </Typography>
-        )}
-
-        <Box
-          component="pre"
-          sx={{
-            p: 2,
-            bgcolor: "background.default",
-            borderRadius: 1,
-            minHeight: 280,
-            maxHeight: 550,
-            overflow: "auto",
-            fontSize: 13,
-            fontFamily: "Roboto Mono, monospace",
-          }}
-        >
-          {execLoading && !terminalOutput ? "Running..." : terminalOutput || "No output yet."}
-        </Box>
-      </Stack>
-    );
-  };
-
-  // ====== MAIN RENDER ======
+              Xoá kết quả
+            </Button>
+          </div>
+        ) : null}
+        <SwitchRow
+          label="Tự chạy lặp lại"
+          hint={`Chạy lại lệnh đang chọn mỗi ${terminalIntervalSec} giây.`}
+          checked={terminalAutoRun}
+          onChange={setTerminalAutoRun}
+        />
+        {terminalAutoRun ? (
+          <TextField
+            size="small"
+            label="Cách nhau (giây)"
+            type="number"
+            value={terminalIntervalSec}
+            onChange={(e) =>
+              setTerminalIntervalSec(Math.max(5, Math.min(3600, Number(e.target.value) || 30)))
+            }
+            helperText="Từ 5 đến 3600 giây."
+          />
+        ) : null}
+        {terminalError ? <Alert severity="error">{terminalError}</Alert> : null}
+        <pre className="gs-pre sy-out" data-nowrap="">
+          {execLoading && !terminalOutput
+            ? "Đang chạy…"
+            : terminalOutput || "Chưa có kết quả. Chọn thông tin cần xem rồi bấm Chạy lệnh."}
+        </pre>
+      </div>
+    </Section>
+  );
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box>
-        <Stack direction="row" spacing={1} alignItems="center" mb={2}>
-          <AssessmentIcon />
-          <Typography variant="h5" fontWeight={600}>
-            Server Monitor
-          </Typography>
-        </Stack>
-
-        <Tabs
-          value={tab}
-          onChange={handleChangeTab}
-          variant="scrollable"
-          scrollButtons="auto"
-          sx={{ mb: 2 }}
-        >
-          <Tab
-            label="Overview"
-            value="overview"
-            icon={<AssessmentIcon fontSize="small" />}
-            iconPosition="start"
-          />
-          <Tab
-            label="Processes & Services"
-            value="processes"
-            icon={<MemoryIcon fontSize="small" />}
-            iconPosition="start"
-          />
-          <Tab
-            label="Network"
-            value="network"
-            icon={<RouterIcon fontSize="small" />}
-            iconPosition="start"
-          />
-          <Tab
-            label="Ports"
-            value="ports"
-            icon={<LanIcon fontSize="small" />}
-            iconPosition="start"
-          />
-          <Tab
-            label="Logs"
-            value="logs"
-            icon={<DescriptionIcon fontSize="small" />}
-            iconPosition="start"
-          />
-          <Tab
-            label="Terminal"
-            value="terminal"
-            icon={<TerminalIcon fontSize="small" />}
-            iconPosition="start"
-          />
-        </Tabs>
-
-        <Box>
-          {tab === "overview" && renderOverviewTab()}
-          {tab === "processes" && renderProcessesTab()}
-          {tab === "network" && renderNetworkTab()}
-          {tab === "ports" && renderPortsTab()}
-          {tab === "logs" && renderLogsTab()}
-          {tab === "terminal" && renderTerminalTab()}
-        </Box>
-
-        <Snackbar
-          open={snackbar.open}
-          autoHideDuration={4000}
-          onClose={handleCloseSnackbar}
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        >
-          <Alert
-            onClose={handleCloseSnackbar}
-            severity={snackbar.severity}
-            variant="filled"
-            sx={{ width: "100%" }}
+      <PageTop
+        desc="Bộ xử lý, bộ nhớ, ổ đĩa và các dịch vụ của máy chủ PickleTour."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            onClick={() => reload[tab]()}
           >
-            {snackbar.message}
-          </Alert>
-        </Snackbar>
-      </Box>
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar
+          end={EVERY[tab] ? <LiveMark on>Tự cập nhật mỗi {EVERY[tab]} giây</LiveMark> : undefined}
+        >
+          <Segments label="Mục đang xem" value={tab} onChange={setTab} options={TABS} />
+        </FilterBar>
+        {tab === "overview" ? renderVerdict() : null}
+        {tab === "overview" ? renderOverviewTab() : null}
+        {tab === "processes" ? renderProcessesTab() : null}
+        {tab === "network" ? renderNetworkTab() : null}
+        {tab === "ports" ? renderPortsTab() : null}
+        {tab === "logs" ? renderLogsTab() : null}
+        {tab === "terminal" ? renderTerminalTab() : null}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
-};
-
-export default AdminSystemPage;
-
-MiniSparkline.propTypes = {
-  data: PropTypes.arrayOf(
-    PropTypes.oneOfType([
-      PropTypes.number,
-      PropTypes.shape({
-        value: PropTypes.number.isRequired,
-        ts: PropTypes.number,
-      }),
-    ])
-  ),
-  max: PropTypes.number,
-};
+}

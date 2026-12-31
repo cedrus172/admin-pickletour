@@ -1,236 +1,209 @@
-/* eslint-disable react/prop-types */
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+// src/layouts/venue/VenueListPage.jsx — Danh sách cụm sân
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
+import { Button } from "dreamspos/ui";
 import {
-  Grid,
-  Card,
-  TextField,
-  Select,
-  MenuItem,
-  FormControl,
-  InputLabel,
-  InputAdornment,
-  Chip,
-  Stack,
-  Pagination,
-  CircularProgress,
-} from "dreamspos/ui";
-import SearchIcon from "@mui/icons-material/Search";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import LockIcon from "@mui/icons-material/Lock";
-import LockOpenIcon from "@mui/icons-material/LockOpen";
-import EditIcon from "@mui/icons-material/Edit";
-
-import MDBox from "components/MDBox";
-import MDTypography from "components/MDTypography";
-import MDButton from "components/MDButton";
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  StatusTag,
+  Tag,
+  confirmDialog,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import DataTable from "examples/Tables/DataTable";
-
-import {
-  useListVenuesAdminQuery,
-  useSetVenueStatusMutation,
-} from "slices/venueAdminApiSlice";
+import { useListVenuesAdminQuery, useSetVenueStatusMutation } from "slices/venueAdminApiSlice";
+import { LoadError, LoadRows, Pager, errorText } from "../noidung/parts";
 import VenueEditDialog from "./VenueEditDialog";
+import { LOCK_TEXT, VENUE_STATUS, optionsOf } from "./venueLabels";
 
-const fmtVND = (n) => `${(Number(n) || 0).toLocaleString("vi-VN")}đ`;
-const STATUS = {
-  active: { label: "Đang mở", color: "success" },
-  pending: { label: "Chờ duyệt", color: "warning" },
-  suspended: { label: "Tạm khoá", color: "error" },
-};
+const LIMIT = 20;
+const COLUMNS = "minmax(0, 2fr) minmax(0, 1.3fr) 80px 130px 160px";
 
 export default function VenueListPage() {
-  const navigate = useNavigate();
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(1);
+  const [text, setText] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [applied, setApplied] = useState("");
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState(null);
-  const limit = 20;
 
-  const { data, isFetching } = useListVenuesAdminQuery(
-    { page: page + 1, limit, keyword: applied, status },
-    { refetchOnMountOrArgChange: true },
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setKeyword(text.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [text]);
+
+  const { data, error, isFetching, refetch } = useListVenuesAdminQuery(
+    { page, limit: LIMIT, keyword, status },
+    { refetchOnMountOrArgChange: true }
   );
-  const [setVenueStatus] = useSetVenueStatusMutation();
+  const [setVenueStatus, { isLoading: saving }] = useSetVenueStatusMutation();
 
   const items = data?.items || [];
-  const total = data?.total || 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-
-  const doSearch = () => {
-    setApplied(keyword.trim());
-    setPage(0);
+  const filtering = Boolean(text || status);
+  const clear = () => {
+    setText("");
+    setKeyword("");
+    setStatus("");
+    setPage(1);
   };
 
-  const toggleLock = async (v) => {
-    const lock = v.status !== "suspended" && v.isActive !== false;
+  const change = async (v, lock) => {
+    if (lock) {
+      const ok = await confirmDialog({
+        title: `Tạm khoá ${v.name}?`,
+        text: LOCK_TEXT,
+        confirm: "Tạm khoá",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     try {
       await setVenueStatus({
         id: v._id,
         status: lock ? "suspended" : "active",
         isActive: !lock,
       }).unwrap();
-      toast.success(lock ? "Đã khoá cụm sân" : "Đã mở lại cụm sân");
+      toast.success(lock ? `Đã tạm khoá ${v.name}` : `${v.name} đang mở cho khách đặt`);
     } catch (e) {
-      toast.error(e?.data?.message || "Thao tác thất bại");
+      toast.error(errorText(e, "Chưa đổi được trạng thái"));
     }
   };
 
-  const columns = [
-    { Header: "Tên cụm sân", accessor: "name", align: "left" },
-    { Header: "Chủ sân", accessor: "owner", align: "left" },
-    { Header: "Tỉnh/TP", accessor: "province", align: "left" },
-    { Header: "Số sân", accessor: "courts", align: "center" },
-    { Header: "Trạng thái", accessor: "status", align: "center" },
-    { Header: "Thao tác", accessor: "act", align: "center", width: "20%" },
-  ];
-
-  const rows = items.map((v) => {
-    const st = STATUS[v.status] || STATUS.active;
-    const locked = v.status === "suspended" || v.isActive === false;
-    return {
-      name: (
-        <MDBox>
-          <MDTypography variant="button" fontWeight="medium" display="block">
-            {v.name}
-          </MDTypography>
-          <MDTypography variant="caption" color="text">
-            {v.address || "—"}
-          </MDTypography>
-        </MDBox>
-      ),
-      owner: (
-        <MDBox>
-          <MDTypography variant="button" display="block">
-            {v.owner?.name || "—"}
-          </MDTypography>
-          <MDTypography variant="caption" color="text">
-            {v.owner?.phone || v.owner?.email || ""}
-          </MDTypography>
-        </MDBox>
-      ),
-      province: <MDTypography variant="button">{v.province || "—"}</MDTypography>,
-      courts: <MDTypography variant="button">{v.courtCount || 0}</MDTypography>,
-      status: <Chip size="small" color={st.color} label={st.label} />,
-      act: (
-        <Stack direction="row" spacing={1} justifyContent="center">
-          <MDButton
-            size="small"
-            variant="outlined"
-            color="info"
-            iconOnly
-            onClick={() => navigate(`/admin/venues/${v._id}`)}
-          >
-            <VisibilityIcon />
-          </MDButton>
-          <MDButton
-            size="small"
-            variant="outlined"
-            color="warning"
-            iconOnly
-            title="Sửa cụm sân"
-            onClick={() => setEditing(v)}
-          >
-            <EditIcon />
-          </MDButton>
-          <MDButton
-            size="small"
-            variant="outlined"
-            color={locked ? "success" : "error"}
-            onClick={() => toggleLock(v)}
-          >
-            {locked ? <LockOpenIcon /> : <LockIcon />}
-            &nbsp;{locked ? "Mở" : "Khoá"}
-          </MDButton>
-        </Stack>
-      ),
-    };
-  });
+  let body;
+  if (error && !data) {
+    body = <LoadError what="danh sách cụm sân" error={error} onRetry={refetch} />;
+  } else if (!data) body = <LoadRows />;
+  else if (!items.length) {
+    body = (
+      <Empty
+        icon="stadium"
+        title={filtering ? "Không có cụm sân nào khớp" : "Chưa có cụm sân nào"}
+        text={
+          filtering
+            ? "Thử tìm bằng tên hoặc địa chỉ ngắn hơn."
+            : "Cụm sân do chủ sân tự tạo trên app sẽ hiện ở đây."
+        }
+        action={
+          filtering ? (
+            <Button variant="outlined" color="inherit" onClick={clear}>
+              Xoá lọc
+            </Button>
+          ) : null
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={isFetching}>
+          {items.map((v) => {
+            const locked = v.status === "suspended" || v.isActive === false;
+            const waiting = v.status === "pending";
+            const contact = v.owner?.phone || v.owner?.email;
+            return (
+              <li key={v._id} className="kit-item ct-row" style={{ "--ct": COLUMNS }}>
+                <div>
+                  <Link className="kit-item-name" to={`/admin/venues/${v._id}`}>
+                    {v.name}
+                  </Link>
+                  <div className="kit-sub">
+                    {[v.address, v.province].filter(Boolean).join(", ") || "Chưa có địa chỉ"}
+                  </div>
+                </div>
+                <div>
+                  <div>{v.owner?.name || "Chưa rõ chủ sân"}</div>
+                  {contact ? <div className="kit-sub">{contact}</div> : null}
+                </div>
+                <div>{fmtNumber(v.courtCount || 0)} sân</div>
+                <div>
+                  {v.status === "active" && locked ? (
+                    <Tag tone="bad">Đang ẩn</Tag>
+                  ) : (
+                    <StatusTag map={VENUE_STATUS} value={v.status || "active"} />
+                  )}
+                </div>
+                <div className="ct-do">
+                  {locked || waiting ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={saving}
+                      onClick={() => change(v, false)}
+                    >
+                      {waiting ? "Duyệt" : "Mở lại"}
+                    </Button>
+                  ) : null}
+                  <MoreMenu
+                    items={[
+                      { label: "Xem chi tiết", icon: "visibility", to: `/admin/venues/${v._id}` },
+                      { label: "Sửa thông tin", icon: "edit", onClick: () => setEditing(v) },
+                      !locked && "-",
+                      !locked && {
+                        label: "Tạm khoá",
+                        icon: "lock",
+                        danger: true,
+                        disabled: saving,
+                        onClick: () => change(v, true),
+                      },
+                    ]}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <Pager
+          page={page}
+          pageSize={LIMIT}
+          shown={items.length}
+          total={data.total || 0}
+          unit="cụm sân"
+          onPage={setPage}
+        />
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox pt={3}>
-        <Card sx={{ p: 2, mb: 2 }}>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems="center">
-            <MDTypography variant="h5" fontWeight="medium" sx={{ flex: 1 }}>
-              Quản lý cụm sân
-            </MDTypography>
-            <FormControl size="small" sx={{ minWidth: 160 }}>
-              <InputLabel>Trạng thái</InputLabel>
-              <Select
-                label="Trạng thái"
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value);
-                  setPage(0);
-                }}
-              >
-                <MenuItem value="">Tất cả</MenuItem>
-                <MenuItem value="active">Đang mở</MenuItem>
-                <MenuItem value="pending">Chờ duyệt</MenuItem>
-                <MenuItem value="suspended">Tạm khoá</MenuItem>
-              </Select>
-            </FormControl>
-            <TextField
-              size="small"
-              placeholder="Tìm tên/địa chỉ…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && doSearch()}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon />
-                  </InputAdornment>
-                ),
-              }}
-            />
-            <MDButton variant="gradient" color="info" onClick={doSearch}>
-              Tìm
-            </MDButton>
-          </Stack>
-        </Card>
-
-        <Grid container spacing={3}>
-          <Grid item xs={12}>
-            <Card>
-              {isFetching ? (
-                <MDBox py={6} textAlign="center">
-                  <CircularProgress />
-                </MDBox>
-              ) : (
-                <>
-                  <DataTable
-                    table={{ columns, rows }}
-                    isSorted={false}
-                    entriesPerPage={false}
-                    showTotalEntries={false}
-                    noEndBorder
-                    canSearch={false}
-                  />
-                  <MDBox py={2} display="flex" justifyContent="space-between" alignItems="center" px={2}>
-                    <MDTypography variant="caption" color="text">
-                      Tổng {total} cụm sân
-                    </MDTypography>
-                    <Pagination
-                      page={page + 1}
-                      count={totalPages}
-                      color="info"
-                      onChange={(_, v) => setPage(v - 1)}
-                    />
-                  </MDBox>
-                </>
-              )}
-            </Card>
-          </Grid>
-        </Grid>
-      </MDBox>
+      <PageTop desc="Các cụm sân nhận đặt sân trên PickleTour. Duyệt sân mới, sửa thông tin hoặc tạm khoá." />
+      <div className="kit-stack">
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox
+            label="Tìm cụm sân"
+            placeholder="Tìm theo tên hoặc địa chỉ"
+            value={text}
+            onChange={setText}
+            onEnter={() => {
+              setKeyword(text.trim());
+              setPage(1);
+            }}
+          />
+          <Pick
+            label="Trạng thái"
+            value={status}
+            onChange={(v) => {
+              setStatus(v);
+              setPage(1);
+            }}
+            options={optionsOf(VENUE_STATUS)}
+          />
+        </FilterBar>
+        <Section flush className="ct-flat">
+          {body}
+        </Section>
+      </div>
       <VenueEditDialog venue={editing} onClose={() => setEditing(null)} />
       <Footer />
     </DashboardLayout>

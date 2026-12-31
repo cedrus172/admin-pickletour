@@ -1,0 +1,223 @@
+/* Trang bản ghi, xuất Drive, bình luận viên AI. Lớp bắt đầu bằng gh-. */
+.gh-wrap {
+  overflow-wrap: anywhere;
+}
+.gh-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.gh-name:hover {
+  color: var(--kit-pri);
+  text-decoration: underline;
+}
+.gh-name:focus-visible {
+  outline: 2px solid var(--dp-primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.gh-rec {
+  grid-template-columns: 20px minmax(200px, 1.5fr) 130px minmax(190px, 1.4fr) 120px 172px;
+}
+.gh-drv {
+  grid-template-columns: 20px minmax(190px, 1.4fr) minmax(170px, 1.1fr) minmax(150px, 1fr) 105px 180px;
+}
+.gh-exp {
+  grid-template-columns: minmax(200px, 1.4fr) minmax(190px, 1.2fr) minmax(170px, 1fr) 110px 190px;
+}
+.gh-ai {
+  grid-template-columns: minmax(200px, 1.5fr) minmax(200px, 1.4fr) 120px 200px;
+}
+.gh-row > * {
+  min-width: 0;
+}
+.gh-row[data-on] {
+  background: var(--dp-hover);
+}
+.gh-do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.gh-do .btn {
+  white-space: nowrap;
+}
+.gh-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--dp-primary);
+  cursor: pointer;
+}
+.gh-all {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--dp-line);
+  font-size: 13px;
+  color: var(--dp-sub);
+}
+.gh-all label {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  cursor: pointer;
+}
+.gh-all .kit-sub {
+  margin-left: auto;
+}
+.gh-bulk {
+  position: sticky;
+  top: 64px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 20px;
+  border: 1px solid var(--dp-primary);
+  border-radius: 8px;
+  background: var(--dp-card);
+}
+.gh-bulk .gs-bar {
+  flex: 1 1 100%;
+}
+.gh-prog {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.gh-segs {
+  margin: 0;
+  padding: 0;
+}
+.gh-segs > li {
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--dp-line);
+  overflow-wrap: anywhere;
+}
+.gh-segs > li:first-child {
+  border-top: 0;
+}
+.gh-store {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+.gh-store > div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.gh-form {
+  display: grid;
+  gap: 14px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  align-items: start;
+}
+@media (max-width: 1240px) {
+  .gh-rec,
+  .gh-drv {
+    grid-template-columns: 20px minmax(0, 1.5fr) minmax(0, 1fr) 172px;
+  }
+  .gh-rec > :nth-child(4),
+  .gh-drv > :nth-child(4) {
+    grid-column: 2 / 4;
+  }
+  .gh-rec > :nth-child(5),
+  .gh-drv > :nth-child(5) {
+    grid-column: 4;
+    grid-row: 2;
+    text-align: right;
+  }
+  .gh-rec > :nth-child(6),
+  .gh-drv > :nth-child(6) {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .gh-exp,
+  .gh-ai {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .gh-exp .gh-do,
+  .gh-ai .gh-do {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 640px) {
+  .gh-rec,
+  .gh-drv {
+    grid-template-columns: 20px minmax(0, 1fr);
+    align-items: start;
+  }
+  .gh-rec > *,
+  .gh-drv > * {
+    grid-column: 2 !important;
+    grid-row: auto !important;
+  }
+  .gh-rec > :first-child,
+  .gh-drv > :first-child {
+    grid-column: 1 !important;
+    margin-top: 3px;
+  }
+  .gh-rec .gh-do,
+  .gh-drv .gh-do {
+    justify-content: flex-start;
+  }
+  .gh-rec > :nth-child(5),
+  .gh-drv > :nth-child(5) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    text-align: left;
+  }
+  .gh-exp,
+  .gh-ai {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gh-all {
+    padding: 10px 16px;
+    flex-wrap: wrap;
+  }
+  .gh-bulk {
+    top: 56px;
+    padding: 10px 16px;
+  }
+}
+.gh-tour {
+  width: 230px;
+  max-width: 100%;
+}
+.kit-stack[hidden] {
+  display: none;
+}
+.gh-more {
+  min-height: 4px;
+}
+.gh-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  border: 1px solid var(--dp-line);
+  border-radius: 8px;
+  background: var(--dp-card);
+}

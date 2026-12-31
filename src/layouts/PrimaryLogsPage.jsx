@@ -1,29 +1,26 @@
-import { useMemo, useState } from "react";
+// Nhật ký các lượt gọi vào máy chủ, lưu ở cơ sở dữ liệu chính
+/* eslint-disable react/prop-types */
+import { useEffect, useMemo, useState } from "react";
+
+import { Alert, Button, Pagination, TextField } from "dreamspos/ui";
 import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Chip,
-  LinearProgress,
-  MenuItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TablePagination,
-  TableRow,
-  TextField,
-  Tooltip,
-  Typography,
-} from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Tag,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useGetPrimaryLogsQuery } from "slices/observerAdminApiSlice";
+import { Lb, LoadError, Loading, errText } from "./settings/parts";
 
 const DEFAULT_FILTERS = {
   q: "",
@@ -36,357 +33,334 @@ const DEFAULT_FILTERS = {
   since: "",
   until: "",
 };
+const TYPED = ["q", "category", "method", "routingMode", "userId"];
 
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
+const LEVEL = {
+  info: { label: "Bình thường", tone: "default" },
+  warn: { label: "Cảnh báo", tone: "warn" },
+  error: { label: "Lỗi", tone: "bad" },
+};
+const MODE = {
+  primary: "Ghi máy chính",
+  observer: "Chỉ ghi máy theo dõi",
+  hybrid: "Ghi cả hai máy",
+  observer_burst: "Quá tải, chuyển máy theo dõi",
+  observer_fallback: "Máy chính tắt, chuyển máy theo dõi",
+  observer_nightly_sync: "Đưa về máy chính ban đêm",
+};
+const REASON = {
+  normal: "Tải bình thường",
+  manual_primary: "Cài đặt chọn máy chính",
+  manual_observer: "Cài đặt chọn máy theo dõi",
+  manual_hybrid: "Cài đặt chọn cả hai máy",
+  burst_cooldown: "Vừa qua đợt quá tải",
+  primary_disabled: "Máy chính đang tắt ghi",
+};
+
+function statusTone(code) {
+  const n = Number(code);
+  if (!Number.isFinite(n)) return "default";
+  if (n >= 500) return "bad";
+  if (n >= 400) return "warn";
+  if (n >= 300) return "info";
+  return "good";
+}
+
+const timeOf = (value) => {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return "Chưa rõ";
   return new Intl.DateTimeFormat("vi-VN", {
     dateStyle: "short",
     timeStyle: "medium",
     timeZone: "Asia/Ho_Chi_Minh",
-  }).format(date);
-}
-
-function formatMs(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return `${new Intl.NumberFormat("vi-VN").format(numeric)} ms`;
-}
-
-function levelColor(level) {
-  if (level === "error") return "error";
-  if (level === "warn") return "warning";
-  return "info";
-}
-
-function statusColor(statusCode) {
-  const numeric = Number(statusCode);
-  if (!Number.isFinite(numeric)) return "default";
-  if (numeric >= 500) return "error";
-  if (numeric >= 400) return "warning";
-  if (numeric >= 300) return "info";
-  return "success";
-}
-
-const TABLE_CELL_SX = {
-  py: 1.2,
-  whiteSpace: "normal",
-  wordBreak: "break-word",
-  verticalAlign: "top",
+  }).format(d);
 };
 
-const TABLE_HEAD_SX = {
-  display: "table-header-group",
-  "& .MuiTableRow-root": {
-    display: "table-row",
-  },
-  "& .MuiTableCell-root": {
-    bgcolor: "var(--dp-soft)",
-    fontWeight: 800,
-    lineHeight: 1.35,
-    whiteSpace: "nowrap",
-    wordBreak: "normal",
-  },
+const msOf = (value) => {
+  const n = Number(value);
+  if (value == null || !Number.isFinite(n)) return "Chưa rõ";
+  return n >= 1000
+    ? `${(n / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} giây`
+    : `${n.toLocaleString("vi-VN")} ms`;
 };
 
-const TABLE_CELL_ELLIPSIS_SX = {
-  width: "100%",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-};
+const resolveUserId = (payload) =>
+  payload?.userId ||
+  payload?.user?.id ||
+  payload?.user?._id ||
+  payload?.actor?.id ||
+  payload?.actor?.userId ||
+  payload?.actorId ||
+  "";
 
-function resolveUserId(payload) {
+function LogRow({ row }) {
+  const [open, setOpen] = useState(false);
+  const userId = resolveUserId(row.payload);
+  const mode = row.routingMode || row.payload?.smartLogMode || "";
+  const reason = row.payload?.smartLogReason || "";
+  const level = LEVEL[row.level] || { label: row.level || "Chưa rõ" };
   return (
-    payload?.userId ||
-    payload?.user?.id ||
-    payload?.user?._id ||
-    payload?.actor?.id ||
-    payload?.actor?.userId ||
-    payload?.actorId ||
-    "-"
+    <>
+      <tr>
+        <td className="ht-nowrap kit-num">{timeOf(row.occurredAt)}</td>
+        <td className="ht-path">
+          <span className="ht-two">
+            <strong className="ht-mono">
+              {row.method} {row.path || row.url || "Không có đường dẫn"}
+            </strong>
+            <small>{userId ? `Người dùng ${userId}` : "Khách chưa đăng nhập"}</small>
+          </span>
+        </td>
+        <td>
+          <span className="kit-row">
+            <Tag tone={statusTone(row.statusCode)}>{row.statusCode ?? "Không có mã"}</Tag>
+            {row.level && row.level !== "info" ? <Tag tone={level.tone}>{level.label}</Tag> : null}
+          </span>
+        </td>
+        <td className="ht-nowrap kit-num">
+          <Lb>Xử lý mất</Lb>
+          {msOf(row.durationMs)}
+        </td>
+        <td>
+          <Lb>Nơi ghi</Lb>
+          {row.archivedFromObserver ? "Chuyển từ máy theo dõi" : "Máy chính"}</td>
+        <td className="kit-end">
+          <button
+            type="button"
+            className="kit-link"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? "Thu gọn" : "Chi tiết"}
+          </button>
+        </td>
+      </tr>
+      {open ? (
+        <tr className="ht-more">
+          <td colSpan={6}>
+            <Facts
+              rows={[
+                ["Mức độ", level.label],
+                ["Cách ghi", MODE[mode] || mode || "Chưa rõ"],
+                ["Lý do", REASON[reason] || reason || "Không có"],
+                ["Nguồn", row.source || "Không có"],
+                ["Loại nhật ký", row.category || "Không có"],
+                ["Địa chỉ IP", row.ip || "Không có"],
+              ]}
+            />
+            <p className="ht-mono ht-sect">{row.url || row.path}</p>
+            {row.requestId ? <p className="kit-sub">Mã yêu cầu: {row.requestId}</p> : null}
+            {row.payload ? (
+              <Fold title="Dữ liệu gốc">
+                <pre className="ht-code">{JSON.stringify(row.payload, null, 2)}</pre>
+              </Fold>
+            ) : null}
+          </td>
+        </tr>
+      ) : null}
+    </>
   );
 }
 
 export default function PrimaryLogsPage() {
+  const [draft, setDraft] = useState(DEFAULT_FILTERS);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [page, setPage] = useState(0);
   const [limit, setLimit] = useState(100);
 
-  const queryArgs = useMemo(
-    () => ({
-      ...filters,
-      page: page + 1,
-      limit,
-    }),
-    [filters, page, limit]
-  );
+  // Ô gõ chữ đợi ngừng gõ rồi mới tải, ô chọn thì tải ngay
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setFilters((prev) => {
+        if (Object.keys(draft).every((k) => prev[k] === draft[k])) return prev;
+        setPage(0);
+        return draft;
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [draft]);
+  const change = (field, value) => {
+    setDraft((prev) => ({ ...prev, [field]: value }));
+    if (!TYPED.includes(field)) {
+      setFilters((prev) => ({ ...prev, [field]: value }));
+      setPage(0);
+    }
+  };
 
-  const { data, error, isLoading, isFetching, refetch } =
-    useGetPrimaryLogsQuery(queryArgs);
-
+  const queryArgs = useMemo(() => ({ ...filters, page: page + 1, limit }), [filters, page, limit]);
+  const { data, error, isLoading, isFetching, refetch } = useGetPrimaryLogsQuery(queryArgs);
   const rows = data?.items || [];
+  const total = Number(data?.total || 0);
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const filtering = Object.keys(DEFAULT_FILTERS).some((k) => draft[k] !== DEFAULT_FILTERS[k]);
+  const deep = ["userId", "category", "method", "routingMode"].some((k) => draft[k]);
 
-  const handleFilterChange = (field) => (event) => {
-    setFilters((prev) => ({ ...prev, [field]: event.target.value }));
-    setPage(0);
-  };
-
-  const resetFilters = () => {
-    setFilters(DEFAULT_FILTERS);
-    setPage(0);
-  };
+  const input = (field, label, extra) => (
+    <TextField
+      fullWidth
+      label={label}
+      value={draft[field]}
+      onChange={(e) => change(field, e.target.value)}
+      {...extra}
+    />
+  );
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: { xs: 2, md: 3 } }}>
-        <Stack spacing={2}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="flex-start">
-            <Box sx={{ flex: 1 }}>
-              <Typography variant="h4" fontWeight={700}>
-                Nhật ký hệ thống
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Tra cứu log đã lưu trong DB chính. Log đã được sync sang Observer sẽ quay lại đây sau khi
-                đóng băng đêm.
-              </Typography>
-            </Box>
-            <Button
-              variant="outlined"
-              startIcon={<RefreshIcon />}
-              onClick={() => refetch()}
-              disabled={isFetching}
-            >
-              Tải lại
-            </Button>
-          </Stack>
-
-          <Card variant="outlined">
-            <CardContent>
-              <Stack spacing={2}>
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    label="Tìm path, requestId, lý do"
-                    value={filters.q}
-                    onChange={handleFilterChange("q")}
-                    fullWidth
-                  />
-                  <TextField
-                    select
-                    label="Mức độ"
-                    value={filters.level}
-                    onChange={handleFilterChange("level")}
-                    sx={{ minWidth: 150 }}
-                  >
-                    <MenuItem value="">Tất cả</MenuItem>
-                    <MenuItem value="info">info</MenuItem>
-                    <MenuItem value="warn">warn</MenuItem>
-                    <MenuItem value="error">error</MenuItem>
-                  </TextField>
-                  <TextField
-                    select
-                    label="Nguồn lưu"
-                    value={filters.archivedFromObserver}
-                    onChange={handleFilterChange("archivedFromObserver")}
-                    sx={{ minWidth: 220 }}
-                  >
-                    <MenuItem value="all">Tất cả</MenuItem>
-                    <MenuItem value="false">DB chính trực tiếp</MenuItem>
-                    <MenuItem value="true">Sync từ Observer</MenuItem>
-                  </TextField>
-                  <TextField
-                    label="User ID"
-                    value={filters.userId}
-                    onChange={handleFilterChange("userId")}
-                    sx={{ minWidth: 250 }}
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    label="Category"
-                    value={filters.category}
-                    onChange={handleFilterChange("category")}
-                    fullWidth
-                  />
-                  <TextField
-                    label="Method"
-                    value={filters.method}
-                    onChange={handleFilterChange("method")}
-                    sx={{ minWidth: 140 }}
-                  />
-                  <TextField
-                    label="Routing mode"
-                    value={filters.routingMode}
-                    onChange={handleFilterChange("routingMode")}
-                    fullWidth
-                  />
-                </Stack>
-
-                <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                  <TextField
-                    label="Từ"
-                    type="datetime-local"
-                    value={filters.since}
-                    onChange={handleFilterChange("since")}
-                    InputLabelProps={{ shrink: true }}
-                    fullWidth
-                  />
-                  <TextField
-                    label="Đến"
-                    type="datetime-local"
-                    value={filters.until}
-                    onChange={handleFilterChange("until")}
-                    InputLabelProps={{ shrink: true }}
-                    fullWidth
-                  />
-                  <Button variant="text" onClick={resetFilters}>
-                    Xóa lọc
-                  </Button>
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-
-          {isFetching ? <LinearProgress sx={{ borderRadius: 999 }} /> : null}
-
-          {error ? (
-            <Alert severity="error">
-              {error?.data?.message || "Không thể tải nhật ký hệ thống."}
-            </Alert>
-          ) : null}
-
-          <Card variant="outlined">
-            <TableContainer
-              sx={{ maxHeight: "68vh", overflowX: "auto", "& .MuiTableCell-root": TABLE_CELL_SX }}
-            >
-              <Table stickyHeader size="small" sx={{ minWidth: 1280, tableLayout: "fixed" }}>
-                <TableHead sx={TABLE_HEAD_SX}>
-                  <TableRow>
-                    <TableCell sx={{ width: 170 }}>Thời gian</TableCell>
-                    <TableCell sx={{ width: 100 }}>Level</TableCell>
-                    <TableCell sx={{ width: 170 }}>User ID</TableCell>
-                    <TableCell sx={{ width: 320 }}>Route</TableCell>
-                    <TableCell sx={{ width: 100 }}>Status</TableCell>
-                    <TableCell sx={{ width: 120 }}>Duration</TableCell>
-                    <TableCell sx={{ width: 180 }}>Routing</TableCell>
-                    <TableCell sx={{ width: 140 }}>Nguồn lưu</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rows.map((row) => (
-                    <TableRow key={row.id} hover>
-                      <TableCell>
-                        <Typography variant="body2" fontWeight={700}>
-                          {formatDateTime(row.occurredAt)}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {row.source || "-"}
-                        </Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Chip size="small" label={row.level || "-"} color={levelColor(row.level)} />
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 0 }}>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            ...TABLE_CELL_ELLIPSIS_SX,
-                            fontFamily: "monospace",
-                            fontSize: "0.8rem",
-                          }}
-                        >
-                          {resolveUserId(row.payload)}
-                        </Typography>
-                      </TableCell>
-                      <TableCell sx={{ maxWidth: 0 }}>
-                        <Typography variant="body2" fontWeight={700} sx={TABLE_CELL_ELLIPSIS_SX}>
-                          {row.method || "-"} {row.path || "-"}
-                        </Typography>
-                        <Tooltip title={row.url || ""}>
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={{ ...TABLE_CELL_ELLIPSIS_SX, display: "block" }}
-                          >
-                            {row.url || row.requestId || "-"}
-                          </Typography>
-                        </Tooltip>
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={row.statusCode ?? "-"}
-                          color={statusColor(row.statusCode)}
-                        />
-                      </TableCell>
-                      <TableCell>{formatMs(row.durationMs)}</TableCell>
-                      <TableCell>
-                        <Typography variant="body2" fontWeight={700}>
-                          {row.routingMode || row.payload?.smartLogMode || "-"}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {row.payload?.smartLogReason || "-"}
-                        </Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={row.archivedFromObserver ? "Sync từ Observer" : "DB chính"}
-                          color={row.archivedFromObserver ? "warning" : "success"}
-                        />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {!isLoading && rows.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={8}>
-                        <Typography align="center" color="text.secondary" sx={{ py: 4 }}>
-                          Không có log phù hợp.
-                        </Typography>
-                      </TableCell>
-                    </TableRow>
-                  ) : null}
-                </TableBody>
-              </Table>
-            </TableContainer>
-            <TablePagination
-              component="div"
-              count={Number(data?.total || 0)}
-              page={page}
-              onPageChange={(_, nextPage) => setPage(nextPage)}
-              rowsPerPage={limit}
-              onRowsPerPageChange={(event) => {
-                setLimit(Number(event.target.value));
-                setPage(0);
-              }}
-              rowsPerPageOptions={[50, 100, 200, 300]}
-              labelRowsPerPage="Số dòng"
-              sx={{
-                borderTop: "1px solid",
-                borderColor: "divider",
-                "& .MuiTablePagination-toolbar": {
-                  justifyContent: "flex-start",
-                  gap: 2,
-                  px: 2,
-                  flexWrap: "wrap",
-                },
-                "& .MuiTablePagination-spacer": {
-                  display: "none",
-                },
-                "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": {
-                  m: 0,
-                },
-                "& .MuiTablePagination-actions": {
-                  ml: 0,
-                },
-              }}
+      <PageTop
+        desc="Từng lượt web và app gọi vào máy chủ, dùng để tìm nguyên nhân lỗi. Phần gửi sang máy theo dõi lúc quá tải được đưa về đây ban đêm."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => refetch()}
+            disabled={isFetching}
+          >
+            {isFetching ? "Đang tải…" : "Tải lại"}
+          </Button>
+        }
+      />
+      <div className="kit-stack ht">
+        <Segments
+          label="Mức độ"
+          value={draft.level}
+          onChange={(v) => change("level", v)}
+          options={[
+            { value: "", label: "Tất cả" },
+            { value: "error", label: "Lỗi" },
+            { value: "warn", label: "Cảnh báo" },
+            { value: "info", label: "Bình thường" },
+          ]}
+        />
+        <FilterBar
+          onClear={
+            filtering
+              ? () => {
+                  setDraft(DEFAULT_FILTERS);
+                  setFilters(DEFAULT_FILTERS);
+                  setPage(0);
+                }
+              : null
+          }
+        >
+          <SearchBox
+            value={draft.q}
+            onChange={(v) => change("q", v)}
+            placeholder="Đường dẫn, mã yêu cầu, lý do"
+          />
+          <Pick
+            label="Nơi ghi"
+            value={draft.archivedFromObserver}
+            onChange={(v) => change("archivedFromObserver", v)}
+            options={[
+              { value: "all", label: "Tất cả" },
+              { value: "false", label: "Máy chính" },
+              { value: "true", label: "Chuyển từ máy theo dõi" },
+            ]}
+          />
+          <label className="ht-when" htmlFor="pl-since">
+            Từ
+            <input
+              id="pl-since"
+              type="datetime-local"
+              value={draft.since}
+              onChange={(e) => change("since", e.target.value)}
             />
-          </Card>
-        </Stack>
-      </Box>
+          </label>
+          <label className="ht-when" htmlFor="pl-until">
+            Đến
+            <input
+              id="pl-until"
+              type="datetime-local"
+              value={draft.until}
+              onChange={(e) => change("until", e.target.value)}
+            />
+          </label>
+        </FilterBar>
+        <Section>
+          <Fold title="Lọc thêm" open={deep}>
+            <div className="ht-form">
+              {input("userId", "Mã người dùng", { helperText: "Phải nhập đủ mã." })}
+              {input("method", "Kiểu gọi", { placeholder: "GET, POST, PUT, DELETE" })}
+              {input("category", "Loại nhật ký", { placeholder: "http_access" })}
+              {input("routingMode", "Mã cách ghi", {
+                placeholder: "primary",
+                helperText: `Dùng một trong: ${Object.keys(MODE).join(", ")}.`,
+              })}
+            </div>
+          </Fold>
+        </Section>
+        {error && data ? <Alert severity="error">Chưa tải được trang mới. {errText(error)}</Alert> : null}
+        <Section flush>
+          {isLoading ? (
+            <div className="ht-bar">
+              <Loading rows={8} />
+            </div>
+          ) : error && !data ? (
+            <LoadError
+              title="Chưa tải được nhật ký"
+              error={error}
+              onRetry={refetch}
+              busy={isFetching}
+            />
+          ) : !rows.length ? (
+            <Empty
+              icon="receipt_long"
+              title={filtering ? "Không có dòng nào khớp" : "Chưa có nhật ký"}
+              text={
+                filtering
+                  ? "Nới khoảng thời gian hoặc bỏ bớt điều kiện."
+                  : "Bật Ghi vào máy chính ở Cài đặt hệ thống, mục Nhật ký máy chủ."
+              }
+            />
+          ) : (
+            <table className="kit-table ht-cards" aria-busy={isFetching}>
+              <thead>
+                <tr>
+                  <th>Thời gian</th>
+                  <th>Lượt gọi</th>
+                  <th>Kết quả</th>
+                  <th>Xử lý mất</th>
+                  <th>Nơi ghi</th>
+                  <th aria-label="Thao tác" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <LogRow key={row.id} row={row} />
+                ))}
+              </tbody>
+            </table>
+          )}
+          {total > 0 ? (
+            <div className="kit-pager">
+              <span>
+                {fmtNumber(page * limit + 1)} đến {fmtNumber(Math.min(total, (page + 1) * limit))}{" "}
+                trong {fmtNumber(total)} dòng
+              </span>
+              <span className="kit-row">
+                <Pick
+                  label="Mỗi trang"
+                  value={limit}
+                  onChange={(v) => {
+                    setLimit(v);
+                    setPage(0);
+                  }}
+                  options={[100, 50, 200, 300].map((n) => ({ value: n, label: `${n} dòng` }))}
+                />
+                <Pagination
+                  count={pages}
+                  page={page + 1}
+                  onChange={(_, p) => setPage(p - 1)}
+                  size="small"
+                />
+              </span>
+            </div>
+          ) : null}
+        </Section>
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

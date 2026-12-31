@@ -1,38 +1,36 @@
+// An toàn tài khoản: tài khoản nào đăng nhập khác thường, vì sao, và nên làm gì.
 /* eslint-disable react/prop-types */
 import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   CircularProgress,
-  Divider,
-  FormControlLabel,
-  Grid,
   LinearProgress,
   MenuItem,
-  Paper,
-  Select,
-  Stack,
-  Switch,
-  Tab,
-  Tabs,
   TextField,
-  Typography,
 } from "dreamspos/ui";
-import AccountTreeIcon from "@mui/icons-material/AccountTree";
-import PsychologyIcon from "@mui/icons-material/Psychology";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import SecurityIcon from "@mui/icons-material/Security";
-import TimelineIcon from "@mui/icons-material/Timeline";
-import TravelExploreIcon from "@mui/icons-material/TravelExplore";
+import {
+  Empty,
+  Facts,
+  Fold,
+  PageTop,
+  Pick,
+  Section,
+  Segments,
+  Stats,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
+import { LoadError, Person, RowsLoading, errorText } from "layouts/user/ndShared";
 import { useVerifyQuery } from "slices/authApiSlice";
 import {
   useExplainIdentitySecurityUserMutation,
@@ -43,761 +41,582 @@ import {
 } from "slices/identitySecurityApiSlice";
 import { isStrictSuperAdminUser } from "utils/authz";
 
-const ruleLabels = {
-  newIp: "IP mới",
-  newDevice: "Thiết bị mới",
-  failureBurst: "Nhiều lần thất bại",
-  failedThenSuccess: "Thất bại rồi đăng nhập thành công",
-  offHour: "Khung giờ bất thường",
-  sharedAccounts: "Nhiều tài khoản chung tín hiệu",
-  deviceChanges: "Đổi thiết bị nhiều lần",
+/* ---------- Chữ máy chủ trả về bằng tiếng Anh, đổi sang tiếng Việt ---------- */
+const LEVEL = {
+  high_risk: { label: "Rủi ro cao", tone: "bad" },
+  watch: { label: "Cần để ý", tone: "warn" },
+  normal: { label: "Bình thường", tone: "default" },
+  high_trust: { label: "Rất tin cậy", tone: "good" },
+};
+const levelOf = (level) => LEVEL[level] || { label: "Chưa rõ", tone: "default" };
+
+const ACTION = {
+  allow: "Không cần làm gì",
+  monitor: "Theo dõi thêm",
+  challenge: "Yêu cầu xác minh lại",
+  cooldown: "Tạm ngưng một lúc",
+  lock: "Khoá tài khoản",
+};
+const TEXT = {
+  "New IP for this account": "Đăng nhập từ địa chỉ IP chưa từng dùng",
+  "New device fingerprint": "Đăng nhập bằng thiết bị chưa từng dùng",
+  "Failure burst": "Sai mật khẩu nhiều lần liên tiếp",
+  "Failed attempts before success": "Sai vài lần rồi mới đăng nhập được",
+  "Unusual login hour": "Đăng nhập vào giờ khác thường ngày",
+  "Mature account age": "Tài khoản dùng đã lâu",
+  "Very new account": "Tài khoản vừa tạo",
+  "Account is verified": "Tài khoản đã xác minh",
+  "KYC is verified": "Căn cước đã xác minh",
+  "Phone is verified": "Số điện thoại đã xác minh",
+  "Stable device baseline": "Dùng thiết bị quen thuộc",
+  "Several accounts share identity signals": "Nhiều tài khoản dùng chung IP hoặc thiết bị",
+  "Many device changes in recent sessions": "Đổi thiết bị nhiều lần gần đây",
+  "Account is disabled or deleted": "Tài khoản đã bị khoá hoặc xoá",
+  "Require re-authentication": "Yêu cầu đăng nhập lại",
+  "Ask the user to confirm recent activity": "Hỏi người dùng có phải họ vừa đăng nhập không",
+  "Review shared IP/device graph": "Xem các tài khoản dùng chung IP, thiết bị",
+  "Keep monitoring the next login": "Theo dõi lần đăng nhập tới",
+  "Use step-up verification for sensitive changes": "Xác minh thêm khi đổi thông tin quan trọng",
+  "Allow normal access": "Cho dùng bình thường",
+  "Keep baseline collection active": "Tiếp tục ghi nhận thói quen đăng nhập",
+};
+const viText = (s) => {
+  const raw = String(s || "");
+  const failed = raw.match(/^(\d+) failed auth events in 24h$/);
+  if (failed) return `Đăng nhập hỏng ${failed[1]} lần trong 24 giờ qua`;
+  return TEXT[raw] || raw;
+};
+const deviceText = (s) => {
+  const raw = String(s || "");
+  if (!raw || raw === "Unknown device") return "Không rõ thiết bị";
+  return raw
+    .replace("Unknown client", "Trình duyệt lạ")
+    .replace("Mobile app", "Ứng dụng")
+    .replace("Unknown OS", "máy không rõ")
+    .replace(" on ", " trên ");
+};
+const FLAG = {
+  missing_ip: "Không có địa chỉ IP",
+  missing_user_agent: "Không rõ thiết bị",
+};
+const NODE = {
+  user: "Tài khoản",
+  email: "Email",
+  phone: "Số điện thoại",
+  ip: "Địa chỉ IP",
+  device: "Thiết bị",
+  related_user: "Tài khoản liên quan",
+};
+const EDGE = {
+  owns_email: "Email của tài khoản",
+  owns_phone: "Số điện thoại của tài khoản",
+  used_ip: "Đã dùng IP",
+  used_device: "Đã dùng thiết bị",
+  shared_ip: "Dùng chung IP",
+  shared_device: "Dùng chung thiết bị",
+};
+const CONFIDENCE = { low: "thấp", medium: "vừa", high: "cao" };
+const SEVERITY = [
+  { value: "low", label: "Nhẹ" },
+  { value: "medium", label: "Vừa" },
+  { value: "high", label: "Nặng" },
+];
+const RULES = {
+  newIp: { label: "Địa chỉ IP mới", unit: "Số IP" },
+  newDevice: { label: "Thiết bị mới", unit: "Số thiết bị" },
+  failureBurst: { label: "Sai mật khẩu liên tiếp", unit: "Số lần sai" },
+  failedThenSuccess: { label: "Sai vài lần rồi vào được", unit: "Ngưỡng" },
+  offHour: { label: "Đăng nhập giờ khác thường", unit: "Ngưỡng" },
+  sharedAccounts: { label: "Nhiều tài khoản chung IP, thiết bị", unit: "Số tài khoản" },
+  deviceChanges: { label: "Đổi thiết bị nhiều lần", unit: "Số thiết bị" },
 };
 
-const trustColor = (level) => {
-  if (level === "high_risk") return "error";
-  if (level === "watch") return "warning";
-  if (level === "high_trust") return "success";
-  return "primary";
+// "Chrome trên Windows (3)" thay vì lặp lại ba lần
+const groupText = (labels) => {
+  const count = new Map();
+  labels.forEach((x) => count.set(x, (count.get(x) || 0) + 1));
+  return [...count].map(([x, n]) => (n > 1 ? `${x} (${n})` : x)).join(", ");
 };
 
-const severityColor = (severity) => {
-  if (severity === "high") return "error";
-  if (severity === "medium") return "warning";
-  return "default";
-};
+const accountName = (u) => u?.name || u?.nickname || u?.email || u?.phone || "Không rõ tên";
 
-const fmtDate = (value) => {
-  if (!value) return "Không có";
-  const d = new Date(value);
-  if (!Number.isFinite(d.getTime())) return "Không có";
-  return d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-};
+/* ---------- Chi tiết một tài khoản ---------- */
+function Signals({ title, items, empty }) {
+  return (
+    <div>
+      <strong>{title}</strong>
+      {items.length ? (
+        <ul className="nd-ul">
+          {items.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="kit-sub">{empty}</p>
+      )}
+    </div>
+  );
+}
 
-const toNumber = (value) => {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
-};
+function AccountDetail({ detail, explanation, onExplain, explaining }) {
+  const trust = detail.trust || {};
+  const baseline = detail.baseline || {};
+  const totals = baseline.totals || {};
+  const graph = detail.graph || {};
+  const sessions = detail.sessions || {};
+  const ux = detail.explainableUx || {};
+  const lv = levelOf(trust.level);
+  const anomalies = (baseline.anomalies || []).map((a) => viText(a.label));
+  const negative = [...new Set([...(trust.negative || []).map(viText), ...anomalies])];
+  const list = sessions.sessions || [];
+  const isAi = explanation?.source === "ai";
+  return (
+    <>
+      <Section
+        title={accountName(detail.user)}
+        actions={
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>auto_awesome</Icon>}
+            onClick={onExplain}
+            disabled={explaining}
+          >
+            {explaining ? "AI đang đọc…" : "Nhờ AI giải thích"}
+          </Button>
+        }
+      >
+        <div className="kit-stack">
+          <div>
+            <div className="nd-score">
+              <strong className="kit-num">{trust.score ?? 0}</strong>
+              <span className="kit-sub">trên 100 điểm tin cậy</span>
+              <Tag tone={lv.tone}>{lv.label}</Tag>
+            </div>
+            <LinearProgress
+              variant="determinate"
+              value={trust.score || 0}
+              color={{ bad: "error", warn: "warning", good: "success" }[lv.tone] || "primary"}
+              sx={{ mt: 1 }}
+            />
+            <p className="kit-sub" style={{ margin: "8px 0 0" }}>
+              Gợi ý: {(ACTION[trust.recommendedAction] || ACTION.allow).toLowerCase()}. Trang này chỉ
+              gợi ý, không tự khoá ai.
+            </p>
+          </div>
+          <div className="nd-form">
+            <Signals title="Điều đáng lo" items={negative} empty="Không thấy gì khác thường." />
+            <Signals
+              title="Điều yên tâm"
+              items={(trust.positive || []).map(viText)}
+              empty="Chưa có dấu hiệu nào."
+            />
+          </div>
+          {explanation ? (
+            <Alert severity="info">
+              <strong>{isAi ? "AI giải thích" : "Tóm tắt có sẵn, chưa dùng được AI"}</strong>
+              {isAi ? (
+                <p style={{ margin: "4px 0" }}>{explanation.summary}</p>
+              ) : (
+                <p style={{ margin: "4px 0" }}>
+                  Điểm tin cậy {trust.score ?? 0} trên 100, {fmtNumber(totals.failedLast24h)} lần đăng
+                  nhập hỏng trong 24 giờ qua.
+                </p>
+              )}
+              {explanation.recommendedActions?.length ? (
+                <ul className="nd-ul">
+                  {explanation.recommendedActions.map((x) => (
+                    <li key={x}>{viText(x)}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {isAi && explanation.confidence ? (
+                <span className="nd-sub">
+                  Độ chắc chắn: {CONFIDENCE[explanation.confidence] || explanation.confidence}
+                </span>
+              ) : null}
+            </Alert>
+          ) : null}
+        </div>
+      </Section>
 
-const getPathValue = (target, path, fallback = "") =>
+      <Section title="Thói quen đăng nhập">
+        <Facts
+          rows={[
+            ["Lượt đăng nhập, đăng ký", fmtNumber(totals.events)],
+            ["Hỏng trong 24 giờ qua", fmtNumber(totals.failedLast24h)],
+            ["Địa chỉ IP đã dùng", fmtNumber(totals.uniqueIps)],
+            ["Thiết bị đã dùng", fmtNumber(totals.uniqueDevices)],
+            [
+              "Giờ hay đăng nhập",
+              (baseline.usualHours || []).map((h) => `${h} giờ`).join(", ") || "Chưa đủ dữ liệu",
+            ],
+          ]}
+        />
+      </Section>
+
+      <Section
+        flush
+        title="Các lần đăng nhập gần đây"
+        desc={`${fmtNumber(sessions.summary?.sessions)} lần, ${fmtNumber(sessions.summary?.deviceChanges)} thiết bị, ${fmtNumber(sessions.summary?.ipChanges)} địa chỉ IP, ${fmtNumber(sessions.summary?.failedSessions)} lần hỏng.`}
+      >
+        {list.length ? (
+          <ul className="kit-list">
+            {list.slice(0, 8).map((s) => {
+              const flags = (s.flags || []).map((f) => FLAG[f]).filter(Boolean);
+              return (
+                <li className="kit-item nd-log" key={s.id}>
+                  <time>{fmtDateTime(s.at)}</time>
+                  <div>
+                    {deviceText(s.device)}
+                    <div className="nd-sub">
+                      {[s.ipMasked && `IP ${s.ipMasked}`, ...flags].filter(Boolean).join(", ")}
+                    </div>
+                  </div>
+                  <Tag tone={s.success ? "good" : "bad"}>{s.success ? "Vào được" : "Hỏng"}</Tag>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <Empty icon="login" title="Chưa có lần đăng nhập nào" />
+        )}
+      </Section>
+
+      <Section
+        title="Tài khoản và thiết bị liên quan"
+        desc={
+          graph.summary?.relatedAccounts
+            ? `Có ${fmtNumber(graph.summary.relatedAccounts)} tài khoản khác dùng chung địa chỉ IP.`
+            : "Không có tài khoản nào khác dùng chung địa chỉ IP."
+        }
+      >
+        <div className="kit-stack">
+          {(graph.nodes || []).some((n) => n.type !== "user") ? (
+            <Facts
+              rows={["related_user", "device", "ip", "email", "phone"].map((type) => {
+                const nodes = (graph.nodes || []).filter((n) => n.type === type);
+                return nodes.length
+                  ? [
+                      NODE[type],
+                      groupText(
+                        nodes.map((n) => (type === "device" ? deviceText(n.label) : n.label))
+                      ),
+                    ]
+                  : null;
+              })}
+            />
+          ) : null}
+          <Fold title="Lời nhắn mẫu và thông tin kỹ thuật">
+            <Facts
+              rows={[
+                ["Lời nhắn mẫu cho người dùng", ux.userMessage || "—"],
+                ["Mức tin cậy", trust.level || "—"],
+                ["Gợi ý xử lý", trust.recommendedAction || "—"],
+                [
+                  "Sơ đồ liên quan",
+                  `${fmtNumber(graph.summary?.nodes)} điểm, ${fmtNumber(graph.summary?.edges)} mối nối`,
+                ],
+              ]}
+            />
+            {(ux.adminSummary || []).length ? (
+              <ul className="nd-ul">
+                {ux.adminSummary.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            ) : null}
+            {(graph.edges || []).length ? (
+              <table className="kit-table" style={{ marginTop: 12 }}>
+                <thead>
+                  <tr>
+                    <th>Mối nối</th>
+                    <th className="kit-end">Số lần</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {graph.edges.slice(0, 14).map((e) => (
+                    <tr key={`${e.source}:${e.target}:${e.type}`}>
+                      <td>{EDGE[e.type] || e.type}</td>
+                      <td className="kit-end kit-num">{fmtNumber(e.weight || 1)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+            {list.length ? (
+              <ul className="nd-ul">
+                {list.slice(0, 8).map((s) => (
+                  <li key={s.id}>
+                    {fmtDateTime(s.at)}: {s.method || "password"}
+                    {s.flags?.length ? `, ${s.flags.join(", ")}` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </Fold>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+/* ---------- Cài đặt ---------- */
+const getPath = (target, path, fallback) =>
   path.split(".").reduce((acc, key) => acc?.[key], target) ?? fallback;
-
-const setPathValue = (target, path, value) => {
+const withPath = (target, path, value) => {
+  const next = JSON.parse(JSON.stringify(target || {}));
   const keys = path.split(".");
-  let cursor = target;
+  let cursor = next;
   keys.slice(0, -1).forEach((key) => {
     cursor[key] = { ...(cursor[key] || {}) };
     cursor = cursor[key];
   });
   cursor[keys[keys.length - 1]] = value;
-  return target;
+  return next;
 };
 
-function MetricCard({ label, value, caption, icon }) {
-  return (
-    <Card sx={{ height: "100%", borderRadius: 3 }}>
-      <CardContent>
-        <Stack direction="row" spacing={1} alignItems="center">
-          {icon}
-          <Typography variant="body2" color="text.secondary">
-            {label}
-          </Typography>
-        </Stack>
-        <Typography variant="h4" sx={{ mt: 1, fontWeight: 800 }}>
-          {value}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
-          {caption}
-        </Typography>
-      </CardContent>
-    </Card>
-  );
-}
+const GENERAL_FIELDS = [
+  ["analysis.defaultWindowDays", "Xem lại bao nhiêu ngày", 1, 180],
+  ["analysis.overviewLimit", "Số tài khoản trong danh sách", 3, 30],
+  ["analysis.eventLimit", "Số lượt đọc mỗi tài khoản", 20, 240],
+];
+const LEVEL_FIELDS = [
+  ["trust.baseScore", "Điểm ban đầu", 0, 100],
+  ["trust.highTrustMin", "Rất tin cậy từ", 0, 100],
+  ["trust.normalMin", "Bình thường từ", 0, 100],
+  ["trust.watchMin", "Cần để ý từ", 0, 100],
+];
+const BONUS_FIELDS = [
+  ["trust.matureAccountDays", "Tài khoản lâu năm: từ (ngày)", 0, 2000],
+  ["trust.matureAccountBonus", "Tài khoản lâu năm: cộng", 0, 100],
+  ["trust.newAccountDays", "Tài khoản mới: dưới (ngày)", 0, 365],
+  ["trust.newAccountPenalty", "Tài khoản mới: trừ", 0, 100],
+  ["trust.verifiedBonus", "Đã xác minh tài khoản: cộng", 0, 100],
+  ["trust.kycBonus", "Đã xác minh căn cước: cộng", 0, 100],
+  ["trust.phoneVerifiedBonus", "Đã xác minh số điện thoại: cộng", 0, 100],
+  ["trust.stableDeviceBonus", "Dùng thiết bị quen: cộng", 0, 100],
+  ["trust.failedAuthPenaltyEach", "Mỗi lần đăng nhập hỏng: trừ", 0, 100],
+  ["trust.failedAuthPenaltyMax", "Đăng nhập hỏng: trừ nhiều nhất", 0, 100],
+];
+const ACTION_FIELDS = [
+  ["actions.highRisk", "Khi rủi ro cao"],
+  ["actions.watch", "Khi cần để ý"],
+  ["actions.normal", "Khi bình thường"],
+  ["actions.highTrust", "Khi rất tin cậy"],
+];
+const COPY_FIELDS = [
+  ["explainableUx.normalUserMessage", "Lời nhắn khi bình thường"],
+  ["explainableUx.riskyUserMessage", "Lời nhắn khi có rủi ro"],
+  ["explainableUx.normalChallengeCopy", "Lời mời xác minh khi bình thường"],
+  ["explainableUx.riskyChallengeCopy", "Lời mời xác minh khi có rủi ro"],
+];
 
-function SectionTitle({ icon, title, subtitle }) {
-  return (
-    <Stack direction="row" spacing={1.25} alignItems="flex-start">
-      <Box sx={{ mt: 0.25 }}>{icon}</Box>
-      <Box>
-        <Typography variant="h6" sx={{ fontWeight: 800 }}>
-          {title}
-        </Typography>
-        {subtitle ? (
-          <Typography variant="body2" color="text.secondary">
-            {subtitle}
-          </Typography>
-        ) : null}
-      </Box>
-    </Stack>
-  );
-}
-
-function AccountList({ accounts, selectedUserId, onSelect }) {
-  if (!accounts?.length) {
-    return <Alert severity="info">Chưa có dữ liệu đăng nhập trong cửa sổ hiện tại.</Alert>;
-  }
-
-  return (
-    <Stack spacing={1}>
-      {accounts.map((account) => {
-        const selected = selectedUserId === account.user?._id;
-        return (
-          <Paper
-            key={account.user?._id}
-            variant="outlined"
-            onClick={() => onSelect(account.user?._id)}
-            sx={{
-              p: 1.25,
-              cursor: "pointer",
-              borderColor: selected ? "primary.main" : "divider",
-              bgcolor: selected ? "action.selected" : "background.paper",
-              borderRadius: 2,
-            }}
-          >
-            <Stack spacing={0.75}>
-              <Stack
-                direction={{ xs: "column", sm: "row" }}
-                justifyContent="space-between"
-                spacing={1}
-              >
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography fontWeight={800} noWrap>
-                    {account.user?.name || account.user?.nickname || account.user?.email}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap>
-                    {account.user?.email} | {account.user?.phone}
-                  </Typography>
-                </Box>
-                <Chip
-                  size="small"
-                  color={trustColor(account.trust?.level)}
-                  label={`${account.trust?.score ?? 0}/100`}
-                />
-              </Stack>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Chip size="small" label={account.trust?.level || "unknown"} variant="outlined" />
-                <Chip
-                  size="small"
-                  label={`${account.baseline?.totals?.failedLast24h || 0} fail/24h`}
-                  variant="outlined"
-                />
-                <Chip
-                  size="small"
-                  label={`${account.graphSummary?.relatedAccounts || 0} liên quan`}
-                  variant="outlined"
-                />
-              </Stack>
-            </Stack>
-          </Paper>
-        );
-      })}
-    </Stack>
-  );
-}
-
-function TrustPanel({ detail }) {
-  const trust = detail?.trust || {};
-  return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={1.5}>
-          <SectionTitle
-            icon={<SecurityIcon color="primary" />}
-            title="Trust Score Per Account"
-            subtitle="Điểm do rule engine tính; AI chỉ giải thích khi được gọi."
-          />
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
-            <Typography variant="h3" sx={{ fontWeight: 900 }}>
-              {trust.score ?? 0}
-            </Typography>
-            <Box sx={{ flex: 1, minWidth: 160 }}>
-              <LinearProgress
-                variant="determinate"
-                value={trust.score || 0}
-                color={trustColor(trust.level)}
-                sx={{ height: 10, borderRadius: 999 }}
-              />
-              <Typography variant="caption" color="text.secondary">
-                Action: {trust.recommendedAction || "allow"}
-              </Typography>
-            </Box>
-            <Chip color={trustColor(trust.level)} label={trust.level || "unknown"} />
-          </Stack>
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={6}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-                Tín hiệu tốt
-              </Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-                {(trust.positive || []).map((item) => (
-                  <Chip key={item} size="small" color="success" variant="outlined" label={item} />
-                ))}
-                {!trust.positive?.length ? <Chip size="small" label="Chưa có" /> : null}
-              </Stack>
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-                Tín hiệu rủi ro
-              </Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-                {(trust.negative || []).map((item) => (
-                  <Chip key={item} size="small" color="warning" variant="outlined" label={item} />
-                ))}
-                {!trust.negative?.length ? <Chip size="small" label="Không có rủi ro nổi bật" /> : null}
-              </Stack>
-            </Grid>
-          </Grid>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function ExplainablePanel({ detail, explanation, onExplain, explaining }) {
-  const explainable = detail?.explainableUx || {};
-  return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={1.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            justifyContent="space-between"
-            spacing={1.5}
-          >
-            <SectionTitle
-              icon={<PsychologyIcon color="primary" />}
-              title="Explainable Security UX"
-              subtitle="Admin thấy lý do; user nhận thông điệp không lộ rule."
-            />
-            <Button
-              variant="contained"
-              startIcon={explaining ? <CircularProgress size={16} color="inherit" /> : <PsychologyIcon />}
-              onClick={onExplain}
-              disabled={explaining}
-            >
-              Tạo giải thích AI
-            </Button>
-          </Stack>
-          <Alert severity={detail?.trust?.recommendedAction === "challenge" ? "warning" : "info"}>
-            {explainable.userMessage}
-          </Alert>
-          <Stack spacing={0.75}>
-            {(explainable.adminSummary || []).map((line) => (
-              <Typography key={line} variant="body2" color="text.secondary">
-                {line}
-              </Typography>
-            ))}
-          </Stack>
-          {explanation ? (
-            <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, bgcolor: "action.hover" }}>
-              <Stack spacing={1}>
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                  <Chip
-                    size="small"
-                    label={explanation.source || "ai"}
-                    color={explanation.source === "ai" ? "success" : "default"}
-                  />
-                  <Chip
-                    size="small"
-                    label={`confidence: ${explanation.confidence || "n/a"}`}
-                    variant="outlined"
-                  />
-                </Stack>
-                <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                  {explanation.summary}
-                </Typography>
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                  {(explanation.recommendedActions || []).map((item) => (
-                    <Chip key={item} size="small" label={item} variant="outlined" />
-                  ))}
-                </Stack>
-              </Stack>
-            </Paper>
-          ) : null}
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function BaselinePanel({ detail }) {
-  const baseline = detail?.baseline || {};
-  return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={1.5}>
-          <SectionTitle
-            icon={<TimelineIcon color="primary" />}
-            title="Behavioral Baseline"
-            subtitle="Dựng từ auth events và session history."
-          />
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip label={`${baseline.totals?.events || 0} events`} />
-            <Chip label={`${baseline.totals?.uniqueIps || 0} IP groups`} variant="outlined" />
-            <Chip label={`${baseline.totals?.uniqueDevices || 0} devices`} variant="outlined" />
-            <Chip
-              label={`${baseline.totals?.failedLast24h || 0} fail/24h`}
-              color="warning"
-              variant="outlined"
-            />
-          </Stack>
-          <Divider />
-          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-            Bất thường
-          </Typography>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {(baseline.anomalies || []).map((item) => (
-              <Chip key={item.code} size="small" color={severityColor(item.severity)} label={item.label} />
-            ))}
-            {!baseline.anomalies?.length ? <Chip size="small" label="Không phát hiện" /> : null}
-          </Stack>
-          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-            Khung giờ quen thuộc
-          </Typography>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {(baseline.usualHours || []).map((hour) => (
-              <Chip key={hour} size="small" variant="outlined" label={`${hour}:00`} />
-            ))}
-            {!baseline.usualHours?.length ? <Chip size="small" label="Chưa đủ dữ liệu" /> : null}
-          </Stack>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function GraphPanel({ detail }) {
-  const graph = detail?.graph || {};
-  return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={1.5}>
-          <SectionTitle
-            icon={<AccountTreeIcon color="primary" />}
-            title="Identity Graph"
-            subtitle="User, email, phone, IP groups, thiết bị và account liên quan."
-          />
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip label={`${graph.summary?.nodes || 0} nodes`} />
-            <Chip label={`${graph.summary?.edges || 0} edges`} variant="outlined" />
-            <Chip label={`${graph.summary?.relatedAccounts || 0} account liên quan`} variant="outlined" />
-          </Stack>
-          <Grid container spacing={2}>
-            <Grid item xs={12} lg={6}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1 }}>
-                Nodes
-              </Typography>
-              <Stack spacing={0.75}>
-                {(graph.nodes || []).slice(0, 14).map((node) => (
-                  <Paper key={node.id} variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
-                    <Stack direction="row" spacing={1} justifyContent="space-between">
-                      <Typography variant="body2" noWrap sx={{ fontWeight: 700 }}>
-                        {node.label}
-                      </Typography>
-                      <Chip size="small" label={node.type} />
-                    </Stack>
-                  </Paper>
-                ))}
-              </Stack>
-            </Grid>
-            <Grid item xs={12} lg={6}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1 }}>
-                Edges
-              </Typography>
-              <Stack spacing={0.75}>
-                {(graph.edges || []).slice(0, 14).map((edge) => (
-                  <Paper
-                    key={`${edge.source}:${edge.target}:${edge.type}`}
-                    variant="outlined"
-                    sx={{ p: 1, borderRadius: 2 }}
-                  >
-                    <Stack direction="row" spacing={1} justifyContent="space-between">
-                      <Typography variant="body2" noWrap>
-                        {edge.type}
-                      </Typography>
-                      <Chip size="small" label={`x${edge.weight || 1}`} variant="outlined" />
-                    </Stack>
-                  </Paper>
-                ))}
-              </Stack>
-            </Grid>
-          </Grid>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function SessionPanel({ detail }) {
-  const sessions = detail?.sessions || {};
-  return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={1.5}>
-          <SectionTitle
-            icon={<TravelExploreIcon color="primary" />}
-            title="Session Forensics"
-            subtitle="Timeline phiên đăng nhập từ login history và auth log."
-          />
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip label={`${sessions.summary?.sessions || 0} sessions`} />
-            <Chip label={`${sessions.summary?.deviceChanges || 0} devices`} variant="outlined" />
-            <Chip label={`${sessions.summary?.ipChanges || 0} IP groups`} variant="outlined" />
-            <Chip
-              label={`${sessions.summary?.failedSessions || 0} failed`}
-              color="warning"
-              variant="outlined"
-            />
-          </Stack>
-          <Stack spacing={1}>
-            {(sessions.sessions || []).slice(0, 8).map((session) => (
-              <Paper key={session.id} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                <Stack spacing={0.75}>
-                  <Stack
-                    direction={{ xs: "column", sm: "row" }}
-                    justifyContent="space-between"
-                    spacing={1}
-                  >
-                    <Typography variant="body2" sx={{ fontWeight: 800 }}>
-                      {session.device}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {fmtDate(session.at)}
-                    </Typography>
-                  </Stack>
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    <Chip
-                      size="small"
-                      label={session.success ? "success" : "failed"}
-                      color={session.success ? "success" : "warning"}
-                    />
-                    <Chip size="small" label={session.ipMasked} variant="outlined" />
-                    <Chip size="small" label={session.method || "password"} variant="outlined" />
-                    {(session.flags || []).map((flag) => (
-                      <Chip key={flag} size="small" label={flag} variant="outlined" />
-                    ))}
-                  </Stack>
-                </Stack>
-              </Paper>
-            ))}
-          </Stack>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function NumberSetting({ label, value, onChange, min = 0, max = 999 }) {
+function NumberField({ label, value, onChange, min = 0, max = 999 }) {
   return (
     <TextField
+      fullWidth
       size="small"
       type="number"
       label={label}
       value={value ?? 0}
-      onChange={(event) => onChange(toNumber(event.target.value))}
       inputProps={{ min, max }}
-      sx={{ minWidth: 150 }}
+      onChange={(e) => onChange(Number(e.target.value) || 0)}
     />
   );
 }
 
-function SettingsPanel({ settingsResponse, onSave, saving }) {
+function SettingsPanel({ response, onSave, saving }) {
   const [draft, setDraft] = useState(null);
-  const [savedMessage, setSavedMessage] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
-
+  const saved = response?.settings;
   useEffect(() => {
-    if (settingsResponse?.settings) {
-      setDraft(JSON.parse(JSON.stringify(settingsResponse.settings)));
-    }
-  }, [settingsResponse]);
+    if (saved) setDraft(JSON.parse(JSON.stringify(saved)));
+  }, [saved]);
+  if (!draft) return <RowsLoading rows={4} />;
 
-  const setValue = (path, value) => {
-    setDraft((current) => {
-      const next = JSON.parse(JSON.stringify(current || {}));
-      return setPathValue(next, path, value);
-    });
-  };
+  const set = (path) => (value) => setDraft((d) => withPath(d, path, value));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  const numbers = (fields) => (
+    <div className="nd-form">
+      {fields.map(([path, label, min, max]) => (
+        <NumberField
+          key={path}
+          label={label}
+          min={min}
+          max={max}
+          value={getPath(draft, path, 0)}
+          onChange={set(path)}
+        />
+      ))}
+    </div>
+  );
 
-  const handleResetDefaults = () => {
-    if (!settingsResponse?.defaults) return;
-    setDraft(JSON.parse(JSON.stringify(settingsResponse.defaults)));
-    setSavedMessage("");
-    setErrorMessage("");
-  };
-
-  const handleSave = async () => {
-    if (!draft) return;
+  const save = async () => {
     try {
       await onSave(draft);
-      setErrorMessage("");
-      setSavedMessage("Đã lưu cấu hình Identity Security.");
-    } catch (error) {
-      setSavedMessage("");
-      setErrorMessage(error?.data?.message || "Không lưu được cấu hình Identity Security.");
+      toast.success("Đã lưu cài đặt");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa lưu được cài đặt"));
     }
   };
-
-  if (!draft) {
-    return (
-      <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-        <CircularProgress />
-      </Card>
-    );
-  }
+  const reset = async () => {
+    const ok = await confirmDialog({
+      title: "Đưa mọi ô về giá trị ban đầu?",
+      text: "Các ô trên trang đổi về giá trị ban đầu. Bấm Lưu cài đặt thì mới có hiệu lực.",
+      confirm: "Đưa về ban đầu",
+    });
+    if (ok) setDraft(JSON.parse(JSON.stringify(response.defaults)));
+  };
 
   return (
-    <Stack spacing={3}>
-      {savedMessage ? <Alert severity="success">{savedMessage}</Alert> : null}
-      {errorMessage ? <Alert severity="error">{errorMessage}</Alert> : null}
+    <div className="kit-stack">
+      <Section title="Chung">
+        <SwitchRow
+          label="Theo dõi an toàn tài khoản"
+          checked={Boolean(draft.enabled)}
+          onChange={set("enabled")}
+        />
+        <SwitchRow
+          label="Cho AI giải thích"
+          hint="Khi bấm Nhờ AI giải thích ở từng tài khoản."
+          checked={Boolean(draft.ai?.enabled)}
+          onChange={set("ai.enabled")}
+        />
+        <SwitchRow
+          label="Dùng tóm tắt có sẵn khi AI lỗi"
+          checked={draft.ai?.fallbackEnabled !== false}
+          onChange={set("ai.fallbackEnabled")}
+        />
+        <div style={{ marginTop: 16 }}>{numbers(GENERAL_FIELDS)}</div>
+        <div style={{ marginTop: 16 }}>
+          <Fold>
+            <div className="nd-form">
+              <TextField
+                fullWidth
+                size="small"
+                label="Tên mô hình AI"
+                placeholder="Để trống thì dùng mặc định"
+                value={draft.ai?.model || ""}
+                onChange={(e) => set("ai.model")(e.target.value)}
+              />
+            </div>
+          </Fold>
+        </div>
+      </Section>
 
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<SecurityIcon color="primary" />}
-              title="Cấu hình chung"
-              subtitle="Áp dụng cho overview, trust engine và AI explanation."
-            />
-            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={Boolean(draft.enabled)}
-                    onChange={(event) => setValue("enabled", event.target.checked)}
-                  />
-                }
-                label="Bật Identity Security"
-              />
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={Boolean(draft.ai?.enabled)}
-                    onChange={(event) => setValue("ai.enabled", event.target.checked)}
-                  />
-                }
-                label="Bật AI explanation"
-              />
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={draft.ai?.fallbackEnabled !== false}
-                    onChange={(event) => setValue("ai.fallbackEnabled", event.target.checked)}
-                  />
-                }
-                label="Fallback khi AI lỗi"
-              />
-            </Stack>
-            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-              <NumberSetting
-                label="Window mặc định"
-                value={draft.analysis?.defaultWindowDays}
-                min={1}
-                max={180}
-                onChange={(value) => setValue("analysis.defaultWindowDays", value)}
-              />
-              <NumberSetting
-                label="Số account overview"
-                value={draft.analysis?.overviewLimit}
-                min={3}
-                max={30}
-                onChange={(value) => setValue("analysis.overviewLimit", value)}
-              />
-              <NumberSetting
-                label="Event limit"
-                value={draft.analysis?.eventLimit}
-                min={20}
-                max={240}
-                onChange={(value) => setValue("analysis.eventLimit", value)}
+      <Section
+        title="Dấu hiệu khác thường"
+        desc="Gặp dấu hiệu nào thì trừ bấy nhiêu điểm tin cậy."
+      >
+        {Object.entries(draft.rules || {}).map(([key, rule]) => {
+          const meta = RULES[key] || { label: key, unit: "Ngưỡng" };
+          return (
+            <div className="nd-rule" key={key}>
+              <SwitchRow
+                label={meta.label}
+                checked={Boolean(rule.enabled)}
+                onChange={set(`rules.${key}.enabled`)}
               />
               <TextField
+                select
+                fullWidth
                 size="small"
-                label="Model AI"
-                value={draft.ai?.model || ""}
-                placeholder="Dùng mặc định nếu để trống"
-                onChange={(event) => setValue("ai.model", event.target.value)}
-                sx={{ minWidth: 260 }}
+                label="Mức độ"
+                value={rule.severity || "medium"}
+                onChange={(e) => set(`rules.${key}.severity`)(e.target.value)}
+              >
+                {SEVERITY.map((o) => (
+                  <MenuItem key={o.value} value={o.value}>
+                    {o.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <NumberField
+                label={meta.unit}
+                max={100}
+                value={rule.threshold}
+                onChange={set(`rules.${key}.threshold`)}
               />
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
+              <NumberField
+                label="Trong (phút)"
+                max={1440}
+                value={rule.windowMinutes}
+                onChange={set(`rules.${key}.windowMinutes`)}
+              />
+              <NumberField
+                label="Trừ điểm"
+                max={100}
+                value={rule.penalty}
+                onChange={set(`rules.${key}.penalty`)}
+              />
+            </div>
+          );
+        })}
+      </Section>
 
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<TimelineIcon color="primary" />}
-              title="Rule engine"
-              subtitle="Threshold và penalty ảnh hưởng trực tiếp đến trust score."
-            />
-            <Stack spacing={1.25}>
-              {Object.entries(draft.rules || {}).map(([key, rule]) => (
-                <Paper key={key} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                  <Stack
-                    direction={{ xs: "column", lg: "row" }}
-                    spacing={1.25}
-                    alignItems={{ lg: "center" }}
-                  >
-                    <Box sx={{ minWidth: 260, flex: 1 }}>
-                      <FormControlLabel
-                        control={
-                          <Switch
-                            checked={Boolean(rule.enabled)}
-                            onChange={(event) =>
-                              setValue(`rules.${key}.enabled`, event.target.checked)
-                            }
-                          />
-                        }
-                        label={ruleLabels[key] || key}
-                      />
-                    </Box>
-                    <Select
-                      size="small"
-                      value={rule.severity || "medium"}
-                      onChange={(event) => setValue(`rules.${key}.severity`, event.target.value)}
-                      sx={{ minWidth: 130 }}
-                    >
-                      <MenuItem value="low">low</MenuItem>
-                      <MenuItem value="medium">medium</MenuItem>
-                      <MenuItem value="high">high</MenuItem>
-                    </Select>
-                    <NumberSetting
-                      label="Threshold"
-                      value={rule.threshold}
-                      min={0}
-                      max={100}
-                      onChange={(value) => setValue(`rules.${key}.threshold`, value)}
-                    />
-                    <NumberSetting
-                      label="Window phút"
-                      value={rule.windowMinutes}
-                      min={0}
-                      max={1440}
-                      onChange={(value) => setValue(`rules.${key}.windowMinutes`, value)}
-                    />
-                    <NumberSetting
-                      label="Penalty"
-                      value={rule.penalty}
-                      min={0}
-                      max={100}
-                      onChange={(value) => setValue(`rules.${key}.penalty`, value)}
-                    />
-                  </Stack>
-                </Paper>
-              ))}
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
+      <Section title="Điểm tin cậy" desc="Thang 100. Thấp hơn mốc Cần để ý là rủi ro cao.">
+        <div className="kit-stack">
+          {numbers(LEVEL_FIELDS)}
+          <Fold title="Cộng và trừ điểm">{numbers(BONUS_FIELDS)}</Fold>
+        </div>
+      </Section>
 
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<PsychologyIcon color="primary" />}
-              title="Trust score"
-              subtitle="Cấu hình điểm nền, ngưỡng phân loại và bonus/penalty."
-            />
-            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-              {[
-                ["trust.baseScore", "Base score", 0, 100],
-                ["trust.highTrustMin", "High trust từ", 0, 100],
-                ["trust.normalMin", "Normal từ", 0, 100],
-                ["trust.watchMin", "Watch từ", 0, 100],
-                ["trust.matureAccountDays", "Account mature ngày", 0, 2000],
-                ["trust.newAccountDays", "Account mới ngày", 0, 365],
-                ["trust.matureAccountBonus", "Mature bonus", 0, 100],
-                ["trust.newAccountPenalty", "New penalty", 0, 100],
-                ["trust.verifiedBonus", "Verified bonus", 0, 100],
-                ["trust.kycBonus", "KYC bonus", 0, 100],
-                ["trust.phoneVerifiedBonus", "Phone bonus", 0, 100],
-                ["trust.stableDeviceBonus", "Stable device bonus", 0, 100],
-                ["trust.failedAuthPenaltyEach", "Penalty mỗi fail", 0, 100],
-                ["trust.failedAuthPenaltyMax", "Penalty fail tối đa", 0, 100],
-              ].map(([path, label, min, max]) => (
-                <NumberSetting
-                  key={path}
-                  label={label}
-                  value={getPathValue(draft, path, 0)}
-                  min={min}
-                  max={max}
-                  onChange={(value) => setValue(path, value)}
-                />
-              ))}
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<TravelExploreIcon color="primary" />}
-              title="Action và nội dung hiển thị"
-              subtitle="Thông điệp user-facing không lộ IP, token hoặc threshold."
-            />
-            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-              {[
-                ["actions.highRisk", "High risk"],
-                ["actions.watch", "Watch"],
-                ["actions.normal", "Normal"],
-                ["actions.highTrust", "High trust"],
-              ].map(([path, label]) => (
-                <Select
-                  key={path}
-                  size="small"
-                  value={getPathValue(draft, path, "allow")}
-                  onChange={(event) => setValue(path, event.target.value)}
-                  sx={{ minWidth: 170 }}
-                >
-                  <MenuItem value="allow">{label}: allow</MenuItem>
-                  <MenuItem value="monitor">{label}: monitor</MenuItem>
-                  <MenuItem value="challenge">{label}: challenge</MenuItem>
-                  <MenuItem value="cooldown">{label}: cooldown</MenuItem>
-                  <MenuItem value="lock">{label}: lock</MenuItem>
-                </Select>
-              ))}
-            </Stack>
-            <Stack spacing={1.5}>
-              {[
-                ["explainableUx.normalUserMessage", "Thông báo user khi bình thường"],
-                ["explainableUx.riskyUserMessage", "Thông báo user khi rủi ro"],
-                ["explainableUx.normalChallengeCopy", "Challenge copy bình thường"],
-                ["explainableUx.riskyChallengeCopy", "Challenge copy khi rủi ro"],
-              ].map(([path, label]) => (
+      <Section title="Gợi ý xử lý" desc="Chỉ là gợi ý cho quản trị, hệ thống không tự khoá ai.">
+        <div className="kit-stack">
+          <div className="nd-form">
+            {ACTION_FIELDS.map(([path, label]) => (
+              <TextField
+                key={path}
+                select
+                fullWidth
+                size="small"
+                label={label}
+                value={getPath(draft, path, "allow")}
+                onChange={(e) => set(path)(e.target.value)}
+              >
+                {Object.entries(ACTION).map(([value, text]) => (
+                  <MenuItem key={value} value={value}>
+                    {text}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ))}
+          </div>
+          <Fold title="Lời nhắn cho người dùng">
+            <p className="kit-sub">Đừng ghi địa chỉ IP hay cách hệ thống phát hiện.</p>
+            <div className="nd-form">
+              {COPY_FIELDS.map(([path, label]) => (
                 <TextField
                   key={path}
-                  label={label}
-                  value={getPathValue(draft, path, "")}
-                  onChange={(event) => setValue(path, event.target.value)}
+                  className="nd-full"
+                  fullWidth
                   multiline
                   minRows={2}
-                  fullWidth
+                  label={label}
+                  value={getPath(draft, path, "")}
+                  onChange={(e) => set(path)(e.target.value)}
                 />
               ))}
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
+            </div>
+          </Fold>
+        </div>
+      </Section>
 
-      <Stack direction="row" spacing={1} justifyContent="flex-end">
-        <Button variant="outlined" onClick={handleResetDefaults}>
-          Khôi phục mặc định
+      <div className="kit-row" style={{ justifyContent: "flex-end" }}>
+        {dirty ? <span className="kit-sub">Có thay đổi chưa lưu</span> : null}
+        <Button variant="outlined" color="inherit" onClick={reset} disabled={!response?.defaults}>
+          Đưa về ban đầu
         </Button>
-        <Button
-          variant="contained"
-          onClick={handleSave}
-          disabled={saving}
-          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : null}
-        >
-          Lưu cấu hình
+        <Button variant="contained" onClick={save} disabled={saving || !dirty}>
+          {saving ? "Đang lưu…" : "Lưu cài đặt"}
         </Button>
-      </Stack>
-    </Stack>
+      </div>
+    </div>
   );
 }
 
+/* ---------- Trang ---------- */
 export default function IdentitySecurityPage() {
   const [tab, setTab] = useState("dashboard");
   const [days, setDays] = useState(30);
@@ -808,70 +627,53 @@ export default function IdentitySecurityPage() {
   const { data: verifyData, isLoading: verifying } = useVerifyQuery();
   const isSuperAdmin = isStrictSuperAdminUser(verifyData?.user);
 
-  const {
-    data: settingsResponse,
-    isLoading: loadingSettings,
-    refetch: refetchSettings,
-  } = useGetIdentitySecuritySettingsQuery(undefined, { skip: !isSuperAdmin });
-
+  const settingsQuery = useGetIdentitySecuritySettingsQuery(undefined, { skip: !isSuperAdmin });
+  const analysis = settingsQuery.data?.settings?.analysis;
   useEffect(() => {
-    if (settingsApplied || !settingsResponse?.settings?.analysis?.defaultWindowDays) return;
+    if (settingsApplied || !analysis?.defaultWindowDays) return;
     setSettingsApplied(true);
-    setDays(settingsResponse.settings.analysis.defaultWindowDays);
-  }, [settingsApplied, settingsResponse]);
+    setDays(analysis.defaultWindowDays);
+  }, [settingsApplied, analysis]);
 
   const {
     data: overview,
     error: overviewError,
-    isLoading: loadingOverview,
     isFetching: fetchingOverview,
     refetch,
   } = useGetIdentitySecurityOverviewQuery(
-    { days, limit: settingsResponse?.settings?.analysis?.overviewLimit || 12 },
-    { skip: !isSuperAdmin },
+    { days, limit: analysis?.overviewLimit || 12 },
+    { skip: !isSuperAdmin }
   );
-
-  const accounts = overview?.accounts || [];
-
+  const accounts = useMemo(() => overview?.accounts || [], [overview]);
   useEffect(() => {
-    if (!selectedUserId && accounts[0]?.user?._id) {
-      setSelectedUserId(accounts[0].user._id);
-    }
+    if (!selectedUserId && accounts[0]?.user?._id) setSelectedUserId(accounts[0].user._id);
   }, [accounts, selectedUserId]);
 
   const {
-    data: detail,
-    isLoading: loadingDetail,
+    currentData: detail,
     isFetching: fetchingDetail,
     error: detailError,
+    refetch: refetchDetail,
   } = useGetIdentitySecurityUserQuery(
     { userId: selectedUserId, days },
-    { skip: !isSuperAdmin || !selectedUserId },
+    { skip: !isSuperAdmin || !selectedUserId }
   );
 
   const [explainUser, { isLoading: explaining }] = useExplainIdentitySecurityUserMutation();
-  const [updateSettings, { isLoading: savingSettings }] =
-    useUpdateIdentitySecuritySettingsMutation();
+  const [updateSettings, { isLoading: saving }] = useUpdateIdentitySecuritySettingsMutation();
 
-  const selectedAccount = useMemo(
-    () => accounts.find((item) => item.user?._id === selectedUserId),
-    [accounts, selectedUserId],
-  );
-
-  const handleExplain = async () => {
-    if (!selectedUserId) return;
-    const result = await explainUser({ userId: selectedUserId, days }).unwrap();
-    setExplanation(result?.explanation || null);
+  const explain = async () => {
+    const userId = selectedUserId;
+    try {
+      const res = await explainUser({ userId, days }).unwrap();
+      setExplanation(res?.explanation ? { ...res.explanation, userId } : null);
+    } catch (e) {
+      toast.error(errorText(e, "AI chưa giải thích được"));
+    }
   };
-
-  const handleSelectUser = (userId) => {
-    setSelectedUserId(userId);
-    setExplanation(null);
-  };
-
-  const handleSaveSettings = async (payload) => {
+  const saveSettings = async (payload) => {
     await updateSettings(payload).unwrap();
-    await refetchSettings();
+    await settingsQuery.refetch();
     await refetch();
   };
 
@@ -879,163 +681,176 @@ export default function IdentitySecurityPage() {
     return (
       <DashboardLayout>
         <DashboardNavbar />
-        <MDBox py={3}>
-          <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-            <CircularProgress />
-          </Card>
-        </MDBox>
+        <div style={{ padding: 60, textAlign: "center" }}>
+          <CircularProgress />
+        </div>
       </DashboardLayout>
     );
   }
+  if (!isSuperAdmin) return <Navigate to="/dashboard" replace />;
 
-  if (!isSuperAdmin) {
-    return <Navigate to="/dashboard" replace />;
-  }
+  const sum = overview?.summary || {};
+  const dayOptions = [...new Set([7, 30, 90, days])].sort((a, b) => a - b);
+
+  const dashboard = overviewError ? (
+    <Section flush>
+      <LoadError what="số liệu an toàn tài khoản" error={overviewError} onRetry={refetch} />
+    </Section>
+  ) : !overview ? (
+    <Section flush>
+      <RowsLoading />
+    </Section>
+  ) : (
+    <div className="kit-stack">
+      <Stats
+        items={[
+          {
+            label: "Tài khoản cần để ý",
+            value: fmtNumber(sum.watchAccounts),
+            note: `Trong ${fmtNumber(sum.accountsScanned)} tài khoản đăng nhập gần nhất`,
+            tone: sum.watchAccounts ? "warn" : undefined,
+          },
+          {
+            label: "Lượt đăng nhập hỏng",
+            value: fmtNumber(sum.failedEvents),
+            note: `Chiếm ${fmtNumber(sum.failureRate)}% tổng số lượt`,
+          },
+          {
+            label: "Tổng lượt đăng nhập, đăng ký",
+            value: fmtNumber(sum.totalEvents),
+            note: `${fmtNumber(sum.successEvents)} lượt thành công`,
+          },
+        ]}
+      />
+      <div className="nd-two">
+        <Section flush title="Tài khoản" desc="Điểm tin cậy thấp nhất ở trên cùng.">
+          {accounts.length ? (
+            <div className="nd-picks">
+              {accounts.map((a) => {
+                const lv = levelOf(a.trust?.level);
+                const failed = a.baseline?.totals?.failedLast24h || 0;
+                const related = a.graphSummary?.relatedAccounts || 0;
+                const notes = [
+                  failed ? `${failed} lần hỏng trong 24 giờ` : null,
+                  related ? `${related} tài khoản liên quan` : null,
+                ].filter(Boolean);
+                return (
+                  <button
+                    type="button"
+                    className="nd-pick"
+                    key={a.user?._id}
+                    aria-pressed={selectedUserId === a.user?._id}
+                    onClick={() => {
+                      setSelectedUserId(a.user?._id);
+                      setExplanation(null);
+                    }}
+                  >
+                    <Person
+                      user={a.user}
+                      size="sm"
+                      name={accountName(a.user)}
+                      sub={notes.join(", ") || a.user?.phone || a.user?.email}
+                    />
+                    <Tag tone={lv.tone}>
+                      {a.trust?.score ?? 0} · {lv.label}
+                    </Tag>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <Empty
+              icon="verified_user"
+              title="Chưa có ai đăng nhập"
+              text={`Không có lượt đăng nhập nào trong ${days} ngày qua.`}
+            />
+          )}
+        </Section>
+        <div className="kit-stack">
+          {detailError ? (
+            <Section flush>
+              <LoadError what="chi tiết tài khoản" error={detailError} onRetry={refetchDetail} />
+            </Section>
+          ) : detail ? (
+            <AccountDetail
+              detail={detail}
+              explanation={explanation?.userId === selectedUserId ? explanation : null}
+              onExplain={explain}
+              explaining={explaining}
+            />
+          ) : selectedUserId && fetchingDetail ? (
+            <Section flush>
+              <RowsLoading rows={4} />
+            </Section>
+          ) : (
+            <Section flush>
+              <Empty icon="person_search" title="Chọn một tài khoản để xem chi tiết" />
+            </Section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Stack spacing={3}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", md: "center" }}
-            spacing={2}
-          >
-            <Box>
-              <Typography variant="h4" sx={{ fontWeight: 900 }}>
-                Identity Security
-              </Typography>
-              <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-                Identity Graph, Behavioral Baseline, Session Forensics và Trust Score.
-              </Typography>
-            </Box>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Select size="small" value={days} onChange={(event) => setDays(Number(event.target.value))}>
-                <MenuItem value={7}>7 ngày</MenuItem>
-                <MenuItem value={30}>30 ngày</MenuItem>
-                <MenuItem value={90}>90 ngày</MenuItem>
-              </Select>
-              <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => refetch()}>
-                Làm mới
-              </Button>
-            </Stack>
-          </Stack>
-
-          <Tabs
-            value={tab}
-            onChange={(_, value) => setTab(value)}
-            variant="scrollable"
-            allowScrollButtonsMobile
-          >
-            <Tab value="dashboard" label="Dashboard" />
-            <Tab value="settings" label="Settings" />
-          </Tabs>
-
-          {(fetchingOverview || fetchingDetail) && <LinearProgress />}
-
-          {tab === "settings" ? (
-            loadingSettings ? (
-              <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-                <CircularProgress />
-              </Card>
-            ) : (
-              <SettingsPanel
-                settingsResponse={settingsResponse}
-                onSave={handleSaveSettings}
-                saving={savingSettings}
+      <PageTop
+        desc="Tài khoản nào đăng nhập khác thường, vì sao, và nên làm gì."
+        actions={
+          tab === "dashboard" ? (
+            <>
+              <Pick
+                label="Trong"
+                value={days}
+                onChange={(v) => {
+                  setDays(Number(v));
+                  setExplanation(null);
+                }}
+                options={dayOptions.map((d) => ({ value: d, label: `${d} ngày` }))}
               />
-            )
-          ) : loadingOverview ? (
-            <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-              <CircularProgress />
-              <Typography color="text.secondary" sx={{ mt: 2 }}>
-                Đang tải dữ liệu Identity Security...
-              </Typography>
-            </Card>
-          ) : overviewError ? (
-            <Alert severity="error">
-              {overviewError?.data?.message || "Không tải được dữ liệu Identity Security."}
-            </Alert>
-          ) : (
-            <Stack spacing={3}>
-              <Grid container spacing={2}>
-                <Grid item xs={12} sm={6} xl={3}>
-                  <MetricCard
-                    label="Auth events"
-                    value={overview?.summary?.totalEvents || 0}
-                    caption={`${overview?.summary?.failureRate || 0}% failure rate`}
-                    icon={<TimelineIcon color="primary" />}
-                  />
-                </Grid>
-                <Grid item xs={12} sm={6} xl={3}>
-                  <MetricCard
-                    label="Failed events"
-                    value={overview?.summary?.failedEvents || 0}
-                    caption={`${overview?.summary?.successEvents || 0} event thành công`}
-                    icon={<SecurityIcon color="warning" />}
-                  />
-                </Grid>
-                <Grid item xs={12} sm={6} xl={3}>
-                  <MetricCard
-                    label="Accounts scanned"
-                    value={overview?.summary?.accountsScanned || 0}
-                    caption={`${overview?.summary?.watchAccounts || 0} account cần theo dõi`}
-                    icon={<AccountTreeIcon color="primary" />}
-                  />
-                </Grid>
-                <Grid item xs={12} sm={6} xl={3}>
-                  <MetricCard
-                    label="Selected account"
-                    value={selectedAccount?.trust?.score ?? "-"}
-                    caption={selectedAccount?.user?.name || selectedAccount?.user?.email || "Chưa chọn account"}
-                    icon={<PsychologyIcon color="primary" />}
-                  />
-                </Grid>
-              </Grid>
-
-              <Grid container spacing={2}>
-                <Grid item xs={12} lg={4}>
-                  <AccountList
-                    accounts={accounts}
-                    selectedUserId={selectedUserId}
-                    onSelect={handleSelectUser}
-                  />
-                </Grid>
-                <Grid item xs={12} lg={8}>
-                  <Stack spacing={2}>
-                    {loadingDetail ? (
-                      <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-                        <CircularProgress />
-                      </Card>
-                    ) : detailError ? (
-                      <Alert severity="error">
-                        {detailError?.data?.message || "Không tải được chi tiết tài khoản."}
-                      </Alert>
-                    ) : detail ? (
-                      <>
-                        <TrustPanel detail={detail} />
-                        <ExplainablePanel
-                          detail={detail}
-                          explanation={explanation}
-                          onExplain={handleExplain}
-                          explaining={explaining}
-                        />
-                        <BaselinePanel detail={detail} />
-                        <GraphPanel detail={detail} />
-                        <SessionPanel detail={detail} />
-                      </>
-                    ) : (
-                      <Alert severity="info">Chọn một tài khoản để xem chi tiết.</Alert>
-                    )}
-                  </Stack>
-                </Grid>
-              </Grid>
-            </Stack>
-          )}
-        </Stack>
-      </MDBox>
+              <Button
+                variant="outlined"
+                color="inherit"
+                startIcon={<Icon>refresh</Icon>}
+                disabled={fetchingOverview || fetchingDetail}
+                onClick={() => {
+                  refetch();
+                  if (selectedUserId) refetchDetail();
+                }}
+              >
+                Tải lại
+              </Button>
+            </>
+          ) : null
+        }
+      />
+      <div className="kit-stack">
+        <div>
+          <Segments
+            label="Phần của trang"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "dashboard", label: "Theo dõi" },
+              { value: "settings", label: "Cài đặt" },
+            ]}
+          />
+        </div>
+      {tab === "dashboard" ? (
+        dashboard
+      ) : settingsQuery.isError ? (
+        <Section flush>
+          <LoadError
+            what="cài đặt"
+            error={settingsQuery.error}
+            onRetry={settingsQuery.refetch}
+          />
+        </Section>
+      ) : (
+        <SettingsPanel response={settingsQuery.data} onSave={saveSettings} saving={saving} />
+      )}
+      </div>
       <Footer />
     </DashboardLayout>
   );

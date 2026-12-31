@@ -1,42 +1,33 @@
-import React, { useState } from "react";
-import PropTypes from "prop-types";
+// Bản cập nhật qua mạng của app: xem số máy đã nhận, tắt bản lỗi. Phát hành vẫn làm bằng lệnh.
+import { useState } from "react";
+import { toast } from "react-toastify";
+
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
-  Container,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  Grid,
-  IconButton,
-  ListItemIcon,
-  ListItemText,
-  Menu,
-  MenuItem,
-  Paper,
-  Skeleton,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
 } from "dreamspos/ui";
 import { DataGrid } from "dreamspos/ui/DataGrid";
 import {
-  Android,
-  Apple,
-  BugReport,
-  CheckCircle,
-  Delete,
-  Download,
-  MoreVert,
-  Refresh,
-  Storage,
-} from "@mui/icons-material";
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  Section,
+  Segments,
+  Stats,
+  Tag,
+  confirmDialog,
+  fmtBytes,
+  fmtDateTime,
+  fmtNumber,
+} from "dreamspos/kit";
 import {
   useDeactivateOtaVersionMutation,
   useGetOtaAnalyticsQuery,
@@ -44,568 +35,322 @@ import {
 } from "../../slices/otaApiSlice";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import AnalyticsChart from "./components/AnalyticsChart";
 import FailedUpdatesTable from "./components/FailedUpdatesTable";
 import TestUpdateModal from "./components/TestUpdateModal";
+import { Lb, LoadError, Loading, errText } from "../settings/parts";
 
-const formatBytes = (bytes) => {
-  if (!bytes) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
-};
-
-const formatDate = (date) => {
-  if (!date) return "-";
-  return new Date(date).toLocaleString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
-
-const formatNumber = (num) => new Intl.NumberFormat("vi-VN").format(Number(num) || 0);
-
-const truncateMiddle = (value, head = 10, tail = 8) => {
-  const text = String(value || "");
-  if (!text) return "-";
-  if (text.length <= head + tail + 3) return text;
-  return `${text.slice(0, head)}...${text.slice(-tail)}`;
-};
-
-const StatsCard = ({ title, value, icon, subtitle }) => (
-  <Card sx={{ height: "100%" }}>
-    <CardContent>
-      <Box display="flex" justifyContent="space-between" alignItems="flex-start">
-        <Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-            {title}
-          </Typography>
-          <Typography variant="h4" fontWeight="bold">
-            {value}
-          </Typography>
-          {subtitle ? (
-            <Typography variant="caption" color="text.secondary">
-              {subtitle}
-            </Typography>
-          ) : null}
-        </Box>
-        <Box
-          sx={{
-            bgcolor: "action.hover",
-            borderRadius: 2,
-            p: 1,
-            display: "flex",
-          }}
-        >
-          {icon}
-        </Box>
-      </Box>
-    </CardContent>
-  </Card>
-);
-
-StatsCard.propTypes = {
-  title: PropTypes.string.isRequired,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  icon: PropTypes.node,
-  subtitle: PropTypes.string,
-};
-
-const DetailRow = ({ label, value, mono = false }) => (
-  <Box py={1.25}>
-    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>
-      {label}
-    </Typography>
-    <Typography
-      variant="body2"
-      sx={{
-        fontFamily: mono ? "monospace" : "inherit",
-        wordBreak: "break-word",
-      }}
-    >
-      {value || "-"}
-    </Typography>
-  </Box>
-);
-
-DetailRow.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  mono: PropTypes.bool,
-};
-
-const VersionActions = ({ version, onDeactivate, isLoading }) => {
-  const [anchorEl, setAnchorEl] = useState(null);
-
-  const handleMenuOpen = (event) => {
-    event.stopPropagation();
-    setAnchorEl(event.currentTarget);
-  };
-
-  const handleMenuClose = () => setAnchorEl(null);
-
-  const handleDeactivate = () => {
-    handleMenuClose();
-    onDeactivate(version.bundleId);
-  };
-
-  if (!version.enabled) {
-    return null;
-  }
-
-  return (
-    <>
-      <IconButton size="small" onClick={handleMenuOpen} disabled={isLoading}>
-        <MoreVert />
-      </IconButton>
-      <Menu anchorEl={anchorEl} open={Boolean(anchorEl)} onClose={handleMenuClose}>
-        <MenuItem onClick={handleDeactivate} sx={{ color: "error.main" }}>
-          <ListItemIcon>
-            <Delete fontSize="small" color="error" />
-          </ListItemIcon>
-          <ListItemText>Tắt bundle này</ListItemText>
-        </MenuItem>
-      </Menu>
-    </>
-  );
-};
-
-VersionActions.propTypes = {
-  version: PropTypes.object.isRequired,
-  onDeactivate: PropTypes.func.isRequired,
-  isLoading: PropTypes.bool,
-};
+const channelLabel = (c) =>
+  !c || c === "production" ? "Người dùng thật" : c === "staging" ? "Chạy thử" : c;
+const noteOf = (b) => b.message || b.description || "Không có ghi chú";
 
 export default function OTAAdminPage() {
   const [platform, setPlatform] = useState("android");
-  const [testModalOpen, setTestModalOpen] = useState(false);
-  const [analyticsDays, setAnalyticsDays] = useState(7);
-  const [selectedBundle, setSelectedBundle] = useState(null);
+  const [testOpen, setTestOpen] = useState(false);
+  const [days, setDays] = useState(7);
+  const [status, setStatus] = useState("");
+  const [picked, setPicked] = useState(null);
 
-  const {
-    data: versions = [],
-    isLoading: versionsLoading,
-    refetch: refetchVersions,
-  } = useGetOtaVersionsQuery(platform);
+  const listQ = useGetOtaVersionsQuery(platform);
+  const statQ = useGetOtaAnalyticsQuery({ platform, days });
+  const [deactivate, { isLoading: deactivating }] = useDeactivateOtaVersionMutation();
+  // currentData: đổi hệ máy thì không để lẫn số liệu của hệ máy trước
+  const all = listQ.currentData || [];
+  const rows = all.filter((b) => !status || Boolean(b.enabled) === (status === "on"));
+  const totals = statQ.currentData?.totals;
+  const system = platform === "android" ? "Android" : "iOS";
 
-  const {
-    data: analytics,
-    isLoading: analyticsLoading,
-    refetch: refetchAnalytics,
-  } = useGetOtaAnalyticsQuery({
-    platform,
-    days: analyticsDays,
-  });
-
-  const [deactivate, { isLoading: deactivateLoading }] = useDeactivateOtaVersionMutation();
-
-  const handlePlatformChange = (_, newPlatform) => {
-    if (newPlatform) setPlatform(newPlatform);
-  };
-
-  const handleDeactivate = async (bundleId) => {
-    if (!window.confirm(`Bạn có chắc muốn tắt bundle ${bundleId}?`)) {
-      return;
-    }
-
+  const turnOff = async (bundle) => {
+    const yes = await confirmDialog({
+      title: "Tắt bản cập nhật này?",
+      text: `${noteOf(bundle)}. Máy ${system} chưa nhận sẽ không nhận bản này nữa. Trang này không có nút bật lại, muốn dùng lại phải làm bằng lệnh phát hành.`,
+      confirm: "Tắt bản này",
+      danger: true,
+    });
+    if (!yes) return;
     try {
-      await deactivate({ platform, bundleId }).unwrap();
-    } catch (error) {
-      console.error("Deactivate failed:", error);
+      await deactivate({ platform, bundleId: bundle.bundleId }).unwrap();
+      setPicked(null);
+      toast.success("Đã tắt bản cập nhật.");
+    } catch (e) {
+      toast.error(`Chưa tắt được bản cập nhật. ${errText(e)}`);
     }
-  };
-
-  const handleRefresh = () => {
-    refetchVersions();
-    refetchAnalytics();
   };
 
   const columns = [
     {
-      field: "bundleId",
-      headerName: "Bundle ID",
-      minWidth: 240,
-      flex: 1.15,
-      renderCell: (params) => (
-        <Box py={0.5}>
-          <Typography fontWeight="medium" fontFamily="monospace">
-            {truncateMiddle(params.value, 12, 8)}
-          </Typography>
-          <Box display="flex" gap={0.5} mt={0.5} flexWrap="wrap">
-            {params.row.isLatest ? <Chip label="Mới nhất" size="small" color="success" /> : null}
-            {params.row.shouldForceUpdate ? (
-              <Chip label="Force update" size="small" color="error" variant="outlined" />
-            ) : null}
-          </Box>
-        </Box>
+      field: "message",
+      headerName: "Bản cập nhật",
+      flex: 1.6,
+      minWidth: 260,
+      renderCell: ({ row }) => (
+        <span className="ht-two">
+          <strong>{noteOf(row)}</strong>
+          <small>
+            {channelLabel(row.channel)}, {fmtBytes(row.size, "không rõ dung lượng")}
+          </small>
+        </span>
       ),
     },
     {
       field: "targetAppVersion",
-      headerName: "App đích",
-      width: 140,
-      renderCell: (params) => <Chip label={params.value || "-"} size="small" variant="outlined" />,
-    },
-    {
-      field: "channel",
-      headerName: "Channel",
-      width: 120,
-      renderCell: (params) => (
-        <Chip label={params.value || "production"} size="small" color="primary" variant="outlined" />
-      ),
-    },
-    {
-      field: "downloads",
-      headerName: "Downloads",
-      width: 120,
-      valueGetter: (params) => params.row?.stats?.downloads || 0,
-      valueFormatter: (params) => formatNumber(params.value),
-    },
-    {
-      field: "successfulUpdates",
-      headerName: "Thành công",
-      width: 120,
-      valueGetter: (params) => params.row?.stats?.successfulUpdates || 0,
-      valueFormatter: (params) => formatNumber(params.value),
-    },
-    {
-      field: "failedUpdates",
-      headerName: "Thất bại",
-      width: 120,
-      valueGetter: (params) => params.row?.stats?.failedUpdates || 0,
-      valueFormatter: (params) => formatNumber(params.value),
-    },
-    {
-      field: "message",
-      headerName: "Ghi chú",
-      minWidth: 220,
-      flex: 1,
-      renderCell: (params) => (
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-            whiteSpace: "normal",
-            lineHeight: 1.5,
-          }}
-        >
-          {params.value || "-"}
-        </Typography>
-      ),
-    },
-    {
-      field: "size",
-      headerName: "Kích thước",
-      width: 120,
-      valueFormatter: (params) => formatBytes(params.value),
-    },
-    {
-      field: "gitCommitHash",
-      headerName: "Commit",
-      width: 130,
-      renderCell: (params) => (
-        <Typography variant="body2" fontFamily="monospace">
-          {truncateMiddle(params.value, 7, 5)}
-        </Typography>
+      headerName: "Cho app",
+      width: 95,
+      renderCell: ({ value }) => (
+        <span>
+          <Lb>Cho app</Lb>
+          {value || "Không rõ"}
+        </span>
       ),
     },
     {
       field: "enabled",
       headerName: "Trạng thái",
-      width: 130,
-      renderCell: (params) => (
-        <Chip
-          label={params.value ? "Đang bật" : "Đã tắt"}
-          size="small"
-          color={params.value ? "success" : "warning"}
-          variant={params.value ? "filled" : "outlined"}
-        />
+      width: 165,
+      renderCell: ({ row }) => (
+        <span className="kit-row">
+          <Tag tone={row.enabled ? "good" : "default"}>{row.enabled ? "Đang bật" : "Đã tắt"}</Tag>
+          {row.isLatest ? <Tag tone="info">Mới nhất</Tag> : null}
+          {row.shouldForceUpdate ? <Tag tone="warn">Bắt buộc</Tag> : null}
+        </span>
+      ),
+    },
+    {
+      field: "successfulUpdates",
+      headerName: "Đã cài",
+      width: 140,
+      type: "number",
+      valueGetter: ({ row }) => row?.stats?.successfulUpdates || 0,
+      renderCell: ({ row, value }) => (
+        <span className="ht-two">
+          <span className="kit-num">
+            <Lb>Đã cài</Lb>
+            {fmtNumber(value)} máy
+          </span>
+          <small>{fmtNumber(row.stats?.downloads)} lượt tải</small>
+        </span>
+      ),
+    },
+    {
+      field: "failedUpdates",
+      headerName: "Lỗi",
+      width: 75,
+      type: "number",
+      valueGetter: ({ row }) => row?.stats?.failedUpdates || 0,
+      renderCell: ({ value }) => (
+        <span className="kit-num">
+          <Lb>Lỗi</Lb>
+          {fmtNumber(value)}
+        </span>
       ),
     },
     {
       field: "createdAt",
-      headerName: "Ngày deploy",
-      width: 170,
-      valueFormatter: (params) => formatDate(params.value),
+      headerName: "Phát hành lúc",
+      width: 145,
+      renderCell: ({ value }) => (
+        <span className="kit-num">
+          <Lb>Phát hành</Lb>
+          {fmtDateTime(value)}
+        </span>
+      ),
     },
     {
       field: "actions",
       headerName: "",
-      width: 60,
+      width: 130,
+      align: "right",
       sortable: false,
-      filterable: false,
-      disableColumnMenu: true,
-      renderCell: (params) => (
-        <VersionActions
-          version={params.row}
-          onDeactivate={handleDeactivate}
-          isLoading={deactivateLoading}
-        />
+      renderCell: ({ row }) => (
+        <span className="kit-row ht-end0">
+          <button type="button" className="kit-link" onClick={() => setPicked(row)}>
+            Chi tiết
+          </button>
+          {row.enabled ? (
+            <MoreMenu
+              items={[
+                {
+                  label: "Tắt bản này",
+                  icon: "block",
+                  danger: true,
+                  disabled: deactivating,
+                  onClick: () => turnOff(row),
+                },
+              ]}
+            />
+          ) : null}
+        </span>
       ),
     },
   ];
 
+  const offCount = statQ.currentData?.recentDisabledBundles?.length || 0;
+
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Container maxWidth="xl" sx={{ py: 4 }}>
-        <Box display="flex" justifyContent="space-between" alignItems="center" mb={4}>
-          <Box>
-            <Typography variant="h4" fontWeight="bold" gutterBottom>
-              OTA Update Manager
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Trang này đọc bundle thật từ hot-updater và số liệu tải/cài từ telemetry mới.
-            </Typography>
-          </Box>
-
-          <Box display="flex" gap={2}>
-            <ToggleButtonGroup
-              value={platform}
-              exclusive
-              onChange={handlePlatformChange}
-              size="small"
-            >
-              <ToggleButton value="android">
-                <Android sx={{ mr: 1 }} /> Android
-              </ToggleButton>
-              <ToggleButton value="ios">
-                <Apple sx={{ mr: 1 }} /> iOS
-              </ToggleButton>
-            </ToggleButtonGroup>
-
+      <PageTop
+        desc="Bản sửa lỗi app tự tải về, không cần lên App Store hay Google Play. Phát hành bản mới vẫn làm bằng lệnh trên máy lập trình."
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" onClick={() => setTestOpen(true)}>
+              Thử kiểm tra cập nhật
+            </Button>
             <Button
               variant="outlined"
-              startIcon={<BugReport />}
-              onClick={() => setTestModalOpen(true)}
+              color="inherit"
+              disabled={listQ.isFetching || statQ.isFetching}
+              onClick={() => {
+                listQ.refetch();
+                statQ.refetch();
+              }}
             >
-              Test Update
+              {listQ.isFetching || statQ.isFetching ? "Đang tải…" : "Tải lại"}
             </Button>
-
-            <Button variant="contained" startIcon={<Refresh />} onClick={handleRefresh}>
-              Làm mới
-            </Button>
-          </Box>
-        </Box>
-
-        <Alert severity="info" sx={{ mb: 3 }}>
-          Deploy bundle vẫn đi qua CLI hot-updater. Trang này chỉ đọc dữ liệu thật từ D1/R2 và
-          telemetry mới của app mobile.
-        </Alert>
-
-        <Grid container spacing={3} mb={4}>
-          <Grid item xs={12} sm={6} md={3}>
-            {analyticsLoading ? (
-              <Skeleton variant="rounded" height={120} />
-            ) : (
-              <StatsCard
-                title="Tổng lượt tải"
-                value={formatNumber(analytics?.totals?.downloads || 0)}
-                icon={<Download />}
-                subtitle={`${analyticsDays} ngày qua`}
-              />
-            )}
-          </Grid>
-          <Grid item xs={12} sm={6} md={3}>
-            {analyticsLoading ? (
-              <Skeleton variant="rounded" height={120} />
-            ) : (
-              <StatsCard
-                title="Cập nhật thành công"
-                value={formatNumber(analytics?.totals?.success || 0)}
-                icon={<CheckCircle />}
-                subtitle={`${analyticsDays} ngày qua`}
-              />
-            )}
-          </Grid>
-          <Grid item xs={12} sm={6} md={3}>
-            {analyticsLoading ? (
-              <Skeleton variant="rounded" height={120} />
-            ) : (
-              <StatsCard
-                title="Cập nhật thất bại"
-                value={formatNumber(analytics?.totals?.failed || 0)}
-                icon={<BugReport />}
-                subtitle={`${analyticsDays} ngày qua`}
-              />
-            )}
-          </Grid>
-          <Grid item xs={12} sm={6} md={3}>
-            {analyticsLoading ? (
-              <Skeleton variant="rounded" height={120} />
-            ) : (
-              <StatsCard
-                title="Tổng bundle deploy"
-                value={formatNumber(analytics?.totals?.deployments || 0)}
-                icon={<Storage />}
-                subtitle={`${formatNumber(analytics?.totals?.channels || 0)} channel`}
-              />
-            )}
-          </Grid>
-        </Grid>
-
-        {analytics?.recentDisabledBundles?.length > 0 ? (
-          <Alert severity="warning" sx={{ mb: 3 }}>
-            Có {analytics.recentDisabledBundles.length} bundle đang ở trạng thái đã tắt trên{" "}
-            {platform}.
-          </Alert>
-        ) : null}
-
-        <Grid container spacing={3} mb={4}>
-          <Grid item xs={12} md={8}>
-            <AnalyticsChart
-              platform={platform}
-              days={analyticsDays}
-              onDaysChange={setAnalyticsDays}
-            />
-          </Grid>
-          <Grid item xs={12} md={4}>
-            <FailedUpdatesTable platform={platform} />
-          </Grid>
-        </Grid>
-
-        <Paper sx={{ width: "100%" }}>
-          <Box
-            display="flex"
-            justifyContent="space-between"
-            alignItems="center"
-            p={2}
-            borderBottom={1}
-            borderColor="divider"
-          >
-            <Typography variant="h6">Danh sách bundle deploy</Typography>
-            <Chip label={`Nguồn: ${analytics?.source || "hot-updater"}`} size="small" variant="outlined" />
-          </Box>
-
-          <DataGrid
-            rows={versions}
-            columns={columns}
-            getRowId={(row) => row._id || row.bundleId}
-            loading={versionsLoading}
-            disableSelectionOnClick
-            hideFooterSelectedRowCount
-            rowHeight={88}
-            headerHeight={56}
-            pageSizeOptions={[10, 25, 50, 100]}
-            initialState={{
-              pagination: { paginationModel: { pageSize: 10 } },
-            }}
-            onRowClick={(params) => setSelectedBundle(params.row)}
-            autoHeight
-            sx={{
-              border: 0,
-              "& .MuiDataGrid-cell": {
-                py: 2,
-                alignItems: "center",
-                cursor: "pointer",
-              },
-              "& .MuiDataGrid-columnHeaders": {
-                bgcolor: "var(--dp-soft)",
-              },
-              "& .MuiDataGrid-row:hover": {
-                bgcolor: "action.hover",
-              },
-              "& .MuiDataGrid-footerContainer": {
-                minHeight: 60,
-              },
-            }}
-            localeText={{
-              noRowsLabel: "Chưa có bundle nào được deploy",
-              MuiTablePagination: {
-                labelRowsPerPage: "Số dòng:",
-                labelDisplayedRows: ({ from, to, count }) =>
-                  `${from}-${to} trong ${count !== -1 ? count : `hơn ${to}`}`,
-              },
-            }}
-            slots={{
-              noRowsOverlay: () => (
-                <Box
-                  display="flex"
-                  flexDirection="column"
-                  alignItems="center"
-                  justifyContent="center"
-                  height="100%"
-                  py={8}
-                >
-                  <Typography color="text.secondary">
-                    Chưa có bundle nào được deploy qua hot-updater
-                  </Typography>
-                </Box>
-              ),
-            }}
-          />
-        </Paper>
-
-        <Dialog open={Boolean(selectedBundle)} onClose={() => setSelectedBundle(null)} maxWidth="md" fullWidth>
-          <DialogTitle>Chi tiết bundle OTA</DialogTitle>
-          <DialogContent dividers>
-            {selectedBundle ? (
-              <Box>
-                <Box
-                  display="grid"
-                  gridTemplateColumns={{ xs: "1fr", md: "1fr 1fr" }}
-                  gap={2}
-                >
-                  <DetailRow label="Bundle ID" value={selectedBundle.bundleId} mono />
-                  <DetailRow label="Phiên bản app đích" value={selectedBundle.targetAppVersion} />
-                  <DetailRow label="Channel" value={selectedBundle.channel} />
-                  <DetailRow
-                    label="Trạng thái"
-                    value={selectedBundle.enabled ? "Đang bật" : "Đã tắt"}
-                  />
-                  <DetailRow
-                    label="Force update"
-                    value={selectedBundle.shouldForceUpdate ? "Có" : "Không"}
-                  />
-                  <DetailRow label="Kích thước" value={formatBytes(selectedBundle.size)} />
-                  <DetailRow label="Commit" value={selectedBundle.gitCommitHash} mono />
-                  <DetailRow label="Ngày deploy" value={formatDate(selectedBundle.createdAt)} />
-                  <DetailRow
-                    label="Downloads"
-                    value={formatNumber(selectedBundle?.stats?.downloads || 0)}
-                  />
-                  <DetailRow
-                    label="Cập nhật thành công"
-                    value={formatNumber(selectedBundle?.stats?.successfulUpdates || 0)}
-                  />
-                  <DetailRow
-                    label="Cập nhật thất bại"
-                    value={formatNumber(selectedBundle?.stats?.failedUpdates || 0)}
-                  />
-                  <DetailRow
-                    label="Được thấy bản update"
-                    value={formatNumber(selectedBundle?.stats?.updateAvailable || 0)}
-                  />
-                </Box>
-
-                <Divider sx={{ my: 2 }} />
-
-                <DetailRow label="Mô tả" value={selectedBundle.message || selectedBundle.description} />
-                <DetailRow label="File hash" value={selectedBundle.fileHash} mono />
-                <DetailRow label="Fingerprint hash" value={selectedBundle.fingerprintHash} mono />
-                <DetailRow label="Storage URI" value={selectedBundle.storageUri} mono />
-              </Box>
-            ) : null}
-          </DialogContent>
-          <DialogActions sx={{ px: 3, py: 2 }}>
-            <Button onClick={() => setSelectedBundle(null)}>Đóng</Button>
-          </DialogActions>
-        </Dialog>
-
-        <TestUpdateModal
-          open={testModalOpen}
-          onClose={() => setTestModalOpen(false)}
-          platform={platform}
+          </>
+        }
+      />
+      <div className="kit-stack ht">
+        <Segments
+          label="Hệ máy"
+          value={platform}
+          onChange={setPlatform}
+          options={[
+            { value: "android", label: "Android" },
+            { value: "ios", label: "iOS" },
+          ]}
         />
-      </Container>
+        {totals ? (
+          <Stats
+            items={[
+              { label: "Lượt tải", value: fmtNumber(totals.downloads), note: `${days} ngày qua` },
+              { label: "Cài thành công", value: fmtNumber(totals.success), note: `${days} ngày qua` },
+              {
+                label: "Cài lỗi",
+                value: fmtNumber(totals.failed),
+                note: `${days} ngày qua`,
+                tone: totals.failed ? "bad" : undefined,
+              },
+              {
+                label: "Bản đã phát hành",
+                value: fmtNumber(totals.deployments),
+                note: `${offCount ? `${fmtNumber(offCount)} bản đã tắt gần đây, ` : ""}${fmtNumber(totals.channels)} kênh`,
+              },
+            ]}
+          />
+        ) : statQ.isFetching ? (
+          <Loading rows={1} height={96} />
+        ) : statQ.error ? (
+          <Alert severity="error">Chưa tải được số liệu cài đặt. {errText(statQ.error)}</Alert>
+        ) : null}
+        <FilterBar onClear={status ? () => setStatus("") : null}>
+          <Pick
+            label="Trạng thái"
+            value={status}
+            onChange={setStatus}
+            options={[
+              { value: "", label: "Tất cả" },
+              { value: "on", label: "Đang bật" },
+              { value: "off", label: "Đã tắt" },
+            ]}
+          />
+        </FilterBar>
+        <Section flush className="ht-flush">
+          {listQ.isFetching && !listQ.currentData ? (
+            <div className="ht-bar">
+              <Loading rows={5} />
+            </div>
+          ) : listQ.error ? (
+            <LoadError
+              title="Chưa tải được danh sách bản cập nhật"
+              error={listQ.error}
+              onRetry={listQ.refetch}
+              busy={listQ.isFetching}
+            />
+          ) : !rows.length ? (
+            <Empty
+              icon="system_update"
+              title={all.length ? "Không có bản nào khớp" : `Chưa có bản cập nhật ${system} nào`}
+              text={all.length ? "Đổi trạng thái đang lọc." : "Bản phát hành bằng lệnh sẽ hiện ở đây."}
+            />
+          ) : (
+            <DataGrid
+              className="ht-grid"
+              rows={rows}
+              columns={columns}
+              getRowId={(row) => row._id || row.bundleId}
+              loading={listQ.isFetching}
+              pageSizeOptions={[10, 25, 50, 100]}
+              initialState={{ pagination: { paginationModel: { pageSize: 10, page: 0 } } }}
+              onRowClick={({ row }) => setPicked(row)}
+              autoHeight
+            />
+          )}
+        </Section>
+        <div className="kit-split">
+          <AnalyticsChart platform={platform} days={days} onDaysChange={setDays} />
+          <FailedUpdatesTable platform={platform} />
+        </div>
+      </div>
+
+      <Dialog open={Boolean(picked)} onClose={() => setPicked(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Chi tiết bản cập nhật</DialogTitle>
+        <DialogContent className="ht">
+          {picked ? (
+            <>
+              <p className="ht-lead">{noteOf(picked)}</p>
+              <Facts
+                rows={[
+                  ["Trạng thái", picked.enabled ? "Đang bật" : "Đã tắt"],
+                  ["Hệ máy", system],
+                  ["Cho phiên bản app", picked.targetAppVersion || "Không rõ"],
+                  ["Kênh", channelLabel(picked.channel)],
+                  ["Bắt buộc cập nhật", picked.shouldForceUpdate ? "Có" : "Không"],
+                  ["Dung lượng", fmtBytes(picked.size, "Không rõ")],
+                  ["Phát hành lúc", fmtDateTime(picked.createdAt)],
+                  ["Được báo có bản mới", `${fmtNumber(picked.stats?.updateAvailable)} lượt`],
+                  ["Đã tải", `${fmtNumber(picked.stats?.downloads)} lượt`],
+                  ["Cài thành công", `${fmtNumber(picked.stats?.successfulUpdates)} máy`],
+                  ["Cài lỗi", `${fmtNumber(picked.stats?.failedUpdates)} máy`],
+                ]}
+              />
+              <div className="ht-sect">
+                <Fold>
+                  <Facts
+                    rows={[
+                      ["Mã bản cập nhật", picked.bundleId],
+                      ["Tên kênh", picked.channel || "production"],
+                      ["Mã phiên bản mã nguồn", picked.gitCommitHash || "Không có"],
+                      ["Mã kiểm tra tệp", picked.fileHash || "Không có"],
+                      ["Dấu vân tay bản app", picked.fingerprintHash || "Không có"],
+                      ["Nơi lưu tệp", picked.storageUri || "Không có"],
+                      ["Nguồn số liệu", statQ.currentData?.source || "hot-updater"],
+                    ]}
+                  />
+                </Fold>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+        <DialogActions>
+          {picked?.enabled ? (
+            <Button
+              variant="outlined"
+              color="error"
+              disabled={deactivating}
+              onClick={() => turnOff(picked)}
+            >
+              Tắt bản này
+            </Button>
+          ) : null}
+          <Button variant="outlined" color="inherit" onClick={() => setPicked(null)}>
+            Đóng
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <TestUpdateModal open={testOpen} onClose={() => setTestOpen(false)} platform={platform} />
+      <Footer />
     </DashboardLayout>
   );
 }

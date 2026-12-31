@@ -1,705 +1,368 @@
+// src/layouts/tournament/TournamentFormPage.jsx
+// Biểu mẫu dùng chung cho tạo mới (/new) và sửa giải (/:id/edit). Dữ liệu và kiểm tra nằm ở
+// tournamentFormModel.js. Mọi mục luôn được vẽ sẵn, danh sách mục bên trái chỉ để cuộn tới.
 /* eslint-disable react/prop-types */
-import { useEffect, useRef, useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import {
-  Box,
-  Button,
-  Grid,
-  TextField,
-  Typography,
-  Stack,
-  MenuItem,
-  Card,
-  FormControlLabel,
-  Checkbox,
-  RadioGroup,
-  Radio,
-  Skeleton,
-  Tooltip,
-  InputAdornment,
-  Slider,
-  Switch,
-  Tabs,
-  Tab,
-  Alert,
-} from "dreamspos/ui";
-import SmartToyIcon from "@mui/icons-material/SmartToy";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import PhotoLibraryIcon from "@mui/icons-material/PhotoLibrary";
-
-// === MUI X Date Pickers v5 ===
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import Autocomplete from "@mui/material/Autocomplete";
+import Icon from "@mui/material/Icon";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { DateTimePicker } from "@mui/x-date-pickers/DateTimePicker";
-
+import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import dayjs from "dayjs";
-import customParseFormat from "dayjs/plugin/customParseFormat";
-import utc from "dayjs/plugin/utc";
 import ReactQuill from "react-quill";
 import "react-quill/dist/quill.snow.css";
-import PropTypes from "prop-types";
+import { toast } from "react-toastify";
+
+import { Alert, Button, Chip, InputAdornment, Skeleton, Slider, TextField } from "dreamspos/ui";
+import { Fold, PageTop, Section, SwitchRow, Tag, confirmDialog } from "dreamspos/kit";
+import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
+import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import {
+  useCheckTournamentEventSlugQuery,
   useCreateTournamentMutation,
   useGetAdminTournamentQuery,
   useUpdateTournamentMutation,
   useUploadAvatarMutation,
   useUploadTournamentImageMutation,
-  useCheckTournamentEventSlugQuery,
-} from "../../slices/tournamentsApiSlice";
-import { useLazySearchUsersQuery } from "../../slices/adminUsersApiSlice";
-import { useListCourtClustersQuery } from "../../slices/courtClustersApiSlice";
-import { toast } from "react-toastify";
-import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
-import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import Autocomplete from "@mui/material/Autocomplete";
-import { Chip } from "dreamspos/ui";
+} from "slices/tournamentsApiSlice";
+import { useLazySearchUsersQuery } from "slices/adminUsersApiSlice";
+import { useListCourtClustersQuery } from "slices/courtClustersApiSlice";
+import TournamentTabs from "./TournamentTabs";
+import {
+  BANKS_INDEX,
+  DMYHMS,
+  FORM_SECTIONS,
+  MAX_IMG_SIZE,
+  SLUG_OK,
+  VN_PROVINCES,
+  YMDHMS,
+  ageRangeOf,
+  autoGenerateTournamentCodeFromName,
+  buildPayload,
+  captainOptionLabel,
+  changedSections,
+  emptyForm,
+  filterBankOptions,
+  formFromTournament,
+  formatMoney,
+  isValidYmdHms,
+  mergeUserOptions,
+  normalizeLocationText,
+  onlyDigits,
+  timeWarnings,
+  toEntityId,
+  toSlug,
+  userOptionId,
+  validateForm,
+} from "./tournamentFormModel";
+import "./tournamentForm.css";
 
-dayjs.extend(customParseFormat);
-dayjs.extend(utc);
+export { SEPAY_BANKS } from "./tournamentFormModel";
 
-/* ===== 63 tỉnh/thành Việt Nam ===== */
-const VN_PROVINCES = [
-  "Hà Nội",
-  "TP. Hồ Chí Minh",
-  "Hải Phòng",
-  "Đà Nẵng",
-  "Cần Thơ",
-  "An Giang",
-  "Bà Rịa - Vũng Tàu",
-  "Bắc Giang",
-  "Bắc Kạn",
-  "Bạc Liêu",
-  "Bắc Ninh",
-  "Bến Tre",
-  "Bình Dương",
-  "Bình Định",
-  "Bình Phước",
-  "Bình Thuận",
-  "Cà Mau",
-  "Cao Bằng",
-  "Đắk Lắk",
-  "Đắk Nông",
-  "Điện Biên",
-  "Đồng Nai",
-  "Đồng Tháp",
-  "Gia Lai",
-  "Hà Giang",
-  "Hà Nam",
-  "Hà Tĩnh",
-  "Hải Dương",
-  "Hậu Giang",
-  "Hòa Bình",
-  "Hưng Yên",
-  "Khánh Hòa",
-  "Kiên Giang",
-  "Kon Tum",
-  "Lai Châu",
-  "Lâm Đồng",
-  "Lạng Sơn",
-  "Lào Cai",
-  "Long An",
-  "Nam Định",
-  "Nghệ An",
-  "Ninh Bình",
-  "Ninh Thuận",
-  "Phú Thọ",
-  "Phú Yên",
-  "Quảng Bình",
-  "Quảng Nam",
-  "Quảng Ngãi",
-  "Quảng Ninh",
-  "Quảng Trị",
-  "Sóc Trăng",
-  "Sơn La",
-  "Tây Ninh",
-  "Thái Bình",
-  "Thái Nguyên",
-  "Thanh Hóa",
-  "Thừa Thiên Huế",
-  "Tiền Giang",
-  "Trà Vinh",
-  "Tuyên Quang",
-  "Vĩnh Long",
-  "Vĩnh Phúc",
-  "Yên Bái",
+const SITE = "https://pickletour.vn/tournament/";
+const DRIVE_FOLDER = /drive\.google\.com\/(drive\/)?(u\/\d+\/)?folders\/|[?&]id=/;
+const QUILL_FORMATS = [
+  "header",
+  "bold",
+  "italic",
+  "underline",
+  "strike",
+  "list",
+  "bullet",
+  "indent",
+  "link",
+  "blockquote",
+  "code-block",
+  "align",
+  "color",
+  "background",
+  "image",
 ];
 
-export const SEPAY_BANKS = [
-  { value: "Vietcombank", label: "Vietcombank - Ngân hàng TMCP Ngoại Thương Việt Nam" },
-  { value: "VietinBank", label: "VietinBank - Ngân hàng TMCP Công thương Việt Nam" },
-  { value: "MBBank", label: "MBBank - Ngân hàng TMCP Quân đội" },
-  { value: "ACB", label: "ACB - Ngân hàng TMCP Á Châu" },
-  { value: "VPBank", label: "VPBank - Ngân hàng TMCP Việt Nam Thịnh Vượng" },
-  { value: "TPBank", label: "TPBank - Ngân hàng TMCP Tiên Phong" },
-  { value: "MSB", label: "MSB - Ngân hàng TMCP Hàng Hải" },
-  { value: "NamABank", label: "NamABank - Ngân hàng TMCP Nam Á" },
-  { value: "LienVietPostBank", label: "LienVietPostBank - Ngân hàng TMCP Bưu Điện Liên Việt" },
-  { value: "VietCapitalBank", label: "VietCapitalBank - Ngân hàng TMCP Bản Việt" },
-  { value: "BIDV", label: "BIDV - Ngân hàng TMCP Đầu tư và Phát triển Việt Nam" },
-  { value: "Sacombank", label: "Sacombank - Ngân hàng TMCP Sài Gòn Thương Tín" },
-  { value: "VIB", label: "VIB - Ngân hàng TMCP Quốc tế Việt Nam" },
-  { value: "HDBank", label: "HDBank - Ngân hàng TMCP Phát triển Thành phố Hồ Chí Minh" },
-  { value: "SeABank", label: "SeABank - Ngân hàng TMCP Đông Nam Á" },
-  { value: "GPBank", label: "GPBank - Ngân hàng TM TNHH MTV Dầu Khí Toàn Cầu" },
-  { value: "PVcomBank", label: "PVcomBank - Ngân hàng TMCP Đại Chúng Việt Nam" },
-  { value: "NCB", label: "NCB - Ngân hàng TMCP Quốc Dân" },
-  { value: "ShinhanBank", label: "ShinhanBank - Ngân hàng TNHH MTV Shinhan Việt Nam" },
-  { value: "SCB", label: "SCB - Ngân hàng TMCP Sài Gòn" },
-  { value: "PGBank", label: "PGBank - Ngân hàng TMCP Xăng dầu Petrolimex" },
-  { value: "Agribank", label: "Agribank - Ngân hàng Nông nghiệp và PTNT Việt Nam" },
-  { value: "Techcombank", label: "Techcombank - Ngân hàng TMCP Kỹ thương Việt Nam" },
-  { value: "SaigonBank", label: "SaigonBank - Ngân hàng TMCP Sài Gòn Công Thương" },
-  { value: "DongABank", label: "DongABank - Ngân hàng TMCP Đông Á" },
-  { value: "BacABank", label: "BacABank - Ngân hàng TMCP Bắc Á" },
-  {
-    value: "StandardChartered",
-    label: "StandardChartered - NH TNHH MTV Standard Chartered Bank Việt Nam",
-  },
-  { value: "Oceanbank", label: "Oceanbank - Ngân hàng TM TNHH MTV Đại Dương" },
-  { value: "VRB", label: "VRB - Ngân hàng Liên doanh Việt - Nga" },
-  { value: "ABBANK", label: "ABBANK - Ngân hàng TMCP An Bình" },
-  { value: "VietABank", label: "VietABank - Ngân hàng TMCP Việt Á" },
-  { value: "Eximbank", label: "Eximbank - Ngân hàng TMCP Xuất Nhập khẩu Việt Nam" },
-  { value: "VietBank", label: "VietBank - Ngân hàng TMCP Việt Nam Thương Tín" },
-  { value: "IndovinaBank", label: "IndovinaBank - Ngân hàng TNHH Indovina" },
-  { value: "BaoVietBank", label: "BaoVietBank - Ngân hàng TMCP Bảo Việt" },
-  { value: "PublicBank", label: "PublicBank - Ngân hàng TNHH MTV Public Việt Nam" },
-  { value: "SHB", label: "SHB - Ngân hàng TMCP Sài Gòn - Hà Nội" },
-  { value: "CBBank", label: "CBBank - Ngân hàng TM TNHH MTV Xây dựng Việt Nam" },
-  { value: "OCB", label: "OCB - Ngân hàng TMCP Phương Đông" },
-  { value: "KienLongBank", label: "KienLongBank - Ngân hàng TMCP Kiên Long" },
-  { value: "CIMB", label: "CIMB - Ngân hàng TNHH MTV CIMB Việt Nam" },
-  { value: "HSBC", label: "HSBC - Ngân hàng TNHH MTV HSBC (Việt Nam)" },
-  { value: "DBSBank", label: "DBSBank - DBS Bank Ltd - Chi nhánh TP.HCM" },
-  { value: "Nonghyup", label: "Nonghyup - Ngân hàng Nonghyup - Chi nhánh Hà Nội" },
-  { value: "HongLeong", label: "HongLeong - Ngân hàng TNHH MTV Hong Leong Việt Nam" },
-  { value: "Woori", label: "Woori - Ngân hàng TNHH MTV Woori Việt Nam" },
-  {
-    value: "UnitedOverseas",
-    label: "UnitedOverseas - Ngân hàng United Overseas - Chi nhánh TP.HCM",
-  },
-  { value: "KookminHN", label: "KookminHN - Ngân hàng Kookmin - Chi nhánh Hà Nội" },
-  { value: "KookminHCM", label: "KookminHCM - Ngân hàng Kookmin - Chi nhánh TP.HCM" },
-  { value: "COOPBANK", label: "COOPBANK - Ngân hàng Hợp tác xã Việt Nam" },
-];
+const partId = (key) => `tf-${key}`;
+const sectionOf = (key) => FORM_SECTIONS.find((s) => s.key === key);
+const errorText = (e, fallback) => e?.data?.message || e?.error || fallback;
 
-/* ===== Alias để search ngân hàng ===== */
-const BANK_ALIASES = {
-  Vietcombank: ["VCB", "ngoai thuong"],
-  VietinBank: ["CTG", "cong thuong"],
-  BIDV: ["BIDV", "dau tu phat trien"],
-  Agribank: ["AGR", "nong nghiep"],
-  Techcombank: ["TCB", "ky thuong"],
-  MBBank: ["MBB", "MB", "quan doi"],
-  ACB: ["ACB", "a chau"],
-  VPBank: ["VPB", "viet nam thinh vuong", "vp bank"],
-  Sacombank: ["STB", "sai gon thuong tin", "sacom"],
-  TPBank: ["TPB", "tien phong"],
-  VIB: ["VIB", "quoc te"],
-  HDBank: ["HDB", "phat trien tphcm", "hd bank"],
-  SHB: ["SHB", "sai gon ha noi"],
-  Eximbank: ["EIB", "xuat nhap khau"],
-  OCB: ["OCB", "phuong dong"],
-  MSB: ["MSB", "hang hai"],
-  SeABank: ["SSB", "dong nam a"],
-  LienVietPostBank: ["LPB", "buu dien lien viet", "lienviet"],
-  SCB: ["SCB", "sai gon"],
-  PGBank: ["PGB", "xang dau petrolimex"],
-  VietBank: ["viet bank", "vb"],
-  BacABank: ["bac a", "bab"],
-  GPBank: ["dau khi toan cau"],
-  PVcomBank: ["pvcom", "dai chung"],
-  VietCapitalBank: ["ban viet", "vccb", "viet capital"],
-  SaigonBank: ["sai gon cong thuong"],
-  DongABank: ["dong a"],
-  BaoVietBank: ["baoviet"],
-  PublicBank: ["public viet nam"],
-  NCB: ["quoc dan"],
-  ShinhanBank: ["shinhan"],
-  StandardChartered: ["standard chartered", "sc"],
-  Oceanbank: ["ocean"],
-  VRB: ["viet nga", "vrb"],
-  IndovinaBank: ["indovina", "ivb"],
-  CBBank: ["xay dung"],
-  KienLongBank: ["kien long", "klb"],
-  CIMB: ["cimb"],
-  HSBC: ["hsbc"],
-  DBSBank: ["dbs"],
-  Woori: ["woori"],
-  HongLeong: ["hong leong"],
-  UnitedOverseas: ["uob", "united overseas"],
-  KookminHN: ["kookmin ha noi", "kb hn"],
-  KookminHCM: ["kookmin hcm", "kb hcm"],
-  COOPBANK: ["coopbank", "ngan hang hop tac"],
-};
-
-// helpers
-const formatMoney = (s = "") => (s || "").replace(/\D/g, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-const onlyDigits = (s = "") => (s || "").replace(/\D/g, "");
-const normalizeVi = (s = "") =>
-  s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-const normalizeLocationText = (s = "") =>
-  String(s || "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-
-const toEntityId = (value) => String(value?._id || value?.id || value || "").trim();
-
-const autoGenerateTournamentCodeFromName = (name = "") => {
-  if (!name) return "";
-  // Lấy phần trước dấu '-'
-  const base = String(name).split("-")[0] || "";
-  const tokens = base
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-
-  if (!tokens.length) return "";
-
-  const code = tokens
-    .map((token) => {
-      // Lấy ký tự chữ / số đầu tiên
-      const m = token.match(/[A-Za-z0-9]/u);
-      return m ? m[0].toUpperCase() : "";
-    })
-    .join("");
-
-  return code.length >= 3 ? code : "";
-};
-
-const BANKS_INDEX = SEPAY_BANKS.map((b) => {
-  const aliases = BANK_ALIASES[b.value] || [];
-  const hay = normalizeVi([b.value, b.label, ...aliases].join(" "));
-  return { ...b, _hay: hay, _aliases: aliases.map(normalizeVi) };
-});
-
-const filterBankOptions = (options, { inputValue }) => {
-  const q = normalizeVi(inputValue);
-  if (!q) return options.slice(0, 50);
-  const parts = q.split(/\s+/).filter(Boolean);
-
-  return options
-    .map((opt) => {
-      const hay = opt._hay;
-      let score = 0;
-      const val = normalizeVi(opt.value);
-      if (val === q) score += 120;
-      if (val.startsWith(q)) score += 90;
-      if (opt._aliases.includes(q)) score += 100;
-      if (parts.every((p) => hay.includes(p))) score += 70;
-      if (hay.startsWith(q)) score += 60;
-      if (hay.includes(q)) score += 40;
-      return { opt, score };
-    })
-    .filter((r) => r.score > 0 || q.length <= 1)
-    .sort((a, b) => b.score - a.score)
-    .map((r) => r.opt)
-    .slice(0, 30);
-};
-
-const MAX_IMG_SIZE = 10 * 1024 * 1024; // 10MB
-const YMDHMS = "YYYY-MM-DDTHH:mm:ss";
-const DMYHMS = "DD/MM/YYYY HH:mm:ss";
-const isValidYmdHms = (s) => !!s && dayjs(s, YMDHMS, true).isValid();
-
-const fixZToNaive = (s) => {
-  if (!s) return "";
-  // Nếu đã đúng dạng YYYY-MM-DDTHH:mm:ss thì giữ nguyên
-  if (isValidYmdHms(s)) return s;
-
-  // Parse ISO (có .000+07:00, hoặc Z, hoặc offset khác),
-  // rồi format lại thành "YYYY-MM-DDTHH:mm:ss" theo local time
-  const d = dayjs(s);
-  return d.isValid() ? d.format(YMDHMS) : "";
-};
-
-const toInt = (v) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? Math.floor(n) : NaN;
-};
-const computeBirthYearRange = (startDT, minAge, maxAge) => {
-  if (!isValidYmdHms(startDT)) return null;
-  const year = dayjs(startDT, YMDHMS, true).year();
-  if (!Number.isFinite(minAge) || !Number.isFinite(maxAge)) return null;
-  return {
-    minBirthYear: year - maxAge,
-    maxBirthYear: year - minAge,
-  };
-};
-
-/* ---------- Skeleton block cho UI khi đang load ---------- */
-const defaultTeamFaction = (index) => ({
-  _id: "",
-  name: index === 0 ? "Phe A" : "Phe B",
-  captainUser: null,
-  order: index,
-  isActive: true,
-});
-
-const normalizeTeamFactionsForForm = (factions = []) => {
-  const list = Array.isArray(factions)
-    ? [...factions].sort((a, b) => Number(a?.order || 0) - Number(b?.order || 0)).slice(0, 2)
-    : [];
-
-  return [0, 1].map((index) => {
-    const item = list[index] || {};
-    return {
-      ...defaultTeamFaction(index),
-      _id: item?._id || item?.id || "",
-      name: item?.name || defaultTeamFaction(index).name,
-      captainUser: item?.captainUser || null,
-      order: index,
-      isActive: item?.isActive !== false,
-    };
-  });
-};
-
-const userOptionId = (user) => String(user?._id || user?.id || "").trim();
-
-const mergeUserOptions = (...groups) => {
-  const map = new Map();
-  groups
-    .flat()
-    .filter(Boolean)
-    .forEach((user) => {
-      const key = userOptionId(user);
-      if (key) map.set(key, user);
-    });
-  return Array.from(map.values());
-};
-
-const captainOptionLabel = (user) => {
-  if (!user) return "";
-  const nickname = String(user?.nickname || user?.nickName || "").trim();
-  const name = String(user?.name || user?.fullName || "").trim();
-  const phone = String(user?.phone || "").trim();
-  const main = nickname || name || phone || "Người dùng";
-  const tail = [name && name !== main ? name : "", phone].filter(Boolean).join(" • ");
-  return tail ? `${main} • ${tail}` : main;
-};
-
-function FormSkeleton() {
-  const Line = ({ w = "100%", h = 56, sx }) => (
-    <Skeleton variant="rounded" width={w} height={h} sx={{ borderRadius: 1, ...sx }} />
-  );
-  Line.propTypes = {
-    w: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    h: PropTypes.number,
-    sx: PropTypes.any,
-  };
-  Line.defaultProps = { w: "100%", h: 56, sx: undefined };
-
-  const Text = ({ w = 200, h = 36, sx }) => (
-    <Skeleton variant="text" width={w} height={h} sx={sx} />
-  );
-  Text.propTypes = {
-    w: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
-    h: PropTypes.number,
-    sx: PropTypes.any,
-  };
-  Text.defaultProps = { w: 200, h: 36, sx: undefined };
-
+/* ── Các khối nhỏ của biểu mẫu ── */
+function Part({ name, desc, children }) {
   return (
-    <Box p={3} sx={{ backgroundColor: "background.paper", borderRadius: 1 }}>
-      <Text w={260} h={44} sx={{ mb: 2 }} />
-      <Grid container spacing={3}>
-        <Grid item xs={12} md={6}>
-          <Line />
-          <Card variant="outlined" sx={{ p: 2, mt: 2, display: "grid", gap: 1 }}>
-            <Text w={160} />
-            <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }}>
-              <Skeleton variant="rounded" width={160} height={90} sx={{ borderRadius: 1 }} />
-              <Stack direction="row" spacing={1}>
-                <Line w={120} h={40} />
-                <Line w={100} h={40} />
-              </Stack>
-            </Box>
-            <Line />
-          </Card>
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Card variant="outlined" sx={{ p: 2, mt: 2 }}>
-            <Text w={140} />
-            <Stack direction="row" spacing={2} sx={{ mt: 1 }}>
-              <Line w={180} h={32} />
-              <Line w={260} h={32} />
-            </Stack>
-            <Line sx={{ mt: 2 }} />
-            <Text w={260} sx={{ mt: 1 }} />
-          </Card>
-        </Grid>
-        <Grid item xs={12} md={6}>
-          <Line />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-          <Line sx={{ mt: 2 }} />
-        </Grid>
-        <Grid item xs={12}>
-          <Stack direction="row" spacing={2} alignItems="center">
-            <Skeleton variant="circular" width={22} height={22} />
-            <Text w={340} />
-          </Stack>
-          <Text w={420} />
-        </Grid>
-        <Grid item xs={12}>
-          <Text w={160} />
-          <Skeleton variant="rounded" height={190} sx={{ borderRadius: 1 }} />
-        </Grid>
-        <Grid item xs={12}>
-          <Text w={160} />
-          <Skeleton variant="rounded" height={240} sx={{ borderRadius: 1 }} />
-        </Grid>
-      </Grid>
-      <Stack direction="row" spacing={2} mt={3}>
-        <Line w={140} h={40} />
-        <Line w={100} h={40} />
-      </Stack>
-    </Box>
+    <div className="tf-part" id={partId(name)}>
+      <Section title={sectionOf(name).label} desc={desc}>
+        <div className="kit-stack">{children}</div>
+      </Section>
+    </div>
   );
 }
 
-// Mã nhóm giải (link gọn): các nội dung nhập CÙNG một mã được gom thành một nhóm →
-// pickletour.vn/tournament/<mã> (trang tổng quan), /<mã>/videos, /<mã>/album.
-const SLUG_OK = /^[a-z0-9-]{2,40}$/;
-const toSlug = (v) =>
-  String(v || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/gi, "d")
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "")
-    .slice(0, 40);
+function Choice({ name, label, value, onChange, options, hideLabel }) {
+  return (
+    <div role="radiogroup" aria-label={label} data-choice={name}>
+      {hideLabel ? null : <span className="tf-legend">{label}</span>}
+      <div className="tf-choice">
+        {options.map((o) => (
+          <label key={o.value} data-on={o.value === value || undefined}>
+            <input
+              type="radio"
+              name={name}
+              value={o.value}
+              checked={o.value === value}
+              onChange={() => onChange(o.value)}
+            />
+            <strong>{o.label}</strong>
+            {o.hint ? <small>{o.hint}</small> : null}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Cover({ src }) {
+  const [broken, setBroken] = useState("");
+  if (!src || broken === src) {
+    return (
+      <span>
+        <Icon>image</Icon>
+        {src ? "Không mở được ảnh này" : "Chưa có ảnh"}
+      </span>
+    );
+  }
+  return (
+    <img src={src} alt="Ảnh đại diện giải" referrerPolicy="no-referrer" onError={() => setBroken(src)} />
+  );
+}
+
+// Mã nhóm giải: các nội dung nhập CÙNG một mã được gom thành một nhóm, có trang tổng quan, video, album
 function EventSlugField({ value, tournamentId, onChange }) {
   const slug = String(value || "");
   const valid = !slug || SLUG_OK.test(slug);
   const { data, isFetching } = useCheckTournamentEventSlugQuery(
     { slug, exclude: tournamentId || "" },
-    { skip: !slug || !SLUG_OK.test(slug) },
+    { skip: !slug || !SLUG_OK.test(slug) }
   );
   const others = data?.tournaments || [];
-  const base = "https://pickletour.vn/tournament/";
+  let used = "Chưa giải nào khác dùng mã này, đây sẽ là nội dung đầu tiên của nhóm.";
+  if (isFetching) used = "Đang kiểm tra mã…";
+  else if (others.length) used = `${others.length} giải khác đang dùng mã này và sẽ chung nhóm:`;
   return (
-    <Card variant="outlined" sx={{ p: 2 }}>
-      <Typography variant="h6" sx={{ mb: 0.5 }}>
-        Mã nhóm giải (link gọn)
-      </Typography>
-      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-        Nhập CÙNG một mã cho mọi nội dung của giải (vd. 4 nội dung Thành Nam 3 đều nhập &quot;thanhnamtour3&quot;) để
-        gom thành một nhóm. Chỉ chữ thường không dấu, số và dấu gạch ngang. Để trống nếu không cần.
-      </Typography>
+    <div>
       <TextField
         fullWidth
         label="Mã nhóm giải"
-        placeholder="vd. thanhnamtour3"
+        placeholder="Ví dụ: thanhnamtour3"
         value={slug}
         onChange={(e) => onChange(toSlug(e.target.value))}
         error={!valid}
-        helperText={!valid ? "Mã cần 2–40 ký tự: chữ thường không dấu, số, dấu gạch ngang." : " "}
+        helperText={
+          valid
+            ? "Nhập cùng một mã cho mọi nội dung của giải để gom thành một nhóm, có chung trang tổng quan, video và album. Để trống nếu giải chỉ có một nội dung."
+            : "Mã cần từ 2 đến 40 ký tự, chỉ gồm chữ thường không dấu, số và dấu gạch ngang."
+        }
       />
       {slug && valid ? (
-        <Stack spacing={0.75} sx={{ mt: 0.5 }}>
-          <Typography variant="body2">
-            Link nhóm:{" "}
-            <a href={base + slug} target="_blank" rel="noopener noreferrer">
-              {base + slug}
-            </a>
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Video: {base + slug}/videos · Album: {base + slug}/album
-          </Typography>
-          <Typography variant="body2" color={others.length ? "text.primary" : "text.secondary"}>
-            {isFetching
-              ? "Đang kiểm tra mã…"
-              : others.length
-                ? `Mã này đang dùng cho ${others.length} giải khác (sẽ chung nhóm với giải này):`
-                : "Chưa giải nào khác dùng mã này — giải này sẽ là nội dung đầu tiên của nhóm."}
-          </Typography>
-          {others.length ? (
-            <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+        <div className="kit-sub" style={{ marginTop: 8 }}>
+          Trang nhóm:{" "}
+          <a className="tf-link" href={SITE + slug} target="_blank" rel="noopener noreferrer">
+            {SITE + slug}
+          </a>
+          {", thêm "}
+          <b>/videos</b> để xem video, <b>/album</b> để xem ảnh.
+          <br />
+          {used}
+          {others.length && !isFetching ? (
+            <ul className="kit-ask-list">
               {others.map((t) => (
-                <li key={t._id}>
-                  <Typography variant="body2">{t.name}</Typography>
-                </li>
+                <li key={t._id}>{t.name}</li>
               ))}
-            </Box>
+            </ul>
           ) : null}
-        </Stack>
+        </div>
       ) : null}
-    </Card>
+    </div>
   );
 }
-EventSlugField.propTypes = {
-  value: PropTypes.string,
-  tournamentId: PropTypes.string,
-  onChange: PropTypes.func.isRequired,
-};
 
-export default function TournamentFormPage() {
-  const { id } = useParams(); // "new" | <id>
-  const isEdit = !!id && id !== "new";
-  const { data: tour, isLoading, isFetching } = useGetAdminTournamentQuery(id, {
-    skip: !isEdit,
+function FormSkeleton() {
+  return (
+    <div className="kit-stack" aria-busy="true" aria-label="Đang tải thông tin giải">
+      {[190, 260, 170].map((h) => (
+        <div className="kit-card" key={h}>
+          <div className="kit-card-body">
+            <Skeleton width={180} height={26} />
+            <Skeleton variant="rounded" height={h} style={{ marginTop: 12 }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const leaveOk = () =>
+  confirmDialog({
+    title: "Rời trang khi chưa lưu?",
+    text: "Những thay đổi bạn vừa nhập sẽ mất.",
+    confirm: "Rời trang",
+    cancel: "Ở lại",
+    danger: true,
   });
 
-  const [createTour] = useCreateTournamentMutation();
-  const [updateTour] = useUpdateTournamentMutation();
+export default function TournamentFormPage() {
+  const { id } = useParams(); // không có hoặc "new" là tạo mới
+  const isEdit = !!id && id !== "new";
+  const {
+    data: tour,
+    isLoading,
+    isFetching,
+    error: loadError,
+    refetch,
+  } = useGetAdminTournamentQuery(id, { skip: !isEdit });
+  const [createTour, { isLoading: creating }] = useCreateTournamentMutation();
+  const [updateTour, { isLoading: updating }] = useUpdateTournamentMutation();
   const [uploadAvatar] = useUploadAvatarMutation();
   const [uploadTournamentImage] = useUploadTournamentImageMutation();
   const { data: courtClusters = [] } = useListCourtClustersQuery();
   const [searchUsers, { data: searchedUsers = [], isFetching: searchingCaptains }] =
     useLazySearchUsersQuery();
-
   const navigate = useNavigate();
-  const fileInputRef = useRef(null);
-  const captainSearchTimerRef = useRef(null);
 
-  const now = dayjs();
-  const nowStr = now.format(YMDHMS);
-  const loading = isEdit && (!tour || isLoading || isFetching);
-
-  const [form, setForm] = useState({
-    name: "",
-    code: "",
-    image: "",
-    sportType: 1,
-    groupId: 0,
-    eventType: "double",
-    abPairDraw: false,
-    tiebreakByDraw: false,
-    tournamentMode: "standard",
-    teamFactions: normalizeTeamFactionsForForm(),
-    nameDisplayMode: "nickname",
-    regOpenDT: nowStr,
-    registrationDeadlineDT: nowStr,
-    startDT: nowStr,
-    endDT: nowStr,
-    scoreCap: 0,
-    scoreGap: 0,
-    singleCap: 0,
-    location: "",
-    contactHtml: "",
-    contentHtml: "",
-    zaloGroupUrl: "",
-    photoAlbums: [], // [{ title, url }] — thư mục Google Drive công khai
-    eventSlug: "", // mã nhóm giải (link gọn) — các nội dung cùng mã gom thành một nhóm
-    maxPairs: 0,
-    noRankDelta: false,
-    allowExceedMaxRating: false,
-    isTest: false,
-    kind: "tournament", // "tournament" | "minigame"
-
-    // phạm vi chấm
-    scoringScopeType: "national",
-    scoringProvinces: [],
-
-    // ngân hàng
-    bankShortName: "",
-    bankAccountNumber: "",
-    bankAccountName: "",
-    registrationFee: "",
-    isFreeRegistration: false,
-    requireVerifiedPhoneToRegister: false,
-
-    // điều kiện
-    requireKyc: true,
-    ageRestricted: false,
-    ageMin: 0,
-    ageMax: 100,
-    allowedCourtClusterIds: [],
-  });
+  const [nowStr] = useState(() => dayjs().format(YMDHMS));
+  const [form, setForm] = useState(() => emptyForm(nowStr));
+  // Gói dữ liệu lúc vừa tải xong, để biết có gì chưa lưu
+  const [base, setBase] = useState(() => JSON.stringify(buildPayload(emptyForm(nowStr))));
+  const [problem, setProblem] = useState(null); // { field, section, message }
+  const [active, setActive] = useState(FORM_SECTIONS[0].key);
   const [captainOptions, setCaptainOptions] = useState([]);
-
-  const autoCodePreview = useMemo(() => autoGenerateTournamentCodeFromName(form.name), [form.name]);
-  const mapGeo = useMemo(() => {
-    const lat = Number(tour?.locationGeo?.lat);
-    const lon = Number(tour?.locationGeo?.lon);
-    const sameResolvedLocation =
-      normalizeLocationText(form.location) === normalizeLocationText(tour?.location || "");
-
-    if (!isEdit || !sameResolvedLocation) return null;
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-
-    return {
-      lat,
-      lon,
-      displayName: tour?.locationGeo?.displayName || tour?.location || "",
-    };
-  }, [
-    form.location,
-    isEdit,
-    tour?.location,
-    tour?.locationGeo?.displayName,
-    tour?.locationGeo?.lat,
-    tour?.locationGeo?.lon,
-  ]);
-  const locationMapUrl = useMemo(() => {
-    if (!mapGeo) return "";
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-      `${mapGeo.lat},${mapGeo.lon}`
-    )}`;
-  }, [mapGeo]);
-
   const [uploading, setUploading] = useState(false);
-
+  const fileInputRef = useRef(null);
+  const navRef = useRef(null);
+  const captainTimer = useRef(null);
   const contactQuillRef = useRef(null);
   const contentQuillRef = useRef(null);
 
+  const loading = isEdit && (isLoading || isFetching || (!tour && !loadError));
+  const saving = creating || updating;
+
+  const patch = useCallback((next) => {
+    setForm((prev) => ({ ...prev, ...next }));
+    setProblem((p) => (p && p.field in next ? null : p));
+  }, []);
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    patch({ [name]: name === "code" ? value.toUpperCase() : value });
+  };
+
+  /* ── Nạp giải vào biểu mẫu ── */
   useEffect(() => {
-    const list = Array.isArray(searchedUsers)
-      ? searchedUsers
-      : Array.isArray(searchedUsers?.items)
-      ? searchedUsers.items
-      : Array.isArray(searchedUsers?.data)
-      ? searchedUsers.data
-      : [];
-    if (!list.length) return;
-    setCaptainOptions((prev) => mergeUserOptions(prev, list));
+    if (!tour) return;
+    const next = formFromTournament(tour, nowStr);
+    setForm(next);
+    setBase(JSON.stringify(buildPayload(next)));
+    setProblem(null);
+    setCaptainOptions((prev) =>
+      mergeUserOptions(
+        prev,
+        next.teamFactions.map((item) => item?.captainUser)
+      )
+    );
+  }, [tour]);
+
+  /* ── Thay đổi chưa lưu ── */
+  const payload = useMemo(() => buildPayload(form), [form]);
+  const changed = useMemo(() => changedSections(base, payload), [base, payload]);
+  const dirty = !loading && changed.length > 0;
+
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const stay = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    // Bấm sang trang khác ở menu trái, đường dẫn, nút trên đầu: hỏi trước. TournamentTabs có guard riêng.
+    const onLink = async (e) => {
+      if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target.closest?.("a[href]");
+      if (!a || a.target === "_blank" || a.origin !== window.location.origin) return;
+      if (a.closest(".kit-tabs, .tf-editor") || a.getAttribute("href").startsWith("#")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (await leaveOk()) navigate(a.pathname + a.search + a.hash);
+    };
+    window.addEventListener("beforeunload", stay);
+    document.addEventListener("click", onLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", stay);
+      document.removeEventListener("click", onLink, true);
+    };
+  }, [dirty, navigate]);
+
+  const goAway = async (go) => {
+    if (dirty && !(await leaveOk())) return;
+    go();
+  };
+
+  /* ── Danh sách mục: cuộn tới, sáng theo mục đang xem ── */
+  const scrollToPart = (key) => {
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setActive(key);
+    document
+      .getElementById(partId(key))
+      ?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+  };
+  useEffect(() => {
+    if (loading) return undefined;
+    let frame = 0;
+    const read = () => {
+      const atEnd =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      const seen = FORM_SECTIONS.filter((s) => {
+        const el = document.getElementById(partId(s.key));
+        return el && el.getBoundingClientRect().top < 180;
+      });
+      const now = atEnd && window.scrollY > 0 ? FORM_SECTIONS[FORM_SECTIONS.length - 1] : seen.pop();
+      setActive((now || FORM_SECTIONS[0]).key);
+    };
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(read);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [loading]);
+
+  // Màn hẹp: danh sách mục là một dải ngang, kéo mục đang xem vào tầm nhìn
+  useEffect(() => {
+    const bar = navRef.current;
+    const on = bar?.querySelector("[aria-current]");
+    if (on) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - 40;
+  }, [active]);
+
+  /* ── Bản đồ: chỉ hiện khi địa điểm chưa đổi so với lần máy chủ định vị ── */
+  const lat = Number(tour?.locationGeo?.lat);
+  const lon = Number(tour?.locationGeo?.lon);
+  const hasMap =
+    isEdit &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    normalizeLocationText(form.location) === normalizeLocationText(tour?.location || "");
+
+  /* ── Đội trưởng của giải đồng đội ── */
+  useEffect(() => {
+    const list = [searchedUsers, searchedUsers?.items, searchedUsers?.data].find(Array.isArray) || [];
+    if (list.length) setCaptainOptions((prev) => mergeUserOptions(prev, list));
   }, [searchedUsers]);
-
-  const handleCaptainSearch = (value) => {
+  useEffect(() => () => clearTimeout(captainTimer.current), []);
+  const searchCaptain = (value) => {
     const keyword = String(value || "").trim();
-    if (captainSearchTimerRef.current) {
-      clearTimeout(captainSearchTimerRef.current);
-      captainSearchTimerRef.current = null;
-    }
+    clearTimeout(captainTimer.current);
     if (keyword.length < 2) return;
-    captainSearchTimerRef.current = setTimeout(() => {
-      searchUsers({ q: keyword, limit: 12 });
-    }, 250);
+    captainTimer.current = setTimeout(() => searchUsers({ q: keyword, limit: 12 }), 250);
   };
-
-  useEffect(
-    () => () => {
-      if (captainSearchTimerRef.current) {
-        clearTimeout(captainSearchTimerRef.current);
-      }
-    },
-    []
-  );
-
-  const updateTeamFaction = (index, patch) => {
-    setForm((prev) => ({
-      ...prev,
-      teamFactions: prev.teamFactions.map((item, itemIndex) =>
-        itemIndex === index ? { ...item, ...patch } : item
-      ),
-    }));
-  };
-
-  const captainAutocompleteOptions = useMemo(
+  const captainChoices = useMemo(
     () =>
       mergeUserOptions(
         captainOptions,
@@ -707,1405 +370,803 @@ export default function TournamentFormPage() {
       ),
     [captainOptions, form.teamFactions]
   );
+  const updateFaction = (index, next) =>
+    patch({
+      teamFactions: form.teamFactions.map((item, i) => (i === index ? { ...item, ...next } : item)),
+    });
 
-  const resolveUploadedUrl = (res) =>
-    res?.url || res?.path || res?.secure_url || res?.data?.url || res?.data?.path || "";
-
-  const uploadImageAndGetUrl = async (file, kind = "editor") => {
+  /* ── Tải ảnh ── */
+  const uploadImage = async (file, kind = "editor") => {
     if (!file) return null;
     if (!file.type?.startsWith("image/")) {
-      toast.error("Vui lòng chọn đúng file ảnh (PNG/JPG/WebP...)");
+      toast.error("Tệp này không phải ảnh. Chọn ảnh PNG, JPG hoặc WebP.");
       return null;
     }
     if (file.size > MAX_IMG_SIZE) {
-      toast.error("Ảnh vượt quá 10MB. Vui lòng chọn ảnh nhỏ hơn.");
+      toast.error("Ảnh nặng hơn 10 MB. Chọn ảnh nhỏ hơn.");
       return null;
     }
     try {
       setUploading(true);
-      const res = await (kind === "tournament"
-        ? uploadTournamentImage(file)
-        : uploadAvatar(file)
-      ).unwrap();
-      const url = resolveUploadedUrl(res);
-      if (!url) throw new Error("Không tìm thấy URL ảnh từ server");
+      const res = await (kind === "tournament" ? uploadTournamentImage(file) : uploadAvatar(file)).unwrap();
+      const url = res?.url || res?.path || res?.secure_url || res?.data?.url || res?.data?.path || "";
+      if (!url) throw new Error("Máy chủ không trả về đường dẫn ảnh, thử tải lại ảnh.");
       return url;
     } catch (err) {
-      toast.error(err?.data?.message || err?.message || "Upload ảnh thất bại");
+      toast.error(err?.data?.message || err?.message || "Chưa tải được ảnh lên");
       return null;
     } finally {
       setUploading(false);
     }
   };
-
-  const insertImageViaUpload = (quillRef) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      const url = await uploadImageAndGetUrl(file, "editor");
-      if (!url) return;
-      const quill = quillRef.current?.getEditor?.();
-      if (!quill) return;
-      const range = quill.getSelection(true) || { index: quill.getLength(), length: 0 };
-      quill.insertEmbed(range.index, "image", url, "user");
-      quill.setSelection(range.index + 1, 0);
-      toast.success("Chèn ảnh thành công");
-    };
-    input.click();
-  };
-
-  const makeQuillModules = (targetRef) => ({
-    toolbar: {
-      container: [
-        [{ header: [1, 2, 3, false] }],
-        ["bold", "italic", "underline", "strike"],
-        [{ color: [] }, { background: [] }],
-        [{ list: "ordered" }, { list: "bullet" }],
-        [{ align: [] }, { indent: "-1" }, { indent: "+1" }],
-        ["link", "blockquote", "code-block", "image"],
-        ["clean"],
-      ],
-      handlers: { image: () => insertImageViaUpload(targetRef) },
-    },
-    clipboard: { matchVisual: false },
-  });
-
-  const contactModules = useMemo(() => makeQuillModules(contactQuillRef), []); // eslint-disable-line
-  const contentModules = useMemo(() => makeQuillModules(contentQuillRef), []); // eslint-disable-line
-
-  const quillFormats = useMemo(
-    () => [
-      "header",
-      "bold",
-      "italic",
-      "underline",
-      "strike",
-      "list",
-      "bullet",
-      "indent",
-      "link",
-      "blockquote",
-      "code-block",
-      "align",
-      "color",
-      "background",
-      "image",
-    ],
-    []
-  );
-
-  useEffect(() => {
-    if (!tour) return;
-
-    let scopeType = "national";
-    let scopeProvinces = [];
-    if (tour.scoringScope?.type === "provinces" && Array.isArray(tour.scoringScope?.provinces)) {
-      scopeType = "provinces";
-      scopeProvinces = tour.scoringScope.provinces.filter(Boolean);
-    } else if (tour.scoringScope?.type === "province" && tour.scoringScope?.province) {
-      scopeType = "provinces";
-      scopeProvinces = [tour.scoringScope.province];
+  const onCoverFile = async (e) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    const url = await uploadImage(file, "tournament");
+    if (url) {
+      patch({ image: url });
+      toast.success("Đã tải ảnh lên. Bấm lưu để áp dụng.");
     }
-
-    const requireKyc =
-      typeof tour.requireKyc === "boolean"
-        ? tour.requireKyc
-        : typeof tour.kycRequired === "boolean"
-        ? tour.kycRequired
-        : true;
-
-    const ageEnabled = !!(tour.ageRestriction?.enabled ?? tour.ageRestricted ?? false);
-    const ageMin = Number(tour.ageRestriction?.minAge ?? tour.ageMin ?? (ageEnabled ? 0 : 0));
-    const ageMax = Number(tour.ageRestriction?.maxAge ?? tour.ageMax ?? (ageEnabled ? 100 : 100));
-
-    const nextForm = {
-      name: tour.name || "",
-      code: tour.code || "", // NEW
-      image: tour.image || "",
-      sportType: 1,
-      groupId: Number(tour.groupId ?? 0),
-      eventType: tour.eventType || "double",
-      abPairDraw: !!tour.abPairDraw,
-      tiebreakByDraw: !!tour.tiebreakByDraw,
-      tournamentMode: (() => {
-        const m = String(tour.tournamentMode || "").toLowerCase();
-        if (m === "team") return "team";
-        if (m === "mlp") return "mlp";
-        return "standard";
-      })(),
-      teamFactions: normalizeTeamFactionsForForm(tour.teamConfig?.factions),
-      nameDisplayMode: tour.nameDisplayMode === "fullName" ? "fullName" : "nickname",
-
-      regOpenDT: fixZToNaive(tour.regOpenDate) || nowStr,
-      registrationDeadlineDT: fixZToNaive(tour.registrationDeadline) || nowStr,
-      startDT: fixZToNaive(tour.startDate) || nowStr,
-      endDT: fixZToNaive(tour.endDate) || nowStr,
-
-      scoreCap: Number(tour.scoreCap ?? 0),
-      scoreGap: Number(tour.scoreGap ?? 0),
-      singleCap: Number(tour.singleCap ?? 0),
-      maxPairs: Number(tour.maxPairs ?? 0),
-      location: tour.location || "",
-      contactHtml: tour.contactHtml || "",
-      contentHtml: tour.contentHtml || "",
-      zaloGroupUrl: tour.zaloGroupUrl || "",
-      photoAlbums: Array.isArray(tour.photoAlbums)
-        ? tour.photoAlbums.map((a) => ({ title: a?.title || "", url: a?.url || "" }))
-        : [],
-      eventSlug: tour.eventSlug || "",
-      noRankDelta: !!tour.noRankDelta,
-      allowExceedMaxRating: !!tour.allowExceedMaxRating,
-      isTest: !!tour.isTest,
-      kind: tour.kind === "minigame" ? "minigame" : "tournament",
-
-      scoringScopeType: scopeType,
-      scoringProvinces: scopeProvinces,
-
-      bankShortName: tour.bankShortName || tour.bankName || tour.paymentBank || "",
-      bankAccountNumber: tour.bankAccountNumber || tour.accountNumber || tour.paymentAccount || "",
-      registrationFee:
-        tour.registrationFee != null && tour.registrationFee !== ""
-          ? String(Number(tour.registrationFee))
-          : "",
-      isFreeRegistration: tour.isFreeRegistration === true,
-      requireVerifiedPhoneToRegister: tour.requireVerifiedPhoneToRegister === true,
-      bankAccountName:
-        tour.bankAccountName ||
-        tour.accountName ||
-        tour.paymentAccountName ||
-        tour.beneficiaryName ||
-        "",
-
-      requireKyc,
-      ageRestricted: ageEnabled,
-      ageMin: Number.isFinite(ageMin) ? ageMin : 0,
-      ageMax: Number.isFinite(ageMax) ? ageMax : 100,
-      allowedCourtClusterIds: Array.isArray(tour.allowedCourtClusters)
-        ? tour.allowedCourtClusters.map((cluster) => toEntityId(cluster)).filter(Boolean)
-        : Array.isArray(tour.allowedCourtClusterIds)
-        ? tour.allowedCourtClusterIds.map((cluster) => toEntityId(cluster)).filter(Boolean)
-        : [],
-    };
-    setForm(nextForm);
-    setCaptainOptions((prev) =>
-      mergeUserOptions(
-        prev,
-        nextForm.teamFactions.map((item) => item?.captainUser)
-      )
-    );
-  }, [tour]); // eslint-disable-line
-
-  const onChange = (e) => {
-    const { name, value } = e.target;
-    if (name === "code") {
-      setForm((prev) => ({ ...prev, code: value.toUpperCase() }));
-    } else {
-      setForm((prev) => ({ ...prev, [name]: value }));
-    }
+    input.value = "";
   };
 
-  const onChangeBankAccountNumber = (e) => {
-    const digitsOnly = (e.target.value || "").replace(/\D/g, "");
-    setForm((prev) => ({ ...prev, bankAccountNumber: digitsOnly }));
-  };
-  const onChangeRegistrationFee = (e) => {
-    const digits = onlyDigits(e.target.value);
-    setForm((prev) => ({ ...prev, registrationFee: digits }));
-  };
-
-  const baseYear = useMemo(() => {
-    return isValidYmdHms(form.startDT) ? dayjs(form.startDT, YMDHMS, true).year() : dayjs().year();
-  }, [form.startDT]);
-
-  const ageMarks = useMemo(
-    () => [
-      { value: 0, label: `0 tuổi` },
-      { value: 100, label: `100 tuổi` },
-    ],
-    [baseYear]
-  );
-
-  const ageRange = useMemo(() => {
-    let a = toInt(form.ageMin);
-    let b = toInt(form.ageMax);
-    if (!Number.isFinite(a)) a = 0;
-    if (!Number.isFinite(b)) b = 100;
-    a = Math.max(0, Math.min(100, a));
-    b = Math.max(0, Math.min(100, b));
-    if (a > b) [a, b] = [b, a];
-    return [a, b];
-  }, [form.ageMin, form.ageMax]);
-  const ageBirthHint = useMemo(() => {
-    const [a, b] = ageRange; // a = minAge, b = maxAge
-    const fromYear = baseYear - b; // người lớn tuổi hơn -> năm sinh sớm hơn
-    const toYear = baseYear - a;
-
-    return `Năm sinh từ ${fromYear} (${b} tuổi) đến ${toYear} (${a} tuổi)${
-      isValidYmdHms(form.startDT) ? ` ` : ""
-    }`;
-  }, [ageRange, baseYear, form.startDT]);
-
-  const buildPayload = () => {
-    const {
-      scoringScopeType,
-      scoringProvinces,
-      regOpenDT,
-      registrationDeadlineDT,
-      startDT,
-      endDT,
-      ageRestricted,
-    } = form;
-
-    const [mn, mx] = ageRange;
-    const yob = computeBirthYearRange(startDT, mn, mx);
-    const code = (form.code || "").trim().toUpperCase();
-
-    const payload = {
-      name: (form.name || "").trim(),
-      image: form.image || "",
-      sportType: 1,
-      groupId: Number(form.groupId) || 0,
-      eventType: form.eventType,
-      abPairDraw: form.eventType === "double" ? !!form.abPairDraw : false,
-      tiebreakByDraw: !!form.tiebreakByDraw,
-      tournamentMode: ["team", "mlp"].includes(form.tournamentMode)
-        ? form.tournamentMode
-        : "standard",
-      nameDisplayMode: form.nameDisplayMode === "fullName" ? "fullName" : "nickname",
-
-      regOpenDate: regOpenDT,
-      registrationDeadline: registrationDeadlineDT,
-      startDate: startDT,
-      endDate: endDT,
-
-      scoreCap: Number(form.scoreCap) || 0,
-      scoreGap: Number(form.scoreGap) || 0,
-      singleCap: Number(form.singleCap) || 0,
-      location: form.location,
-      contactHtml: form.contactHtml,
-      contentHtml: form.contentHtml,
-      zaloGroupUrl: form.zaloGroupUrl,
-      photoAlbums: (form.photoAlbums || [])
-        .map((a) => ({ title: String(a?.title || "").trim(), url: String(a?.url || "").trim() }))
-        .filter((a) => a.url),
-      eventSlug: String(form.eventSlug || "").trim().toLowerCase(),
-      maxPairs: Number(form.maxPairs) || 0,
-      noRankDelta: !!form.noRankDelta,
-      allowExceedMaxRating: !!form.allowExceedMaxRating,
-      isTest: !!form.isTest,
-      kind: form.kind === "minigame" ? "minigame" : "tournament",
-
-      scoringScope: {
-        type: scoringScopeType,
-        provinces: scoringScopeType === "provinces" ? scoringProvinces : [],
-      },
-
-      bankShortName: form.bankShortName || "",
-      bankAccountNumber: (form.bankAccountNumber || "").trim(),
-      bankAccountName: (form.bankAccountName || "").trim(),
-      registrationFee: Number(form.registrationFee) || 0,
-      isFreeRegistration: !!form.isFreeRegistration,
-      requireVerifiedPhoneToRegister: !!form.requireVerifiedPhoneToRegister,
-      allowedCourtClusterIds: Array.isArray(form.allowedCourtClusterIds)
-        ? form.allowedCourtClusterIds
-            .map((value) => toEntityId(value))
-            .filter(Boolean)
-        : [],
-
-      requireKyc: !!form.requireKyc,
-      ageRestriction: {
-        enabled: !!ageRestricted,
-        minAge: mn,
-        maxAge: mx,
-        ...(yob ? { minBirthYear: yob.minBirthYear, maxBirthYear: yob.maxBirthYear } : {}),
-      },
-
-      // backward keys (nếu BE cũ còn đọc)
-      ageRestricted: !!ageRestricted,
-      ageMin: mn,
-      ageMax: mx,
-    };
-
-    // Chỉ gửi lên nếu có mã (để trống thì BE tự generate)
-    if (payload.tournamentMode === "team") {
-      payload.teamConfig = {
-        factions: normalizeTeamFactionsForForm(form.teamFactions).map((item, index) => ({
-          ...(item?._id ? { _id: item._id } : {}),
-          name: String(item?.name || "")
-            .replace(/\s+/g, " ")
-            .trim(),
-          captainUser: userOptionId(item?.captainUser) || null,
-          order: index,
-          isActive: item?.isActive !== false,
-        })),
+  /* ── Soạn nội dung ── */
+  const quillModules = useMemo(() => {
+    const insertImage = (target) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.onchange = async () => {
+        const url = await uploadImage(input.files?.[0]);
+        const quill = target.current?.getEditor?.();
+        if (!url || !quill) return;
+        const range = quill.getSelection(true) || { index: quill.getLength(), length: 0 };
+        quill.insertEmbed(range.index, "image", url, "user");
+        quill.setSelection(range.index + 1, 0);
+        toast.success("Đã chèn ảnh");
       };
-    }
+      input.click();
+    };
+    const make = (target) => ({
+      toolbar: {
+        container: [
+          [{ header: [1, 2, 3, false] }],
+          ["bold", "italic", "underline", "strike"],
+          [{ color: [] }, { background: [] }],
+          [{ list: "ordered" }, { list: "bullet" }],
+          [{ align: [] }, { indent: "-1" }, { indent: "+1" }],
+          ["link", "blockquote", "code-block", "image"],
+          ["clean"],
+        ],
+        handlers: { image: () => insertImage(target) },
+      },
+      clipboard: { matchVisual: false },
+    });
+    return { contact: make(contactQuillRef), content: make(contentQuillRef) };
+  }, []);
+  const editor = (key, label, target, modules, placeholder) => (
+    <div>
+      <span className="tf-legend">{label}</span>
+      <div className="tf-editor">
+        <ReactQuill
+          ref={target}
+          theme="snow"
+          value={form[key]}
+          onChange={(html, _delta, source) => {
+            patch({ [key]: html });
+            // Bộ soạn thảo tự chuẩn hoá nội dung lúc mở trang: không tính là người dùng đã sửa
+            if (source !== "user") setBase((b) => JSON.stringify({ ...JSON.parse(b), [key]: html }));
+          }}
+          modules={modules}
+          formats={QUILL_FORMATS}
+          placeholder={placeholder}
+        />
+      </div>
+    </div>
+  );
 
-    if (code) {
-      payload.code = code;
-    }
-
-    if (payload.isFreeRegistration) {
-      payload.bankShortName = "";
-      payload.bankAccountNumber = "";
-      payload.bankAccountName = "";
-      payload.registrationFee = 0;
-    }
-
-    return payload;
-  };
-
+  /* ── Lưu ── */
   const submit = async (e) => {
     e.preventDefault();
-
-    const fields = [
-      ["regOpenDT", "Ngày mở đăng ký"],
-      ["registrationDeadlineDT", "Hạn chót đăng ký"],
-      ["startDT", "Ngày thi đấu"],
-      ["endDT", "Ngày kết thúc"],
-    ];
-    for (const [key, label] of fields) {
-      if (!isValidYmdHms(form[key])) {
-        toast.error(`Thời gian không hợp lệ ở: ${label}`);
-        return;
-      }
-    }
-
-    if (!form.isFreeRegistration) {
-      if (!SEPAY_BANKS.some((b) => b.value === form.bankShortName)) {
-        toast.error("Vui lòng chọn ngân hàng hợp lệ.");
-        return;
-      }
-      if (
-        !/^\d*$/.test(form.bankAccountNumber) ||
-        (form.bankAccountNumber && form.bankAccountNumber.length < 4)
-      ) {
-        toast.error("Số tài khoản chỉ gồm số và tối thiểu 4 chữ số.");
-        return;
-      }
-      if ((form.bankShortName || form.bankAccountNumber) && !form.bankAccountName.trim()) {
-        toast.error("Vui lòng nhập Tên chủ tài khoản.");
-        return;
-      }
-      if (
-        form.registrationFee !== "" &&
-        (Number.isNaN(Number(form.registrationFee)) || Number(form.registrationFee) < 0)
-      ) {
-        toast.error("Phí đăng ký không hợp lệ (không được âm).");
-        return;
-      }
-    }
-    if (form.scoringScopeType === "provinces") {
-      const list = (form.scoringProvinces || []).filter(Boolean);
-      if (!list.length) {
-        toast.error("Vui lòng chọn ít nhất 1 tỉnh/thành.");
-        return;
-      }
-      const invalid = list.find((p) => !VN_PROVINCES.includes(p));
-      if (invalid) {
-        toast.error(`Tỉnh/thành không hợp lệ: ${invalid}`);
-        return;
-      }
-    }
-
-    if (form.ageRestricted) {
-      const [mn, mx] = ageRange;
-      if (mn < 0 || mx < 0 || mn > 100 || mx > 100) {
-        toast.error("Độ tuổi phải nằm trong khoảng 0–100.");
-        return;
-      }
-      if (mn > mx) {
-        toast.error("Tuổi tối thiểu không được lớn hơn tuổi tối đa.");
-        return;
-      }
-    }
-
-    const rawCode = (form.code || "").trim();
-    if (rawCode && rawCode.length < 3) {
-      toast.error("Mã giải tối thiểu 3 ký tự.");
+    const wrong = validateForm(form, { isNew: !isEdit });
+    setProblem(wrong);
+    if (wrong) {
+      toast.error(wrong.message);
+      scrollToPart(wrong.section);
       return;
     }
-
-    if (form.tournamentMode === "team") {
-      const factions = normalizeTeamFactionsForForm(form.teamFactions);
-      const invalidName = factions.find((item) => !String(item?.name || "").trim());
-      if (invalidName) {
-        toast.error("Giải đồng đội cần nhập đủ tên 2 phe.");
-        return;
-      }
-      const missingCaptain = factions.find((item) => !userOptionId(item?.captainUser));
-      if (missingCaptain) {
-        toast.error("Giải đồng đội cần chọn đội trưởng cho từng phe.");
-        return;
-      }
-    }
-
-    const body = buildPayload();
     try {
       if (isEdit) {
-        await updateTour({ id, body }).unwrap();
-        toast.success("Cập nhật thành công");
+        await updateTour({ id, body: payload }).unwrap();
+        toast.success("Đã lưu thay đổi");
       } else {
-        await createTour(body).unwrap();
-        toast.success("Tạo mới thành công");
+        await createTour(payload).unwrap();
+        toast.success("Đã tạo giải");
       }
       navigate("/admin/tournaments");
     } catch (err) {
-      toast.error(err?.data?.message || err?.error || "Có lỗi xảy ra");
+      toast.error(errorText(err, "Chưa lưu được giải. Kiểm tra kết nối rồi thử lại."));
     }
   };
 
-  const pickFile = () => fileInputRef.current?.click();
-  const handleFileChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = await uploadImageAndGetUrl(file, "tournament");
-    if (url) {
-      setForm((prev) => ({ ...prev, image: url }));
-      toast.success("Tải ảnh thành công");
-    }
-    e.target.value = "";
-  };
-  const clearImage = () => setForm((prev) => ({ ...prev, image: "" }));
-
-  const renderDateTime = (name, label) => (
+  /* ── Vẽ ── */
+  const err = (field) => (problem?.field === field ? problem.message : "");
+  const help = (field, text) => ({ error: Boolean(err(field)), helperText: err(field) || text });
+  const text = (name, label, helper, more = {}) => (
+    <TextField
+      fullWidth
+      name={name}
+      label={label}
+      value={form[name]}
+      onChange={onChange}
+      {...help(name, helper)}
+      {...more}
+    />
+  );
+  const number = (name, label, helper) =>
+    text(name, label, helper, { type: "number", inputProps: { min: 0, step: "any" } });
+  const dateTime = (name, label) => (
     <DateTimePicker
-      label={`${label} (dd/mm/yyyy hh:mm:ss)`}
+      label={label}
       inputFormat={DMYHMS}
       mask="__/__/____ __:__:__"
       ampm={false}
       value={isValidYmdHms(form[name]) ? dayjs(form[name], YMDHMS, true) : null}
       onChange={(val) =>
-        setForm((prev) => ({
-          ...prev,
-          [name]: val && dayjs(val).isValid() ? dayjs(val).format(YMDHMS) : "",
-        }))
+        patch({ [name]: val && dayjs(val).isValid() ? dayjs(val).format(YMDHMS) : "" })
       }
-      renderInput={(params) => <TextField {...params} fullWidth margin="normal" />}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          fullWidth
+          error={Boolean(params.error || err(name))}
+          helperText={err(name) || undefined}
+        />
+      )}
       minutesStep={1}
       secondsStep={1}
     />
   );
 
-  return (
-    <DashboardLayout>
-      <DashboardNavbar />
-      {loading ? (
-        <FormSkeleton />
-      ) : (
-        <Box p={3} sx={{ backgroundColor: "background.paper", borderRadius: 1 }}>
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            spacing={2}
-            alignItems={{ xs: "flex-start", sm: "center" }}
-            justifyContent="space-between"
-            mb={3}
-          >
-            <Typography variant="h4">
-              {isEdit ? "Sửa" : "Tạo"} {form.kind === "minigame" ? "Minigame" : "Giải đấu"}
-            </Typography>
-            {isEdit ? (
-              <Button
-                variant="outlined"
-                startIcon={<SmartToyIcon />}
-                onClick={() =>
-                  navigate(`/admin/ai-registration-import?t=${encodeURIComponent(id)}`)
-                }
-              >
-                AI Import đăng ký
-              </Button>
+  const isDouble = form.eventType === "double";
+  const isMinigame = form.kind === "minigame";
+  const autoCode = autoGenerateTournamentCodeFromName(form.name);
+  const [ageMin, ageMax] = ageRangeOf(form);
+  const baseYear = isValidYmdHms(form.startDT)
+    ? dayjs(form.startDT, YMDHMS, true).year()
+    : dayjs().year();
+  const warnings = timeWarnings(form);
+  const hadBank = Boolean(tour?.bankAccountNumber) && tour?.isFreeRegistration !== true;
+  const noun = isMinigame ? "minigame" : "giải";
+  let codeHelp = "Để trống thì hệ thống tự đặt theo tên giải.";
+  if (form.code) codeHelp = `Đường dẫn giải: ${SITE}${form.code.trim()}`;
+  else if (isEdit) codeHelp = "Để trống thì giữ mã đang dùng.";
+  else if (autoCode) codeHelp = `Để trống thì tự đặt theo tên giải, ví dụ ${autoCode}.`;
+
+  let status = isEdit
+    ? "Chưa có thay đổi nào."
+    : `Điền xong thì bấm "Tạo ${noun}". Chưa có gì được lưu.`;
+  if (problem) status = problem.message;
+  else if (dirty)
+    status = (
+      <>
+        <strong>Chưa lưu.</strong> {isEdit ? "Đã sửa" : "Đã điền"}:{" "}
+        {changed.map((k) => sectionOf(k).label.toLowerCase()).join(", ")}.
+      </>
+    );
+
+  const saveBar = (
+    <div className="tf-save" data-dirty={dirty || undefined}>
+      <p data-tone={problem ? "bad" : undefined} role="status">
+        {status}
+      </p>
+      <div className="kit-row">
+        <Button
+          variant="outlined"
+          color="inherit"
+          disabled={uploading || saving}
+          onClick={() =>
+            goAway(() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/admin/tournaments")))
+          }
+        >
+          Huỷ
+        </Button>
+        <Button type="submit" variant="contained" disabled={uploading || saving}>
+          {saving ? "Đang lưu…" : isEdit ? "Lưu thay đổi" : `Tạo ${noun}`}
+        </Button>
+      </div>
+    </div>
+  );
+
+  const body = (
+    <LocalizationProvider dateAdapter={AdapterDayjs}>
+      <form className="tf-layout" onSubmit={submit} noValidate aria-busy={uploading || saving}>
+        <nav className="tf-nav" ref={navRef} aria-label="Các mục của biểu mẫu">
+          {FORM_SECTIONS.map((s) => (
+            <button
+              type="button"
+              key={s.key}
+              aria-current={s.key === active ? "true" : undefined}
+              onClick={() => scrollToPart(s.key)}
+            >
+              <Icon>{s.icon}</Icon>
+              {s.label}
+              {problem?.section === s.key ? (
+                <em data-tone="bad" title="Có chỗ cần sửa" />
+              ) : changed.includes(s.key) ? (
+                <em title="Có thay đổi chưa lưu" />
+              ) : null}
+            </button>
+          ))}
+        </nav>
+
+        <div className="tf-main">
+          <Part name="chinh" desc="Phần người chơi thấy đầu tiên ở trang giải. Môn thi: Pickleball.">
+            <Choice
+              name="kind"
+              label="Loại sự kiện"
+              value={form.kind}
+              onChange={(kind) => patch({ kind })}
+              options={[
+                { value: "tournament", label: "Giải đấu", hint: "Hiện ở danh sách giải, có thể tính điểm trình." },
+                {
+                  value: "minigame",
+                  label: "Minigame",
+                  hint: "Giải nhỏ, nằm ở mục Minigame riêng, mặc định không tính điểm trình.",
+                },
+              ]}
+            />
+            {isMinigame ? (
+              <Alert severity="info">
+                Minigame nằm riêng ở mục Minigame trong tab Giải đấu của app, luôn xếp sau các giải đấu ở
+                &quot;Giải nổi bật&quot; và có nhãn Minigame. Các giai đoạn tạo sau này mặc định không tính
+                điểm trình, vẫn bật lại được ở từng giai đoạn.
+              </Alert>
             ) : null}
-          </Stack>
-
-          {/* Loại: Giải đấu thường hay Minigame (giải nhỏ, không tính điểm trình) */}
-          <Tabs
-            value={form.kind === "minigame" ? "minigame" : "tournament"}
-            onChange={(_, v) => setForm((p) => ({ ...p, kind: v }))}
-            sx={{ mb: 2, maxWidth: 420 }}
-          >
-            <Tab value="tournament" label="Giải đấu" />
-            <Tab value="minigame" label="Minigame" />
-          </Tabs>
-          {form.kind === "minigame" ? (
-            <Alert severity="info" sx={{ mb: 3 }}>
-              Minigame là giải nhỏ: nằm riêng ở mục Minigame trong tab Giải đấu của app, ở
-              &quot;Giải nổi bật&quot; luôn xếp sau các giải đấu và có nhãn Minigame. Các bracket
-              tạo sau sẽ{" "}
-              <b>mặc định không tính điểm trình</b> (vẫn bật lại được ở từng bracket).
-            </Alert>
-          ) : null}
-
-          <Box
-            component="form"
-            onSubmit={submit}
-            noValidate
-            aria-busy={uploading ? "true" : "false"}
-            sx={{ "& .MuiInputBase-root": { minHeight: 50, alignItems: "center" } }}
-          >
-            <LocalizationProvider dateAdapter={AdapterDayjs}>
-              <Grid container spacing={3}>
-                {/* Col trái */}
-                <Grid item xs={12} md={6}>
-                  <TextField
-                    name="name"
-                    label="Tên giải"
-                    value={form.name}
-                    onChange={onChange}
-                    fullWidth
-                    required
-                    margin="normal"
-                    InputProps={{
-                      endAdornment:
-                        false && mapGeo ? (
-                          <InputAdornment position="end">
-                            <Tooltip
-                              title={
-                                mapGeo.displayName
-                                  ? `Xem trên bản đồ: ${mapGeo.displayName}`
-                                  : "Xem trên bản đồ"
-                              }
-                            >
-                              <Button
-                                size="small"
-                                color="info"
-                                variant="text"
-                                endIcon={<OpenInNewIcon fontSize="small" />}
-                                onClick={() =>
-                                  window.open(locationMapUrl, "_blank", "noopener,noreferrer")
-                                }
-                                sx={{ minWidth: "auto", px: 1, whiteSpace: "nowrap" }}
-                              >
-                                Bản đồ
-                              </Button>
-                            </Tooltip>
-                          </InputAdornment>
-                        ) : null,
-                    }}
-                  />
-                  {/* NEW: Mã giải */}
-                  <TextField
-                    name="code"
-                    label="Mã giải (tối thiểu 3 ký tự)"
-                    value={form.code}
-                    onChange={onChange}
-                    fullWidth
-                    margin="normal"
-                    inputProps={{
-                      maxLength: 32,
-                      style: { textTransform: "uppercase" },
-                    }}
-                    helperText={
-                      autoCodePreview
-                        ? `Nếu để trống sẽ tự sinh từ tên giải: "${form.name}" → "${autoCodePreview}".`
-                        : "Nếu để trống, hệ thống sẽ tự sinh mã từ tên giải."
-                    }
-                  />
-                  <Card variant="outlined" sx={{ p: 2, mt: 2, display: "grid", gap: 1 }}>
-                    <Typography variant="subtitle2" gutterBottom>
-                      Ảnh đại diện giải
-                    </Typography>
+            <div className="tf-fields">
+              {text("name", "Tên giải", "", { required: true })}
+              {text("code", "Mã giải", codeHelp, {
+                inputProps: { maxLength: 32, style: { textTransform: "uppercase" } },
+              })}
+              <div className="tf-wide">
+                {text(
+                  "location",
+                  "Địa điểm",
+                  hasMap ? (
+                    <a
+                      className="tf-link"
+                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lon}`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={tour?.locationGeo?.displayName || tour?.location || undefined}
+                    >
+                      Xem trên bản đồ
+                    </a>
+                  ) : (
+                    "Ghi tên sân và địa chỉ để người chơi tìm đường."
+                  ),
+                  { required: true }
+                )}
+              </div>
+            </div>
+            <div>
+              <span className="tf-legend">
+                Ảnh đại diện{isEdit ? null : <span className="manitory"> *</span>}
+              </span>
+              <div className="tf-cover">
+                <Cover src={form.image} />
+                <div>
+                  <div className="kit-row">
+                    <Button
+                      variant="outlined"
+                      color="inherit"
+                      startIcon={<Icon>upload</Icon>}
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                    >
+                      {uploading ? "Đang tải lên…" : form.image ? "Thay ảnh" : "Chọn ảnh từ máy"}
+                    </Button>
                     {form.image ? (
-                      <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }}>
-                        <img
-                          src={form.image}
-                          referrerPolicy="no-referrer"
-                          alt="preview"
-                          style={{
-                            width: 160,
-                            height: 90,
-                            objectFit: "cover",
-                            borderRadius: 8,
-                            border: "1px solid rgba(0,0,0,0.12)",
-                          }}
-                        />
-                        <Stack direction="row" spacing={1}>
-                          <Button variant="outlined" onClick={pickFile} disabled={uploading}>
-                            {uploading ? "Đang tải..." : "Thay ảnh"}
-                          </Button>
-                          <Button
-                            variant="text"
-                            color="error"
-                            onClick={clearImage}
-                            disabled={uploading}
-                          >
-                            Xoá ảnh
-                          </Button>
-                        </Stack>
-                      </Box>
-                    ) : (
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Button variant="outlined" onClick={pickFile} disabled={uploading}>
-                          {uploading ? "Đang tải..." : "Chọn ảnh từ máy"}
-                        </Button>
-                        <Typography variant="body2" color="text.secondary">
-                          PNG/JPG/WebP • ≤ 10MB. Sau khi chọn sẽ tự upload.
-                        </Typography>
-                      </Stack>
-                    )}
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      style={{ display: "none" }}
-                    />
-                    <TextField
-                      name="image"
-                      label="Ảnh (URL)"
-                      value={form.image}
-                      onChange={onChange}
-                      fullWidth
-                      margin="normal"
-                      helperText="Có thể dán URL ảnh trực tiếp nếu đã có."
-                    />
-                  </Card>
-
-                  <TextField
-                    name="sportType"
-                    label="Môn thi"
-                    value="Pickleball"
-                    fullWidth
-                    margin="normal"
-                    InputProps={{ readOnly: true }}
-                  />
-                  <TextField
-                    name="groupId"
-                    label="Group ID"
-                    type="number"
-                    value={form.groupId}
-                    onChange={onChange}
-                    fullWidth
-                    margin="normal"
-                    InputProps={{
-                      endAdornment:
-                        false && mapGeo ? (
-                          <InputAdornment position="end">
-                            <Tooltip
-                              title={
-                                mapGeo.displayName
-                                  ? `Xem ban do: ${mapGeo.displayName}`
-                                  : "Xem ban do"
-                              }
-                            >
-                              <Button
-                                size="small"
-                                color="info"
-                                variant="text"
-                                component="a"
-                                href={locationMapUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                endIcon={<OpenInNewIcon fontSize="small" />}
-                                sx={{ minWidth: "auto", px: 1, whiteSpace: "nowrap" }}
-                              >
-                                Map
-                              </Button>
-                            </Tooltip>
-                          </InputAdornment>
-                        ) : null,
-                    }}
-                  />
-                  <TextField
-                    name="eventType"
-                    label="Loại giải"
-                    select
-                    value={form.eventType}
-                    onChange={onChange}
-                    fullWidth
-                    margin="normal"
-                  >
-                    <MenuItem value="single">Đơn</MenuItem>
-                    <MenuItem value="double">Đôi</MenuItem>
-                  </TextField>
-                  {form.eventType === "double" && (
-                    <FormControlLabel
-                      sx={{ mt: 0.5 }}
-                      control={
-                        <Switch
-                          checked={!!form.abPairDraw}
-                          onChange={(e) =>
-                            setForm((prev) => ({ ...prev, abPairDraw: e.target.checked }))
-                          }
-                        />
-                      }
-                      label="Ghép trình A–B (bốc thăm) — nhập 2 DS A/B rồi bốc thăm ghép cặp"
-                    />
-                  )}
-                  <FormControlLabel
-                    sx={{ mt: 0.5 }}
-                    control={
-                      <Switch
-                        checked={!!form.tiebreakByDraw}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            tiebreakByDraw: e.target.checked,
-                          }))
-                        }
-                      />
-                    }
-                    label="Vòng bảng: bằng điểm thì BỐC THĂM phân hạng (thay vì xét hệ số)"
-                  />
-                  <TextField
-                    name="tournamentMode"
-                    label="Kiểu giải"
-                    select
-                    value={form.tournamentMode}
-                    onChange={onChange}
-                    fullWidth
-                    margin="normal"
-                    helperText="Thông thường giữ flow hiện tại. Đồng đội dùng roster theo phe. MLP là team-vs-team với multi sub-match + DreamBreaker (cấu hình chi tiết ở trang Quản lý giải)."
-                  >
-                    <MenuItem value="standard">Thông thường</MenuItem>
-                    <MenuItem value="team">Đồng đội</MenuItem>
-                    <MenuItem value="mlp">MLP (Team-vs-Team)</MenuItem>
-                  </TextField>
-                  {form.tournamentMode === "team" ? (
-                    <Card variant="outlined" sx={{ p: 2, mt: 2 }}>
-                      <Stack spacing={2}>
-                        <Box>
-                          <Typography variant="subtitle2" gutterBottom>
-                            Cấu hình phe đấu
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            V1 hỗ trợ 2 phe. Mỗi phe cần một đội trưởng để quản lý roster khi đăng
-                            ký.
-                          </Typography>
-                        </Box>
-                        <Grid container spacing={2}>
-                          {form.teamFactions.map((faction, index) => (
-                            <Grid item xs={12} md={6} key={faction._id || `team-faction-${index}`}>
-                              <Card variant="outlined" sx={{ p: 2, height: "100%" }}>
-                                <Stack spacing={1.5}>
-                                  <Typography variant="subtitle2">{`Phe ${index + 1}`}</Typography>
-                                  <TextField
-                                    label="Tên phe"
-                                    value={faction.name}
-                                    onChange={(e) =>
-                                      updateTeamFaction(index, { name: e.target.value })
-                                    }
-                                    fullWidth
-                                  />
-                                  <Autocomplete
-                                    options={captainAutocompleteOptions}
-                                    value={faction.captainUser || null}
-                                    loading={searchingCaptains}
-                                    onChange={(_, value) =>
-                                      updateTeamFaction(index, { captainUser: value || null })
-                                    }
-                                    onInputChange={(_, value, reason) => {
-                                      if (reason === "input") handleCaptainSearch(value);
-                                    }}
-                                    getOptionLabel={captainOptionLabel}
-                                    isOptionEqualToValue={(option, value) =>
-                                      userOptionId(option) === userOptionId(value)
-                                    }
-                                    filterOptions={(options) => options}
-                                    renderInput={(params) => (
-                                      <TextField
-                                        {...params}
-                                        label="Đội trưởng"
-                                        placeholder="Gõ tên, nickname hoặc số điện thoại"
-                                        helperText="Nhập tối thiểu 2 ký tự để tìm người dùng."
-                                      />
-                                    )}
-                                  />
-                                </Stack>
-                              </Card>
-                            </Grid>
-                          ))}
-                        </Grid>
-                      </Stack>
-                    </Card>
-                  ) : null}
-                  <Card variant="outlined" sx={{ p: 2, mt: 2 }}>
-                    <Typography variant="subtitle2" gutterBottom>
-                      Hiển thị tên VĐV
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="nameDisplayMode"
-                      value={form.nameDisplayMode}
-                      onChange={onChange}
-                    >
-                      <FormControlLabel value="nickname" control={<Radio />} label="Nickname" />
-                      <FormControlLabel value="fullName" control={<Radio />} label="Họ và tên" />
-                    </RadioGroup>
-                    <Typography variant="caption" color="text.secondary">
-                      Chỉ đổi cách hiển thị tên VĐV/cặp đấu của giải này. Logic bốc thăm, seed,
-                      score và đăng ký giữ nguyên.
-                    </Typography>
-                  </Card>
-                  <TextField
-                    name="location"
-                    label="Địa điểm"
-                    value={form.location}
-                    onChange={onChange}
-                    fullWidth
-                    margin="normal"
-                  />
-                  {mapGeo ? (
-                    <Stack direction="row" justifyContent="flex-end" sx={{ mt: -0.5, mb: 0.5 }}>
-                      <Tooltip
-                        title={
-                          mapGeo.displayName ? `Xem ban do: ${mapGeo.displayName}` : "Xem ban do"
-                        }
+                      <Button
+                        variant="text"
+                        color="error"
+                        onClick={() => patch({ image: "" })}
+                        disabled={uploading}
                       >
-                        <Button
-                          size="small"
-                          color="info"
-                          variant="text"
-                          component="a"
-                          href={locationMapUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          endIcon={<OpenInNewIcon fontSize="small" />}
-                          sx={{ minWidth: "auto", px: 1 }}
-                        >
-                          Xem map
-                        </Button>
-                      </Tooltip>
-                    </Stack>
-                  ) : null}
-                  <Autocomplete
-                    multiple
-                    options={courtClusters}
-                    value={courtClusters.filter((cluster) =>
-                      (form.allowedCourtClusterIds || []).some(
-                        (id) => toEntityId(cluster) === String(id || "")
-                      )
-                    )}
-                    onChange={(_, value) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        allowedCourtClusterIds: (value || [])
-                          .map((cluster) => toEntityId(cluster))
-                          .filter(Boolean),
-                      }))
-                    }
-                    getOptionLabel={(option) =>
-                      [option?.name, option?.venueName].filter(Boolean).join(" • ")
-                    }
-                    isOptionEqualToValue={(option, value) =>
-                      toEntityId(option) === toEntityId(value)
-                    }
-                    renderTags={(value, getTagProps) =>
-                      value.map((option, index) => (
-                        <Chip
-                          {...getTagProps({ index })}
-                          key={option?._id || option?.id || index}
-                          label={option?.name || option?.venueName || "Cụm sân"}
-                          size="small"
-                        />
-                      ))
-                    }
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        label="Cụm sân được phép dùng"
-                        margin="normal"
-                        helperText="Tournament chỉ được gán live lên các cụm sân đã chọn ở đây."
-                      />
-                    )}
-                  />
-
-                  <Card variant="outlined" sx={{ p: 2, mt: 2 }}>
-                    <Typography variant="subtitle2" gutterBottom>
-                      Thông tin thanh toán
-                    </Typography>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={!!form.isFreeRegistration}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              isFreeRegistration: e.target.checked,
-                            }))
-                          }
-                        />
-                      }
-                      label="Không thu phí"
-                    />
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      Bật tùy chọn này tức là giải không thu phí và mọi đăng ký đều được đánh dấu là
-                      đã thanh toán.
-                    </Typography>
-
-                    <FormControlLabel
-                      sx={{ mt: 1 }}
-                      control={
-                        <Checkbox
-                          checked={!!form.requireVerifiedPhoneToRegister}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              requireVerifiedPhoneToRegister: e.target.checked,
-                            }))
-                          }
-                        />
-                      }
-                      label="Chỉ VĐV đã xác thực SĐT (Zalo) mới đăng ký được"
-                    />
-                    <Typography variant="caption" color="text.secondary" display="block">
-                      Người bấm đăng ký phải đã kích hoạt số điện thoại qua Zalo. VĐV 1/VĐV 2 không cần.
-                    </Typography>
-
-                    {!form.isFreeRegistration ? (
-                      <>
-                        <Typography variant="subtitle2" gutterBottom sx={{ mt: 2 }}>
-                          Thông tin chuyển khoản (SePay VietQR)
-                        </Typography>
-                        <Autocomplete
-                          options={BANKS_INDEX}
-                          value={BANKS_INDEX.find((o) => o.value === form.bankShortName) || null}
-                          onChange={(_, val) =>
-                            setForm((p) => ({ ...p, bankShortName: val?.value || "" }))
-                          }
-                          getOptionLabel={(o) => o?.label || o?.value || ""}
-                          filterOptions={filterBankOptions}
-                          isOptionEqualToValue={(o, v) => o.value === v.value}
-                          renderInput={(params) => (
-                            <TextField
-                              {...params}
-                              label="Tên ngân hàng"
-                              margin="normal"
-                              fullWidth
-                              helperText="Gõ 'VCB', 'CTG', 'TCB'… hoặc tên không dấu để tìm nhanh"
-                              required
-                            />
-                          )}
-                        />
-                        <TextField
-                          name="bankAccountNumber"
-                          label="Số tài khoản"
-                          fullWidth
-                          margin="normal"
-                          value={form.bankAccountNumber}
-                          onChange={onChangeBankAccountNumber}
-                          type="text"
-                          inputProps={{ inputMode: "numeric", pattern: "[0-9]*", maxLength: 32 }}
-                          helperText="Chỉ nhập số (0–9)."
-                          required
-                        />
-                        <TextField
-                          name="bankAccountName"
-                          label="Tên chủ tài khoản"
-                          fullWidth
-                          margin="normal"
-                          value={form.bankAccountName}
-                          onChange={onChange}
-                          onBlur={(e) =>
-                            setForm((p) => ({
-                              ...p,
-                              bankAccountName: (e.target.value || "").replace(/\s+/g, " ").trim(),
-                            }))
-                          }
-                          inputProps={{ maxLength: 64 }}
-                          helperText="Tên người/đơn vị nhận tiền (có dấu hoặc không dấu đều được)"
-                          required
-                        />
-                        <TextField
-                          name="registrationFee"
-                          label="Phí đăng ký (VND)"
-                          fullWidth
-                          margin="normal"
-                          value={formatMoney(form.registrationFee)}
-                          onChange={onChangeRegistrationFee}
-                          type="text"
-                          inputProps={{ inputMode: "numeric" }}
-                          InputProps={{
-                            endAdornment: <InputAdornment position="end">VND</InputAdornment>,
-                          }}
-                          helperText="Nhập số tiền, tự động thêm dấu phẩy ngăn cách"
-                        />
-                      </>
+                        Bỏ ảnh
+                      </Button>
                     ) : null}
-                  </Card>
+                  </div>
+                  <input ref={fileInputRef} type="file" accept="image/*" onChange={onCoverFile} hidden />
+                  {text("image", "Hoặc dán đường dẫn ảnh", "Ảnh PNG, JPG hoặc WebP, tối đa 10 MB.")}
+                </div>
+              </div>
+            </div>
+          </Part>
 
-                  {/* Phạm vi giải đấu */}
-                  <Card variant="outlined" sx={{ p: 2, mt: 2 }}>
-                    <Typography variant="subtitle2" gutterBottom>
-                      Phạm vi giải đấu
-                    </Typography>
-                    <RadioGroup
-                      row
-                      value={form.scoringScopeType}
-                      onChange={(e) =>
-                        setForm((p) => ({
-                          ...p,
-                          scoringScopeType: e.target.value,
-                          scoringProvinces: e.target.value === "national" ? [] : p.scoringProvinces,
-                        }))
-                      }
-                    >
-                      <FormControlLabel value="national" control={<Radio />} label="Toàn quốc" />
-                      <FormControlLabel
-                        value="provinces"
-                        control={<Radio />}
-                        label="Giới hạn theo tỉnh (nhiều)"
+          <Part name="thethuc" desc="Nên chốt trước khi mở đăng ký.">
+            <Choice
+              name="eventType"
+              label="Nội dung thi đấu"
+              value={form.eventType}
+              onChange={(eventType) => patch({ eventType })}
+              options={[
+                { value: "double", label: "Đôi", hint: "Mỗi đăng ký là một cặp hai người." },
+                { value: "single", label: "Đơn", hint: "Mỗi đăng ký là một người." },
+              ]}
+            />
+            <Choice
+              name="tournamentMode"
+              label="Kiểu giải"
+              value={form.tournamentMode}
+              onChange={(tournamentMode) => patch({ tournamentMode })}
+              options={[
+                { value: "standard", label: "Thông thường", hint: "Từng cặp hoặc từng người đấu với nhau." },
+                { value: "team", label: "Đồng đội", hint: "Hai phe, mỗi phe có đội trưởng quản lý danh sách." },
+                {
+                  value: "mlp",
+                  label: "MLP",
+                  hint: "Đội gặp đội, mỗi lượt nhiều trận nhỏ và trận quyết định DreamBreaker. Cài đặt chi tiết ở trang Quản lý giải.",
+                },
+              ]}
+            />
+            {form.tournamentMode === "team" ? (
+              <div className="tf-group">
+                <h6>Hai phe đấu</h6>
+                <div className="tf-fields">
+                  {form.teamFactions.map((faction, index) => (
+                    <div className="kit-stack" key={faction._id || `phe-${index}`}>
+                      <TextField
+                        label={`Tên phe ${index + 1}`}
+                        value={faction.name}
+                        onChange={(e) => updateFaction(index, { name: e.target.value })}
+                        fullWidth
                       />
-                    </RadioGroup>
-
-                    {form.scoringScopeType === "provinces" && (
                       <Autocomplete
-                        multiple
-                        options={VN_PROVINCES}
-                        value={form.scoringProvinces}
-                        onChange={(_, list) =>
-                          setForm((p) => ({ ...p, scoringProvinces: list || [] }))
-                        }
-                        renderTags={(value, getTagProps) =>
-                          value.map((option, index) => (
-                            <Chip
-                              variant="outlined"
-                              label={option}
-                              {...getTagProps({ index })}
-                              key={`${option}-${index}`}
-                            />
-                          ))
-                        }
+                        options={captainChoices}
+                        value={faction.captainUser || null}
+                        loading={searchingCaptains}
+                        loadingText="Đang tìm…"
+                        noOptionsText="Gõ ít nhất 2 ký tự để tìm"
+                        onChange={(_, value) => updateFaction(index, { captainUser: value || null })}
+                        onInputChange={(_, value, reason) => {
+                          if (reason === "input") searchCaptain(value);
+                        }}
+                        getOptionLabel={captainOptionLabel}
+                        isOptionEqualToValue={(a, b) => userOptionId(a) === userOptionId(b)}
+                        filterOptions={(options) => options}
                         renderInput={(params) => (
                           <TextField
                             {...params}
-                            label="Chọn tỉnh/thành"
-                            margin="normal"
-                            fullWidth
+                            label={`Đội trưởng phe ${index + 1}`}
+                            placeholder="Tên, biệt danh hoặc số điện thoại"
                           />
                         )}
-                        disableCloseOnSelect
-                        limitTags={3}
                       />
-                    )}
-                    <Typography variant="caption" color="text.secondary">
-                      Toàn quốc: không giới hạn tỉnh. Giới hạn theo tỉnh: chỉ cho phép VĐV thuộc các
-                      tỉnh đã chọn được tính điểm/đủ điều kiện.
-                    </Typography>
-                  </Card>
-
-                  {/* Điều kiện tham gia */}
-                  <Card variant="outlined" sx={{ p: 2, mt: 2 }}>
-                    <Typography variant="subtitle2" gutterBottom>
-                      Điều kiện tham gia
-                    </Typography>
-
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={!!form.requireKyc}
-                          onChange={(e) => setForm((p) => ({ ...p, requireKyc: e.target.checked }))}
-                        />
-                      }
-                      label="Yêu cầu KYC khi đăng ký"
-                    />
-
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={!!form.ageRestricted}
-                          onChange={(e) =>
-                            setForm((p) => ({
-                              ...p,
-                              ageRestricted: e.target.checked,
-                              ...(e.target.checked ? { ageMin: 0, ageMax: 100 } : {}),
-                            }))
-                          }
-                        />
-                      }
-                      label="Giới hạn độ tuổi"
-                    />
-
-                    {form.ageRestricted && (
-                      <Box sx={{ mt: 1, overflow: "visible" }}>
-                        <Slider
-                          value={ageRange}
-                          onChange={(_, v) =>
-                            setForm((p) => ({ ...p, ageMin: v[0], ageMax: v[1] }))
-                          }
-                          min={0}
-                          max={100}
-                          step={1}
-                          marks={ageMarks}
-                          disableSwap
-                          valueLabelDisplay="auto"
-                          valueLabelFormat={(v) => `${v} tuổi`}
-                          sx={{
-                            mx: 1,
-                            // Nhãn bubble (value label) gọn & không xuống dòng
-                            "& .MuiSlider-valueLabel": {
-                              whiteSpace: "nowrap",
-                              fontSize: 12,
-                              lineHeight: 1.2,
-                              px: 1,
-                              py: 0.5,
-                            },
-                            // Nhãn mốc (marks) không tràn và thu nhỏ chữ
-                            "& .MuiSlider-markLabel": {
-                              whiteSpace: "nowrap",
-                              fontSize: 12,
-                            },
-                            // Căn 2 nhãn đầu/cuối vào trong để không “thò” ra mép
-                            "& .MuiSlider-markLabel:first-of-type": {
-                              transform: "translateX(0%)",
-                            },
-                            "& .MuiSlider-markLabel:last-of-type": {
-                              transform: "translateX(-100%)",
-                            },
-                          }}
-                        />
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ mt: 0.5, display: "block" }}
-                        >
-                          {ageBirthHint} {/* vẫn hiển thị dải năm sinh đầy đủ bên dưới */}
-                        </Typography>
-                      </Box>
-                    )}
-                  </Card>
-                </Grid>
-
-                {/* Col phải */}
-                <Grid item xs={12} md={6}>
-                  {renderDateTime("regOpenDT", "Ngày mở đăng ký")}
-                  {renderDateTime("registrationDeadlineDT", "Hạn chót đăng ký")}
-                  {renderDateTime("startDT", "Ngày thi đấu")}
-                  {renderDateTime("endDT", "Ngày kết thúc")}
-
-                  {[
-                    { n: "scoreCap", l: "Tổng điểm tối đa (đôi)" },
-                    { n: "scoreGap", l: "Chênh lệch tối đa" },
-                    { n: "singleCap", l: "Điểm tối đa 1 VĐV" },
-                    { n: "maxPairs", l: "Số cặp/đội tối đa" },
-                  ].map((s) => (
-                    <TextField
-                      key={s.n}
-                      name={s.n}
-                      label={s.l}
-                      type="number"
-                      value={form[s.n]}
-                      onChange={onChange}
-                      fullWidth
-                      margin="normal"
-                    />
+                    </div>
                   ))}
-
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={!!form.allowExceedMaxRating}
-                        onChange={(e) =>
-                          setForm((p) => ({ ...p, allowExceedMaxRating: e.target.checked }))
-                        }
-                      />
-                    }
-                    label="Cho phép đăng ký kể cả khi vượt điểm trần (Cap)"
+                </div>
+                {err("teamFactions") ? <p className="tf-err">{err("teamFactions")}</p> : null}
+              </div>
+            ) : null}
+            {isDouble ? (
+              <SwitchRow
+                label="Ghép trình A và B bằng bốc thăm"
+                hint="Nhập hai danh sách A và B, sau đó bốc thăm ghép mỗi người A với một người B."
+                checked={form.abPairDraw}
+                onChange={(abPairDraw) => patch({ abPairDraw })}
+              />
+            ) : null}
+            <Autocomplete
+              multiple
+              options={courtClusters}
+              noOptionsText="Không có cụm sân nào"
+              value={courtClusters.filter((cluster) =>
+                (form.allowedCourtClusterIds || []).some((x) => toEntityId(cluster) === String(x || ""))
+              )}
+              onChange={(_, value) =>
+                patch({ allowedCourtClusterIds: (value || []).map(toEntityId).filter(Boolean) })
+              }
+              getOptionLabel={(o) => [o?.name, o?.venueName].filter(Boolean).join(", ")}
+              isOptionEqualToValue={(a, b) => toEntityId(a) === toEntityId(b)}
+              renderOption={(props, o) => (
+                <li {...props} key={toEntityId(o)}>
+                  {[o?.name, o?.venueName].filter(Boolean).join(", ")}
+                </li>
+              )}
+              renderTags={(value, getTagProps) =>
+                value.map((o, index) => (
+                  <Chip
+                    {...getTagProps({ index })}
+                    key={toEntityId(o) || index}
+                    label={o?.name || o?.venueName || "Cụm sân"}
+                    size="small"
                   />
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    display="block"
-                    sx={{ ml: 4, mb: 2 }}
-                  >
-                    VĐV có điểm cá nhân hoặc tổng điểm đôi vượt quá giới hạn trên vẫn có thể đăng ký
-                    bình thường.
-                  </Typography>
-                </Grid>
+                ))
+              }
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label="Cụm sân được dùng"
+                  helperText="Trận của giải chỉ được gán lên sân thuộc các cụm đã chọn ở đây."
+                />
+              )}
+            />
+          </Part>
 
-                <Grid item xs={12}>
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        checked={!!form.isTest}
-                        onChange={(e) => setForm((p) => ({ ...p, isTest: e.target.checked }))}
-                      />
-                    }
-                    label="Giải test"
-                  />
-                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                    Bật để chỉ admin thấy giải này.
-                  </Typography>
+          <Part name="thoigian" desc="Nhập theo thứ tự ngày/tháng/năm giờ:phút:giây.">
+            <div className="tf-fields">
+              {dateTime("regOpenDT", "Mở đăng ký")}
+              {dateTime("registrationDeadlineDT", "Hạn chót đăng ký")}
+              {dateTime("startDT", "Bắt đầu thi đấu")}
+              {dateTime("endDT", "Kết thúc giải")}
+            </div>
+            {warnings.length ? (
+              <Alert severity="warning">
+                {warnings.map((w) => (
+                  <div key={w}>{w}</div>
+                ))}
+              </Alert>
+            ) : null}
+          </Part>
 
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={!!form.noRankDelta}
-                        onChange={(e) => setForm((p) => ({ ...p, noRankDelta: e.target.checked }))}
-                      />
-                    }
-                    label="Không áp dụng điểm trình (toàn giải)"
-                  />
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    Mặc định toàn bộ trận trong giải này không cộng/trừ Δ (rating delta). Ở trang
-                    Bracket có thể bật/tắt riêng từng Bracket (Bracket sẽ ưu tiên hơn).
-                  </Typography>
-                </Grid>
-
-                {/* Link nhóm Zalo */}
-                <Grid item xs={12}>
-                  <TextField
-                    fullWidth
-                    label="Link nhóm Zalo"
-                    placeholder="https://zalo.me/g/..."
-                    value={form.zaloGroupUrl}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, zaloGroupUrl: e.target.value }))
-                    }
-                    helperText="Người dùng bấm nút này ở trang giải để tham gia nhóm Zalo."
-                  />
-                </Grid>
-
-                {/* Mã nhóm giải (link gọn) */}
-                <Grid item xs={12}>
-                  <EventSlugField
-                    value={form.eventSlug || ""}
-                    tournamentId={isEdit ? id : ""}
-                    onChange={(v) => setForm((p) => ({ ...p, eventSlug: v }))}
-                  />
-                </Grid>
-
-                {/* Album ảnh (Google Drive) */}
-                <Grid item xs={12}>
-                  <Card variant="outlined" sx={{ p: 2 }}>
-                    <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-                      <PhotoLibraryIcon fontSize="small" />
-                      <Typography variant="h6">Album ảnh</Typography>
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-                      Dán link thư mục Google Drive (chia sẻ &quot;Bất kỳ ai có đường liên kết&quot;). VĐV xem và
-                      tải ảnh ngay trong app/web; thư mục con (vd. 4.4, 4.8) tự thành từng mục.
-                    </Typography>
-                    <Stack spacing={1.5}>
-                      {(form.photoAlbums || []).map((album, idx) => (
-                        <Stack key={idx} direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}>
-                          <TextField
-                            label="Tên album"
-                            placeholder="Ảnh VĐV ngày 1"
-                            value={album.title}
-                            onChange={(e) =>
-                              setForm((p) => ({
-                                ...p,
-                                photoAlbums: p.photoAlbums.map((a, i) => (i === idx ? { ...a, title: e.target.value } : a)),
-                              }))
-                            }
-                            sx={{ minWidth: 220 }}
-                          />
-                          <TextField
-                            fullWidth
-                            label="Link thư mục Google Drive"
-                            placeholder="https://drive.google.com/drive/folders/..."
-                            value={album.url}
-                            onChange={(e) =>
-                              setForm((p) => ({
-                                ...p,
-                                photoAlbums: p.photoAlbums.map((a, i) => (i === idx ? { ...a, url: e.target.value } : a)),
-                              }))
-                            }
-                            error={!!album.url && !/drive\.google\.com\/(drive\/)?(u\/\d+\/)?folders\/|[?&]id=/.test(album.url)}
-                          />
-                          <Tooltip title="Xoá album">
-                            <Button
-                              color="error"
-                              onClick={() =>
-                                setForm((p) => ({ ...p, photoAlbums: p.photoAlbums.filter((_, i) => i !== idx) }))
-                              }
-                            >
-                              <DeleteOutlineIcon />
-                            </Button>
-                          </Tooltip>
-                        </Stack>
-                      ))}
-                      <Box>
-                        <Button
-                          variant="outlined"
-                          onClick={() =>
-                            setForm((p) => ({ ...p, photoAlbums: [...(p.photoAlbums || []), { title: "", url: "" }] }))
-                          }
-                        >
-                          + Thêm album
-                        </Button>
-                      </Box>
-                    </Stack>
-                  </Card>
-                </Grid>
-
-                {/* Editors */}
-                <Grid item xs={12}>
-                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                    Thông tin liên hệ
-                  </Typography>
-                  <Box
-                    sx={{
-                      border: "1px solid",
-                      borderColor: "divider",
-                      borderRadius: 1,
-                      "& .ql-container": { border: "none" },
-                      "& .ql-toolbar": { border: "none", borderBottom: "1px solid #eee" },
-                      "& .ql-editor": { minHeight: 150 },
-                    }}
-                  >
-                    <ReactQuill
-                      ref={contactQuillRef}
-                      theme="snow"
-                      value={form.contactHtml}
-                      onChange={(html) => setForm((p) => ({ ...p, contactHtml: html }))}
-                      modules={contactModules}
-                      formats={quillFormats}
-                      placeholder="Nhập thông tin liên hệ…"
-                    />
-                  </Box>
-                </Grid>
-
-                <Grid item xs={12}>
-                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                    Nội dung giải
-                  </Typography>
-                  <Box
-                    sx={{
-                      border: "1px solid",
-                      borderColor: "divider",
-                      borderRadius: 1,
-                      "& .ql-container": { border: "none" },
-                      "& .ql-toolbar": { border: "none", borderBottom: "1px solid #eee" },
-                      "& .ql-editor": { minHeight: 200 },
-                    }}
-                  >
-                    <ReactQuill
-                      ref={contentQuillRef}
-                      theme="snow"
-                      value={form.contentHtml}
-                      onChange={(html) => setForm((p) => ({ ...p, contentHtml: html }))}
-                      modules={contentModules}
-                      formats={quillFormats}
-                      placeholder="Mô tả chi tiết thể lệ, cơ cấu giải thưởng, lưu ý…"
-                    />
-                  </Box>
-                </Grid>
-              </Grid>
-            </LocalizationProvider>
-
-            <Stack direction="row" spacing={2} mt={3}>
-              <Button
-                type="submit"
-                variant="contained"
-                disabled={uploading}
-                sx={{
-                  backgroundColor: "#1976d2",
-                  color: "#fff",
-                  "&:hover": { backgroundColor: "#1565c0" },
+          <Part name="dangky" desc="Số lượng nhận, ai được đăng ký và tài khoản nhận lệ phí.">
+            <div className="tf-fields">
+              {number(
+                "maxPairs",
+                isDouble ? "Số cặp tối đa" : "Số người tối đa",
+                "Để 0 là không giới hạn. Đủ số thì người đăng ký sau vào danh sách chờ."
+              )}
+            </div>
+            <div>
+              <SwitchRow
+                label="Chỉ nhận người đã xác thực số điện thoại"
+                hint="Người bấm đăng ký phải xác thực số qua Zalo. Hai vận động viên trong cặp thì không bắt buộc."
+                checked={form.requireVerifiedPhoneToRegister}
+                onChange={(v) => patch({ requireVerifiedPhoneToRegister: v })}
+              />
+              <SwitchRow
+                label="Thu lệ phí đăng ký"
+                hint={
+                  form.isFreeRegistration
+                    ? "Đang tắt: giải miễn phí, mọi đăng ký được đánh dấu đã thanh toán."
+                    : "Đang bật: người đăng ký thấy mã QR chuyển khoản tới tài khoản bên dưới."
+                }
+                checked={!form.isFreeRegistration}
+                onChange={(v) => {
+                  patch({ isFreeRegistration: !v });
+                  if (!v) setProblem((p) => (p?.section === "dangky" ? null : p));
                 }}
-              >
-                {isEdit ? "Cập nhật" : "Tạo mới"}
-              </Button>
-              <Button variant="outlined" onClick={() => navigate(-1)} disabled={uploading}>
-                Huỷ
-              </Button>
-            </Stack>
-          </Box>
-        </Box>
-      )}
+              />
+            </div>
+            {form.isFreeRegistration && hadBank ? (
+              <Alert severity="warning">
+                Khi lưu, tài khoản nhận tiền và mức lệ phí đang có của giải sẽ bị xoá.
+              </Alert>
+            ) : null}
+            {form.isFreeRegistration ? null : (
+              <div className="tf-group">
+                <h6>Tài khoản nhận tiền</h6>
+                <div className="tf-fields">
+                  <Autocomplete
+                    className="tf-wide"
+                    options={BANKS_INDEX}
+                    noOptionsText="Không có ngân hàng nào khớp"
+                    value={BANKS_INDEX.find((o) => o.value === form.bankShortName) || null}
+                    onChange={(_, val) => patch({ bankShortName: val?.value || "" })}
+                    getOptionLabel={(o) => o?.label || o?.value || ""}
+                    filterOptions={filterBankOptions}
+                    isOptionEqualToValue={(o, v) => o.value === v.value}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        fullWidth
+                        required
+                        label="Ngân hàng"
+                        {...help("bankShortName", "Gõ tên hoặc mã viết tắt để tìm, ví dụ VCB, TCB.")}
+                      />
+                    )}
+                  />
+                  {text("bankAccountNumber", "Số tài khoản", "Chỉ nhập chữ số.", {
+                    required: true,
+                    onChange: (e) => patch({ bankAccountNumber: onlyDigits(e.target.value) }),
+                    inputProps: { inputMode: "numeric", pattern: "[0-9]*", maxLength: 32 },
+                  })}
+                  {text("bankAccountName", "Tên chủ tài khoản", "Có dấu hoặc không dấu đều được.", {
+                    required: true,
+                    onBlur: (e) =>
+                      patch({ bankAccountName: (e.target.value || "").replace(/\s+/g, " ").trim() }),
+                    inputProps: { maxLength: 64 },
+                  })}
+                  {text("registrationFee", "Lệ phí mỗi đăng ký", "", {
+                    value: formatMoney(form.registrationFee),
+                    onChange: (e) => patch({ registrationFee: onlyDigits(e.target.value) }),
+                    inputProps: { inputMode: "numeric" },
+                    InputProps: { endAdornment: <InputAdornment position="end">đồng</InputAdornment> },
+                  })}
+                </div>
+              </div>
+            )}
+          </Part>
+
+          <Part name="dieukien" desc="Người không đạt điều kiện sẽ không đăng ký được.">
+            <div>
+              <SwitchRow
+                label="Yêu cầu xác minh danh tính (KYC)"
+                hint="Vận động viên phải được duyệt căn cước công dân trước khi đăng ký."
+                checked={form.requireKyc}
+                onChange={(requireKyc) => patch({ requireKyc })}
+              />
+              <SwitchRow
+                label="Giới hạn độ tuổi"
+                hint={
+                  form.ageRestricted
+                    ? `Nhận từ ${ageMin} đến ${ageMax} tuổi, tức sinh từ năm ${baseYear - ageMax} đến ${baseYear - ageMin}.`
+                    : "Đang tắt: nhận mọi độ tuổi."
+                }
+                checked={form.ageRestricted}
+                onChange={(v) => patch({ ageRestricted: v, ...(v ? { ageMin: 0, ageMax: 100 } : {}) })}
+              />
+              {form.ageRestricted ? (
+                <div className="tf-age">
+                  <Slider
+                    value={[ageMin, ageMax]}
+                    onChange={(_, v) => patch({ ageMin: v[0], ageMax: v[1] })}
+                    min={0}
+                    max={100}
+                    step={1}
+                    disableSwap
+                    valueLabelDisplay="auto"
+                    valueLabelFormat={(v) => `${v} tuổi`}
+                    getAriaLabel={(i) => (i ? "Tuổi lớn nhất" : "Tuổi nhỏ nhất")}
+                  />
+                </div>
+              ) : null}
+            </div>
+            <div className="tf-group">
+              <h6>Giới hạn điểm trình</h6>
+              <div className="tf-fields">
+                {number("singleCap", "Điểm tối đa mỗi người", "Để 0 là không giới hạn.")}
+                {number("scoreCap", "Tổng điểm tối đa của một đôi", "Để 0 là không giới hạn.")}
+                {number(
+                  "scoreGap",
+                  "Chênh lệch tối đa",
+                  "Đôi được vượt tổng điểm tối đa thêm chừng này. Khi đăng ký tự động, đây là mức chênh điểm cho phép giữa hai người."
+                )}
+              </div>
+              <SwitchRow
+                label="Vẫn cho đăng ký khi vượt điểm trần"
+                hint="Bật thì các mức điểm tối đa ở trên chỉ để tham khảo, không chặn đăng ký."
+                checked={form.allowExceedMaxRating}
+                onChange={(allowExceedMaxRating) => patch({ allowExceedMaxRating })}
+              />
+            </div>
+            <div className="tf-group">
+              <Choice
+                name="scoringScopeType"
+                label="Phạm vi giải"
+                value={form.scoringScopeType}
+                onChange={(v) =>
+                  patch({
+                    scoringScopeType: v,
+                    scoringProvinces: v === "national" ? [] : form.scoringProvinces,
+                  })
+                }
+                options={[
+                  { value: "national", label: "Toàn quốc", hint: "Không giới hạn tỉnh, thành." },
+                  {
+                    value: "provinces",
+                    label: "Theo tỉnh, thành",
+                    hint: "Chỉ người thuộc các tỉnh đã chọn mới đủ điều kiện và được tính điểm.",
+                  },
+                ]}
+              />
+              {form.scoringScopeType === "provinces" ? (
+                <Autocomplete
+                  multiple
+                  disableCloseOnSelect
+                  limitTags={6}
+                  options={VN_PROVINCES}
+                  noOptionsText="Không có tỉnh, thành nào khớp"
+                  value={form.scoringProvinces}
+                  onChange={(_, list) => patch({ scoringProvinces: list || [] })}
+                  renderTags={(value, getTagProps) =>
+                    value.map((option, index) => (
+                      <Chip variant="outlined" label={option} {...getTagProps({ index })} key={option} />
+                    ))
+                  }
+                  renderInput={(params) => (
+                    <TextField {...params} fullWidth label="Các tỉnh, thành được tham gia" {...help("scoringProvinces")} />
+                  )}
+                />
+              ) : null}
+            </div>
+          </Part>
+
+          <Part name="noidung" desc="Hiện ở trang giải trên app và web.">
+            {editor(
+              "contentHtml",
+              "Nội dung giải",
+              contentQuillRef,
+              quillModules.content,
+              "Thể lệ, cơ cấu giải thưởng, lưu ý cho vận động viên…"
+            )}
+            {editor(
+              "contactHtml",
+              "Thông tin liên hệ",
+              contactQuillRef,
+              quillModules.contact,
+              "Người phụ trách, số điện thoại, giờ trả lời…"
+            )}
+            {text("zaloGroupUrl", "Đường dẫn nhóm Zalo", "Có đường dẫn thì trang giải hiện nút vào nhóm Zalo.", {
+              placeholder: "https://zalo.me/g/...",
+            })}
+            <div className="tf-group">
+              <div>
+                <span className="tf-legend" style={{ marginBottom: 2 }}>
+                  Album ảnh
+                </span>
+                <span className="kit-sub">
+                  Dán đường dẫn thư mục Google Drive đã chia sẻ cho &quot;Bất kỳ ai có đường liên kết&quot;.
+                  Mỗi thư mục con thành một phần riêng trong album.
+                </span>
+              </div>
+              {(form.photoAlbums || []).map((album, idx) => {
+                const set = (next) =>
+                  patch({
+                    photoAlbums: form.photoAlbums.map((a, i) => (i === idx ? { ...a, ...next } : a)),
+                  });
+                const wrong = Boolean(album.url) && !DRIVE_FOLDER.test(album.url);
+                return (
+                  // eslint-disable-next-line react/no-array-index-key
+                  <div className="tf-album" key={idx}>
+                    <TextField
+                      label="Tên album"
+                      placeholder="Ảnh ngày 1"
+                      value={album.title}
+                      onChange={(e) => set({ title: e.target.value })}
+                    />
+                    <TextField
+                      fullWidth
+                      label="Đường dẫn thư mục"
+                      placeholder="https://drive.google.com/drive/folders/..."
+                      value={album.url}
+                      onChange={(e) => set({ url: e.target.value })}
+                      error={wrong}
+                      helperText={wrong ? "Đây không giống đường dẫn thư mục Google Drive." : undefined}
+                    />
+                    <button
+                      type="button"
+                      className="kit-icon"
+                      aria-label={`Bỏ album ${album.title || idx + 1}`}
+                      title="Bỏ album"
+                      onClick={() => patch({ photoAlbums: form.photoAlbums.filter((_, i) => i !== idx) })}
+                    >
+                      <Icon>delete_outline</Icon>
+                    </button>
+                  </div>
+                );
+              })}
+              <div>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<Icon>add</Icon>}
+                  onClick={() => patch({ photoAlbums: [...(form.photoAlbums || []), { title: "", url: "" }] })}
+                >
+                  Thêm album
+                </Button>
+              </div>
+            </div>
+          </Part>
+
+          <Part name="tinhdiem">
+            <div>
+              <SwitchRow
+                label="Tính điểm trình cho giải này"
+                hint="Tắt thì kết quả không cộng hay trừ điểm trình của ai. Từng giai đoạn vẫn chỉnh riêng được và được ưu tiên hơn."
+                checked={!form.noRankDelta}
+                onChange={(v) => patch({ noRankDelta: !v })}
+              />
+              <SwitchRow
+                label="Vòng bảng: bằng điểm thì bốc thăm phân hạng"
+                hint="Tắt thì hệ thống xét hệ số để phân hạng các đội bằng điểm."
+                checked={form.tiebreakByDraw}
+                onChange={(tiebreakByDraw) => patch({ tiebreakByDraw })}
+              />
+            </div>
+          </Part>
+
+          <Part name="nangcao">
+            <Choice
+              name="nameDisplayMode"
+              label="Hiện tên vận động viên"
+              value={form.nameDisplayMode}
+              onChange={(nameDisplayMode) => patch({ nameDisplayMode })}
+              options={[
+                { value: "nickname", label: "Biệt danh", hint: "Tên người chơi tự đặt trên PickleTour." },
+                { value: "fullName", label: "Họ và tên", hint: "Hợp với giải nội bộ, giải cơ quan." },
+              ]}
+            />
+            <EventSlugField
+              value={form.eventSlug || ""}
+              tournamentId={isEdit ? id : ""}
+              onChange={(eventSlug) => patch({ eventSlug })}
+            />
+            <div>
+              <SwitchRow
+                label="Giải thử, ẩn với mọi người"
+                hint="Chỉ quản trị và ban tổ chức thấy giải này."
+                checked={form.isTest}
+                onChange={(isTest) => patch({ isTest })}
+              />
+            </div>
+            <Fold title="Dành cho kỹ thuật">
+              <div className="tf-fields">
+                {number("groupId", "Số nhóm nội bộ", "Dùng để lọc giải qua hệ thống. Để 0 nếu không được yêu cầu.")}
+              </div>
+            </Fold>
+          </Part>
+          {saveBar}
+        </div>
+      </form>
+    </LocalizationProvider>
+  );
+
+  let content = body;
+  if (loading) content = <FormSkeleton />;
+  else if (isEdit && !tour)
+    content = (
+      <div className="kit-stack">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetch}>
+              Tải lại
+            </Button>
+          }
+        >
+          {loadError?.status === 404
+            ? "Không tìm thấy giải này. Giải có thể đã bị xoá hoặc đường dẫn bị sai."
+            : `Chưa tải được thông tin giải. ${errorText(loadError, "")}`}
+        </Alert>
+      </div>
+    );
+
+  return (
+    <DashboardLayout>
+      <DashboardNavbar />
+      <PageTop
+        title={isEdit ? tour?.name : undefined}
+        desc={
+          isEdit ? (
+            <>
+              Sửa thông tin giải. Thay đổi chỉ có hiệu lực khi bấm lưu.{" "}
+              {tour?.isTest ? <Tag tone="warn">Giải thử, đang ẩn</Tag> : null}
+            </>
+          ) : (
+            "Điền thông tin chính trước. Các mục khác sửa lại được sau khi tạo."
+          )
+        }
+        actions={
+          isEdit ? (
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>smart_toy</Icon>}
+              onClick={() =>
+                goAway(() => navigate(`/admin/ai-registration-import?t=${encodeURIComponent(id)}`))
+              }
+            >
+              Nhập đăng ký bằng AI
+            </Button>
+          ) : null
+        }
+      />
+      {isEdit ? <TournamentTabs id={id} active="edit" guard={dirty ? leaveOk : undefined} /> : null}
+      {content}
+      <Footer />
     </DashboardLayout>
   );
 }

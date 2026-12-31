@@ -1,406 +1,343 @@
 /* eslint-disable react/prop-types */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+// Trận đang phát trực tiếp: trận nào, của giải nào, đang phát lên kênh nào, ai phát.
+import { useEffect, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
+
+import { Alert, Button, Pagination, Skeleton } from "dreamspos/ui";
 import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  CircularProgress,
-  Container,
-  Divider,
-  FormControlLabel,
-  IconButton,
-  InputAdornment,
-  Pagination,
-  Paper,
-  Stack,
-  Switch,
-  TextField,
-  Tooltip,
-  Typography,
-  useMediaQuery,
-  useTheme,
-} from "dreamspos/ui";
-import SearchIcon from "@mui/icons-material/Search";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import LiveTvIcon from "@mui/icons-material/LiveTv";
-import LinkIcon from "@mui/icons-material/Link";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import dayjs from "dayjs";
-import durationPlugin from "dayjs/plugin/duration";
-import relativeTime from "dayjs/plugin/relativeTime";
-import { useAdminListLiveSessionsQuery } from "slices/liveApiSlice";
+  BRACKET_TYPE,
+  Empty,
+  FilterBar,
+  MATCH_STATUS,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  StatusTag,
+  fmtDateTime,
+  fmtDuration,
+  fmtNumber,
+  statusOf,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import { useAdminListLiveSessionsQuery } from "slices/liveApiSlice";
+import { errorText } from "./tournament/liveParts";
 
-dayjs.extend(relativeTime);
-dayjs.extend(durationPlugin);
-
-const PLATFORM_LABEL = {
+const PAGE_SIZE = 20;
+const PLATFORM = {
   facebook: "Facebook",
   youtube: "YouTube",
   tiktok: "TikTok",
-  rtmp: "RTMP",
-  other: "Khác",
+  rtmp: "Máy chủ RTMP",
+  other: "Kênh khác",
+};
+const platformOf = (value) => {
+  const s = String(value || "other").toLowerCase();
+  return ["facebook", "youtube", "tiktok", "rtmp"].find((k) => s.includes(k.slice(0, 4))) || s;
+};
+const platformName = (key) => PLATFORM[key] || key;
+
+const playerName = (p) => p?.user?.nickname || p?.user?.name || p?.nickName || p?.fullName;
+const pairName = (pair) =>
+  [playerName(pair?.player1), playerName(pair?.player2)].filter(Boolean).join(" và ") ||
+  "Chưa xác định đội";
+
+const codeOf = (m) =>
+  m?.displayCode ||
+  m?.codeResolved ||
+  m?.globalCode ||
+  m?.code ||
+  m?.shortCode ||
+  (m?._id ? String(m._id).slice(-6) : "Chưa có mã");
+
+const stageText = (b) => {
+  if (!b) return "";
+  const name = b.name || (b.type ? statusOf(BRACKET_TYPE, b.type).label : "");
+  return [name, b.stage ? `giai đoạn ${b.stage}` : "", b.round ? `vòng ${b.round}` : ""]
+    .filter(Boolean)
+    .join(", ");
 };
 
-const PAGE_SIZE = 20;
+const runningFor = (startedAt) => {
+  const seconds = (Date.now() - new Date(startedAt).getTime()) / 1000;
+  // Bỏ số giây khi đã qua một phút, danh sách chỉ cập nhật mỗi 10 giây
+  return seconds >= 60 ? fmtDuration(Math.floor(seconds / 60) * 60) : "dưới 1 phút";
+};
 
-function normalizePlatform(value) {
-  if (!value) return "other";
-  const normalized = String(value).toLowerCase();
-  if (normalized.includes("face")) return "facebook";
-  if (normalized.includes("you")) return "youtube";
-  if (normalized.includes("tik")) return "tiktok";
-  if (normalized.includes("rtmp")) return "rtmp";
-  return normalized;
-}
-
-function formatPlayers(match) {
-  const a1 = match?.pairA?.player1?.user?.nickname || match?.pairA?.player1?.user?.name;
-  const a2 = match?.pairA?.player2?.user?.nickname || match?.pairA?.player2?.user?.name;
-  const b1 = match?.pairB?.player1?.user?.nickname || match?.pairB?.player1?.user?.name;
-  const b2 = match?.pairB?.player2?.user?.nickname || match?.pairB?.player2?.user?.name;
-  const side = (left, right) => [left, right].filter(Boolean).join(" / ") || "?";
-  return `${side(a1, a2)} vs ${side(b1, b2)}`;
-}
-
-function formatBracket(bracket) {
-  if (!bracket) return "-";
-  return [bracket?.name, bracket?.stage, bracket?.round].filter(Boolean).join(" • ");
-}
-
-function humanDuration(startedAt) {
-  if (!startedAt) return "-";
-  const duration = dayjs.duration(dayjs().diff(dayjs(startedAt)));
-  const hours = duration.hours();
-  const minutes = duration.minutes();
-  const seconds = duration.seconds();
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m ${seconds}s`;
-}
-
-function copyToClipboard(text) {
+async function copy(url) {
   try {
-    navigator.clipboard?.writeText(text);
-  } catch {}
+    await navigator.clipboard.writeText(url);
+    toast.success("Đã chép đường dẫn");
+  } catch {
+    toast.error("Trình duyệt không cho chép");
+  }
 }
 
-function LiveOutputs({ outputs = [] }) {
+function Output({ output }) {
+  const target =
+    output.targetName ||
+    output.pageName ||
+    output.channelName ||
+    output.account ||
+    output.pageId ||
+    "";
+  const url = output.publicUrl || output.viewUrl || output.url || "";
+  const name = platformName(platformOf(output.platform || output.provider));
   return (
-    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-      {outputs.map((output, index) => {
-        const platform = normalizePlatform(output.platform || output.provider);
-        const label = PLATFORM_LABEL[platform] || output.platform || output.provider || "N/A";
-        const target =
-          output.targetName ||
-          output.pageName ||
-          output.channelName ||
-          output.account ||
-          output.pageId ||
-          "";
-        const url = output.publicUrl || output.viewUrl || output.url || "";
-
-        return (
-          <Stack
-            key={`${platform}-${index}`}
-            direction="row"
-            spacing={0.5}
-            alignItems="center"
-            sx={{ bgcolor: "action.hover", px: 1, py: 0.5, borderRadius: 1.5 }}
-          >
-            <Chip
+    <li>
+      <span>
+        <strong>{name}</strong>
+        {target && target !== name ? <span className="kit-sub"> {target}</span> : null}
+      </span>
+      {url ? (
+        <span className="kit-row">
+          {/^https?:/i.test(url) ? (
+            <Button
               size="small"
-              icon={<LiveTvIcon fontSize="small" />}
-              label={label}
-              sx={{ fontWeight: 600 }}
-            />
-            {target ? (
-              <Typography variant="body2" sx={{ px: 0.5, opacity: 0.8 }}>
-                ({target})
-              </Typography>
-            ) : null}
-            {url ? (
-              <Tooltip title="Mở link live">
-                <IconButton
-                  size="small"
-                  component="a"
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <OpenInNewIcon fontSize="inherit" />
-                </IconButton>
-              </Tooltip>
-            ) : (
-              <Tooltip title="Không có link công khai">
-                <span>
-                  <IconButton size="small" disabled>
-                    <LinkIcon fontSize="inherit" />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            )}
-            {url ? (
-              <Tooltip title="Copy link">
-                <IconButton size="small" onClick={() => copyToClipboard(url)}>
-                  <ContentCopyIcon fontSize="inherit" />
-                </IconButton>
-              </Tooltip>
-            ) : null}
-          </Stack>
-        );
-      })}
-    </Stack>
+              variant="outlined"
+              color="inherit"
+              component="a"
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Mở ${name}`}
+            >
+              Mở
+            </Button>
+          ) : null}
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            aria-label={`Chép đường dẫn ${name}`}
+            onClick={() => copy(url)}
+          >
+            Chép
+          </Button>
+        </span>
+      ) : (
+        <span className="kit-sub">Chưa có đường dẫn xem</span>
+      )}
+    </li>
   );
 }
 
-function LiveRow({ session }) {
+function SessionRow({ session }) {
   const match = session?.match || {};
-  const bracket = match?.bracket || session?.bracket;
-  const tournament = match?.tournament || session?.tournament;
-  const code =
-    match?.displayCode ||
-    match?.codeResolved ||
-    match?.globalCode ||
-    match?.code ||
-    match?.shortCode ||
-    (match?._id ? String(match._id).slice(-6) : "-");
-  const status = session?.status || "live";
-  const startedBy = session?.startedBy?.name || session?.user?.name || session?.owner?.name || "?";
+  const stage = stageText(match.bracket || session?.bracket);
+  const tournament = match.tournament || session?.tournament;
+  const by = session?.startedBy?.name || session?.user?.name || session?.owner?.name;
   const startedAt = session?.startedAt || session?.createdAt;
+  const outputs = session?.outputs || [];
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-      <Stack
-        direction={{ xs: "column", md: "row" }}
-        spacing={1.5}
-        alignItems={{ xs: "flex-start", md: "center" }}
-        justifyContent="space-between"
-      >
-        <Stack spacing={0.5} sx={{ minWidth: 240, flex: 2 }}>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Chip
-              size="small"
-              color={String(status).toLowerCase() === "live" ? "error" : "default"}
-              label={String(status).toUpperCase()}
-            />
-            <Typography variant="subtitle1" fontWeight={700}>
-              Mã trận: {code}
-            </Typography>
-            {startedAt ? (
-              <Typography variant="body2" sx={{ opacity: 0.7 }}>
-                • {humanDuration(startedAt)}
-              </Typography>
-            ) : null}
-          </Stack>
-
-          <Typography variant="body2" sx={{ opacity: 0.9 }}>
-            {formatPlayers(match)}
-          </Typography>
-
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip size="small" label={`Bracket: ${formatBracket(bracket)}`} />
-            <Chip size="small" label={`Giải: ${tournament?.name || "-"}`} />
-            <Chip size="small" label={`Streamer: ${startedBy}`} />
-          </Stack>
-        </Stack>
-
-        <Stack spacing={0.75} sx={{ flex: 3, width: "100%" }}>
-          <LiveOutputs outputs={session?.outputs || []} />
-        </Stack>
-      </Stack>
-    </Paper>
+    <li className="kit-item al-live">
+      <div>
+        <div className="kit-row">
+          <strong>{codeOf(match)}</strong>
+          <StatusTag map={MATCH_STATUS} value={String(session?.status || "live").toLowerCase()} />
+          {startedAt ? (
+            <span className="kit-sub" title={`Bắt đầu ${fmtDateTime(startedAt)}`}>
+              {runningFor(startedAt)}
+            </span>
+          ) : null}
+        </div>
+        <div className="al-live-teams">
+          {pairName(match.pairA)} <span className="kit-sub">gặp</span> {pairName(match.pairB)}
+        </div>
+        <div className="kit-sub">
+          {[tournament?.name || "Chưa rõ giải", stage].filter(Boolean).join(" · ")}
+        </div>
+        <div className="kit-sub">{by ? `Người phát: ${by}` : "Chưa rõ người phát"}</div>
+      </div>
+      {outputs.length ? (
+        <ul className="al-outputs">
+          {outputs.map((o, i) => (
+            <Output key={`${o.platform}-${o.url || i}`} output={o} />
+          ))}
+        </ul>
+      ) : (
+        <span className="kit-sub">Chưa có kênh phát</span>
+      )}
+    </li>
   );
 }
 
 export default function AdminLiveSessionsPage() {
-  const theme = useTheme();
-  const isSm = useMediaQuery(theme.breakpoints.down("sm"));
-
+  const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [platformFilter, setPlatformFilter] = useState([]);
-  const [tournamentId, setTournamentId] = useState("all");
+  const [platforms, setPlatforms] = useState([]);
+  const [tournament, setTournament] = useState(null); // { _id, name }
   const [page, setPage] = useState(1);
 
   useEffect(() => {
-    setPage(1);
-  }, [q, tournamentId, platformFilter]);
+    const t = setTimeout(() => {
+      setQ(text.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [text]);
 
-  const queryArgs = useMemo(
-    () => ({
+  const { data, isLoading, isFetching, error, refetch } = useAdminListLiveSessionsQuery(
+    {
       status: "live",
-      q: q.trim(),
-      platform: platformFilter.join(","),
-      tournamentId: tournamentId === "all" ? "" : tournamentId,
+      q,
+      platform: platforms.join(","),
+      tournamentId: tournament?._id || "",
       page,
       limit: PAGE_SIZE,
-    }),
-    [page, platformFilter, q, tournamentId]
+    },
+    { pollingInterval: autoRefresh ? 10000 : 0, refetchOnMountOrArgChange: true }
   );
 
-  const {
-    data: resp,
-    isLoading,
-    isError,
-    refetch,
-    isFetching,
-  } = useAdminListLiveSessionsQuery(queryArgs, {
-    pollingInterval: autoRefresh ? 10000 : 0,
-    refetchOnMountOrArgChange: true,
-  });
+  const sessions = data?.items || [];
+  const total = Number(data?.count || 0);
+  const pages = Math.max(1, Number(data?.pages || 1));
+  const filtering = Boolean(q || platforms.length || tournament);
 
-  const sessions = Array.isArray(resp?.items) ? resp.items : [];
-  const tournaments = Array.isArray(resp?.tournaments) ? resp.tournaments : [];
-  const platformBuckets = Array.isArray(resp?.platforms) ? resp.platforms : [];
-  const total = Number(resp?.count || 0);
-  const pages = Math.max(1, Number(resp?.pages || 1));
+  // Giải và kênh đang chọn luôn còn trong danh sách, kể cả khi không còn trận nào đang phát
+  const tournaments = [...(data?.tournaments || [])];
+  if (tournament && !tournaments.some((t) => t._id === tournament._id))
+    tournaments.push(tournament);
+  const platformKeys = [
+    ...new Set([...(data?.platforms || []).map((p) => platformOf(p?.key)), ...platforms]),
+  ];
 
-  const platformsAvailable = useMemo(() => {
-    const set = new Set(platformFilter);
-    platformBuckets.forEach((platform) => set.add(normalizePlatform(platform?.key)));
-    return Array.from(set);
-  }, [platformBuckets, platformFilter]);
+  const togglePlatform = (key) => {
+    setPlatforms((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
+    setPage(1);
+  };
+  const clear = () => {
+    setText("");
+    setQ("");
+    setPlatforms([]);
+    setTournament(null);
+    setPage(1);
+  };
 
-  const handleTogglePlatform = useCallback((platform) => {
-    setPlatformFilter((prev) =>
-      prev.includes(platform) ? prev.filter((value) => value !== platform) : [...prev, platform]
+  let body = null;
+  if (isLoading) {
+    body = (
+      <div className="kit-card-body" aria-busy="true">
+        <Skeleton height={72} />
+        <Skeleton height={72} />
+      </div>
     );
-  }, []);
+  } else if (sessions.length) {
+    body = (
+      <ul className="kit-list">
+        {sessions.map((s) => (
+          <SessionRow key={s.id || s._id} session={s} />
+        ))}
+      </ul>
+    );
+  } else if (!error) {
+    body = filtering ? (
+      <Empty icon="search_off" title="Không có trận phù hợp" text="Thử từ khoá hoặc bộ lọc khác." />
+    ) : (
+      <Empty
+        icon="live_tv"
+        title="Chưa có trận nào đang phát"
+        text="Trận đang thi đấu và có đường dẫn phát trực tiếp sẽ tự hiện ở đây."
+      />
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-
-      <Container maxWidth="lg" sx={{ py: 3 }}>
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          spacing={2}
-          sx={{ mb: 2 }}
-        >
-          <Stack>
-            <Typography variant={isSm ? "h6" : "h5"} fontWeight={800}>
-              Quản lý các trận đang LIVE
-            </Typography>
-            <Typography variant="body2" sx={{ opacity: 0.75 }}>
-              Hiển thị: trận nào • VĐV nào • bracket nào • giải nào • nền tảng nào • link •
-              page/channel • người live
-            </Typography>
-          </Stack>
-
-          <Stack direction="row" spacing={1}>
-            <FormControlLabel
-              control={
-                <Switch checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
-              }
-              label="Tự làm mới (10s)"
-            />
-            <Tooltip title="Làm mới ngay">
-              <span>
-                <IconButton onClick={() => refetch()} disabled={isFetching}>
-                  <RefreshIcon />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-        </Stack>
-
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 2 }}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            alignItems={{ xs: "stretch", md: "center" }}
-          >
-            <TextField
-              fullWidth
-              placeholder="Tìm theo mã trận, VĐV, giải, bracket, page/channel, link..."
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon />
-                  </InputAdornment>
-                ),
-              }}
-            />
-
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Chip
-                variant={tournamentId === "all" ? "filled" : "outlined"}
-                label="Tất cả giải"
-                onClick={() => setTournamentId("all")}
-              />
-              {tournaments.map((tournament) => (
-                <Chip
-                  key={tournament._id}
-                  variant={tournamentId === tournament._id ? "filled" : "outlined"}
-                  label={tournament.name}
-                  onClick={() => setTournamentId(tournament._id)}
-                />
-              ))}
-            </Stack>
-
-            <Divider flexItem orientation={isSm ? "horizontal" : "vertical"} />
-
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {platformsAvailable.map((platform) => (
-                <Chip
-                  key={platform}
-                  color={platformFilter.includes(platform) ? "primary" : "default"}
-                  variant={platformFilter.includes(platform) ? "filled" : "outlined"}
-                  label={PLATFORM_LABEL[platform] || platform}
-                  onClick={() => handleTogglePlatform(platform)}
-                />
-              ))}
-            </Stack>
-          </Stack>
-        </Paper>
-
-        {isLoading ? (
-          <Stack alignItems="center" sx={{ py: 6 }}>
-            <CircularProgress />
-            <Typography sx={{ mt: 1, opacity: 0.7 }}>Đang tải danh sách live...</Typography>
-          </Stack>
-        ) : isError ? (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            Không tải được dữ liệu. Vui lòng thử lại.
-            <Button onClick={() => refetch()} startIcon={<RefreshIcon />} sx={{ ml: 1 }}>
-              Thử lại
+      <PageTop
+        desc={
+          autoRefresh
+            ? "Danh sách tự cập nhật mỗi 10 giây."
+            : "Đang tạm dừng tự cập nhật danh sách."
+        }
+        actions={
+          <>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>{autoRefresh ? "pause" : "play_arrow"}</Icon>}
+              onClick={() => setAutoRefresh((v) => !v)}
+            >
+              {autoRefresh ? "Tạm dừng cập nhật" : "Bật tự cập nhật"}
             </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={() => refetch()}
+              disabled={isFetching}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar onClear={text || filtering ? clear : undefined}>
+          <SearchBox
+            value={text}
+            onChange={setText}
+            placeholder="Tìm mã trận, vận động viên, giải, kênh"
+          />
+          <Pick
+            label="Giải"
+            value={tournament?._id || ""}
+            onChange={(id) => {
+              setTournament(tournaments.find((t) => t._id === id) || null);
+              setPage(1);
+            }}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...tournaments.map((t) => ({ value: t._id, label: t.name })),
+            ]}
+          />
+          {platformKeys.length ? (
+            <div className="al-chips" role="group" aria-label="Lọc theo kênh phát">
+              {platformKeys.map((key) => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={platforms.includes(key)}
+                  onClick={() => togglePlatform(key)}
+                >
+                  {platformName(key)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </FilterBar>
+        {error ? (
+          <Alert
+            severity="error"
+            action={
+              <Button size="small" onClick={() => refetch()}>
+                Tải lại
+              </Button>
+            }
+          >
+            Chưa tải được danh sách trận đang phát. {errorText(error, "")}
           </Alert>
-        ) : (
-          <Stack spacing={1.25}>
-            <Typography variant="body2" sx={{ opacity: 0.7 }}>
-              Tổng cộng <strong>{total}</strong> phiên live đang hoạt động
-            </Typography>
-
-            {sessions.length === 0 ? (
-              <Paper variant="outlined" sx={{ p: 3, textAlign: "center", borderRadius: 2 }}>
-                <Typography>Không có phiên live nào phù hợp bộ lọc.</Typography>
-              </Paper>
-            ) : (
-              sessions.map((session) => (
-                <LiveRow key={session.id || session._id} session={session} />
-              ))
-            )}
-
+        ) : null}
+        {body ? (
+          <Section flush title={total ? `${fmtNumber(total)} trận đang phát` : "Trận đang phát"}>
+            {body}
             {pages > 1 ? (
-              <Stack direction="row" justifyContent="center" sx={{ pt: 1 }}>
-                <Pagination
-                  color="primary"
-                  page={page}
-                  count={pages}
-                  onChange={(_, value) => setPage(value)}
-                  shape="rounded"
-                />
-              </Stack>
+              <div className="kit-pager">
+                <span>
+                  Trang {page} trên {pages}
+                </span>
+                <Pagination page={page} count={pages} onChange={(_e, v) => setPage(v)} />
+              </div>
             ) : null}
-          </Stack>
-        )}
-      </Container>
+          </Section>
+        ) : null}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }

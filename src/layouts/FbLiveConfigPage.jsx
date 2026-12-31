@@ -1,90 +1,118 @@
+/* eslint-disable react/prop-types */
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  Divider,
-  FormControl,
-  FormControlLabel,
-  InputLabel,
-  MenuItem,
-  Select,
-  Snackbar,
-  Stack,
-  Switch,
-  TextField,
-  Typography,
-} from "dreamspos/ui";
+import { toast } from "react-toastify";
+import { Alert, Button, MenuItem, Skeleton, TextField } from "dreamspos/ui";
+import { PageTop, Section, SwitchRow, fmtDuration } from "dreamspos/kit";
 
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import {
-  useGetFbLiveConfigQuery,
-  useUpdateFbLiveConfigMutation,
-} from "slices/fbLiveConfigApiSlice";
+import Footer from "examples/Footer";
+import { useGetFbLiveConfigQuery, useUpdateFbLiveConfigMutation } from "slices/fbLiveConfigApiSlice";
+import { LoadError, errText } from "./liveShared";
 
-const DEFAULT_PAGE_POOL_FORM = {
-  safeFreeDelayMs: "180000",
-  fastFreeDelayMs: "45000",
-  staleIdleFreeDelayMs: "60000",
-  staleBusyMs: "900000",
-  leaseHeartbeatMs: "15000",
-  leaseTimeoutMs: "120000",
+// Máy chủ lưu mili giây, màn hình cho nhập giây
+const DEFAULT_TIMING = {
+  safeFreeDelayMs: 180000,
+  fastFreeDelayMs: 45000,
+  staleIdleFreeDelayMs: 60000,
+  staleBusyMs: 900000,
+  leaseHeartbeatMs: 15000,
+  leaseTimeoutMs: 120000,
 };
+const toSec = (ms) => String(Number(ms) / 1000);
+const toMs = (sec) => Math.round(Number(String(sec).replace(",", ".")) * 1000);
+const validSec = (v) => v.trim() !== "" && Number.isFinite(toMs(v));
 
-function formatMs(ms) {
-  const n = Number(ms);
-  if (!Number.isFinite(n) || n < 0) return "-";
-  if (n < 1000) return `${n} ms`;
+const PRIVACY = [
+  ["EVERYONE", "Công khai, ai cũng xem được"],
+  ["FRIENDS", "Bạn bè"],
+  ["ALL_FRIENDS", "Tất cả bạn bè"],
+  ["SELF", "Chỉ mình tôi"],
+];
+const RELEASE_FIELDS = [
+  [
+    "fastFreeDelayMs",
+    "Nghỉ sau khi kết thúc bình thường",
+    "Facebook báo đã kết thúc buổi phát, chờ chừng này rồi mới cho trận khác dùng trang.",
+  ],
+  [
+    "safeFreeDelayMs",
+    "Nghỉ sau khi kết thúc bị lỗi",
+    "Facebook không xác nhận kết thúc, chờ lâu hơn cho chắc.",
+  ],
+];
+const STUCK_FIELDS = [
+  [
+    "staleBusyMs",
+    "Bận bao lâu thì đi kiểm tra",
+    "Trang bận quá mức này mà không có tin gì thì hệ thống hỏi lại Facebook.",
+  ],
+  [
+    "staleIdleFreeDelayMs",
+    "Nhả trang bị kẹt sau",
+    "Facebook báo trang không phát gì, chờ thêm chừng này rồi nhả trang.",
+  ],
+  [
+    "leaseHeartbeatMs",
+    "Máy phát báo tin mỗi",
+    "Ứng dụng phát trực tiếp báo máy chủ là vẫn đang phát theo nhịp này.",
+  ],
+  [
+    "leaseTimeoutMs",
+    "Coi là mất máy phát sau",
+    "Quá mức này không nhận được tin nào thì trang được thu lại.",
+  ],
+];
 
-  const sec = n / 1000;
-  if (sec < 60) return `${sec} giây`;
-
-  const min = sec / 60;
-  if (Number.isInteger(min)) return `${min} phút`;
-  return `${min.toFixed(1)} phút`;
+function PrivacySelect({ label, value, onChange, helperText }) {
+  const known = PRIVACY.some(([v]) => v === value);
+  return (
+    <TextField
+      select
+      fullWidth
+      label={label}
+      value={value}
+      helperText={helperText}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {PRIVACY.map(([v, text]) => (
+        <MenuItem key={v} value={v}>
+          {text}
+        </MenuItem>
+      ))}
+      {known ? null : <MenuItem value={value}>{value}</MenuItem>}
+    </TextField>
+  );
 }
 
 export default function FbLiveConfigPage() {
-  const { data, isLoading, isError } = useGetFbLiveConfigQuery();
+  const { data, isLoading, isError, error, refetch } = useGetFbLiveConfigQuery();
   const [updateCfg, { isLoading: saving }] = useUpdateFbLiveConfigMutation();
 
   const [status, setStatus] = useState("LIVE_NOW");
   const [privacyValueOnCreate, setPrivacy] = useState("EVERYONE");
   const [embeddable, setEmbeddable] = useState(true);
   const [ensurePrivacyAfterEnd, setEnsureAfterEnd] = useState("EVERYONE");
-  const [pagePool, setPagePool] = useState(DEFAULT_PAGE_POOL_FORM);
-
-  const [toast, setToast] = useState({ open: false, msg: "", type: "success" });
+  const [timing, setTiming] = useState(() =>
+    Object.fromEntries(Object.entries(DEFAULT_TIMING).map(([k, v]) => [k, toSec(v)]))
+  );
 
   useEffect(() => {
     if (!data) return;
-
     setStatus(data.status ?? "LIVE_NOW");
     setPrivacy(data.privacyValueOnCreate ?? "EVERYONE");
     setEmbeddable(data.embeddable ?? true);
     setEnsureAfterEnd(data.ensurePrivacyAfterEnd ?? "EVERYONE");
-    setPagePool({
-      safeFreeDelayMs: String(data.safeFreeDelayMs ?? DEFAULT_PAGE_POOL_FORM.safeFreeDelayMs),
-      fastFreeDelayMs: String(data.fastFreeDelayMs ?? DEFAULT_PAGE_POOL_FORM.fastFreeDelayMs),
-      staleIdleFreeDelayMs: String(
-        data.staleIdleFreeDelayMs ?? DEFAULT_PAGE_POOL_FORM.staleIdleFreeDelayMs,
-      ),
-      staleBusyMs: String(data.staleBusyMs ?? DEFAULT_PAGE_POOL_FORM.staleBusyMs),
-      leaseHeartbeatMs: String(data.leaseHeartbeatMs ?? DEFAULT_PAGE_POOL_FORM.leaseHeartbeatMs),
-      leaseTimeoutMs: String(data.leaseTimeoutMs ?? DEFAULT_PAGE_POOL_FORM.leaseTimeoutMs),
-    });
+    setTiming(
+      Object.fromEntries(
+        Object.entries(DEFAULT_TIMING).map(([k, fallback]) => [k, toSec(data[k] ?? fallback)])
+      )
+    );
   }, [data]);
 
-  const handlePoolChange = (field) => (e) => {
-    const next = e.target.value.replace(/[^\d]/g, "");
-    setPagePool((prev) => ({ ...prev, [field]: next }));
-  };
-
-  const canSave = Object.values(pagePool).every((value) => value !== "");
+  const canSave = Object.values(timing).every(validSec);
+  const tooTight =
+    canSave && toMs(timing.leaseTimeoutMs) < toMs(timing.leaseHeartbeatMs) * 2;
 
   const handleSave = async () => {
     try {
@@ -93,187 +121,118 @@ export default function FbLiveConfigPage() {
         privacyValueOnCreate,
         embeddable,
         ensurePrivacyAfterEnd,
-        safeFreeDelayMs: Number(pagePool.safeFreeDelayMs || 0),
-        fastFreeDelayMs: Number(pagePool.fastFreeDelayMs || 0),
-        staleIdleFreeDelayMs: Number(pagePool.staleIdleFreeDelayMs || 0),
-        staleBusyMs: Number(pagePool.staleBusyMs || 0),
-        leaseHeartbeatMs: Number(pagePool.leaseHeartbeatMs || 0),
-        leaseTimeoutMs: Number(pagePool.leaseTimeoutMs || 0),
+        ...Object.fromEntries(Object.entries(timing).map(([k, v]) => [k, toMs(v)])),
       }).unwrap();
-      setToast({ open: true, msg: "Đã lưu cấu hình.", type: "success" });
+      toast.success("Đã lưu cài đặt phát Facebook");
     } catch (e) {
-      setToast({
-        open: true,
-        msg: e?.data?.message || "Lỗi lưu cấu hình",
-        type: "error",
-      });
+      toast.error(errText(e, "Chưa lưu được cài đặt"));
     }
   };
 
-  if (isLoading) return <Box p={3}>Đang tải...</Box>;
-  if (isError) return <Box p={3}>Lỗi tải cấu hình</Box>;
+  const timeField = ([key, label, hint]) => (
+    <TextField
+      key={key}
+      fullWidth
+      label={`${label} (giây)`}
+      value={timing[key]}
+      error={!validSec(timing[key])}
+      onChange={(e) => {
+        const next = e.target.value.replace(/[^\d.,]/g, "");
+        setTiming((prev) => ({ ...prev, [key]: next }));
+      }}
+      helperText={
+        validSec(timing[key]) ? `${hint} Hiện là ${fmtDuration(toMs(timing[key]) / 1000)}.` : "Nhập số giây."
+      }
+      inputProps={{ inputMode: "decimal" }}
+    />
+  );
+
+  let body;
+  if (isError) {
+    body = <LoadError error={error} what="cài đặt phát Facebook" onRetry={refetch} />;
+  } else if (isLoading) {
+    body = (
+      <Section title="Buổi phát mới">
+        <Skeleton height={44} />
+        <Skeleton height={44} />
+        <Skeleton height={44} />
+      </Section>
+    );
+  } else {
+    body = (
+      <>
+        <Section
+          title="Buổi phát mới"
+          desc="Áp dụng cho các buổi phát tạo sau khi lưu, không đổi buổi đang phát."
+        >
+          <div className="lv-two">
+            <TextField
+              select
+              fullWidth
+              label="Khi tạo buổi phát"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              helperText="Chọn hẹn giờ thì buổi phát được tạo nhưng chưa hiện trên trang."
+            >
+              <MenuItem value="LIVE_NOW">Phát ngay</MenuItem>
+              <MenuItem value="SCHEDULED_UNPUBLISHED">Hẹn giờ, chưa công khai</MenuItem>
+            </TextField>
+            <PrivacySelect
+              label="Ai xem được lúc đang phát"
+              value={privacyValueOnCreate}
+              onChange={setPrivacy}
+            />
+            <PrivacySelect
+              label="Ai xem lại được sau khi kết thúc"
+              value={ensurePrivacyAfterEnd}
+              onChange={setEnsureAfterEnd}
+            />
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <SwitchRow
+              label="Cho phép nhúng video ở nơi khác"
+              hint="Tắt đi thì video chỉ xem được trên Facebook, không hiện trong web và ứng dụng PickleTour."
+              checked={embeddable}
+              onChange={setEmbeddable}
+            />
+          </div>
+        </Section>
+
+        <Section
+          title="Khi nào trang được dùng lại"
+          desc="Mỗi trang Facebook chỉ phát một trận một lúc. Đặt quá ngắn thì trận sau có thể bị Facebook từ chối."
+        >
+          <div className="lv-two">{RELEASE_FIELDS.map(timeField)}</div>
+        </Section>
+
+        <Section
+          title="Khi trang bị kẹt hoặc máy phát mất kết nối"
+          desc="Thường không cần đổi. Chỉ chỉnh khi trang hay bị giữ mãi hoặc bị thu lại giữa trận."
+        >
+          <div className="lv-two">{STUCK_FIELDS.map(timeField)}</div>
+          {tooTight ? (
+            <Alert severity="warning" sx={{ mt: 2 }}>
+              Thời gian coi là mất máy phát nên gấp ít nhất hai lần nhịp báo tin, nếu không trang có thể
+              bị thu lại khi mạng chập chờn.
+            </Alert>
+          ) : null}
+        </Section>
+
+        <div className="kit-row">
+          <Button variant="contained" onClick={handleSave} disabled={saving || !canSave}>
+            {saving ? "Đang lưu…" : "Lưu thay đổi"}
+          </Button>
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box p={3} maxWidth={760} mx="auto">
-        <Card>
-          <CardHeader
-            title="Cấu hình Facebook Live"
-            subheader="Quản lý trạng thái, phạm vi khi tạo live và thời gian quay lại pool của Facebook Page."
-          />
-          <CardContent>
-            <Stack spacing={3}>
-              <FormControl fullWidth>
-                <InputLabel id="status-label">Trạng thái mặc định</InputLabel>
-                <Select
-                  labelId="status-label"
-                  label="Trạng thái mặc định"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <MenuItem value="LIVE_NOW">LIVE_NOW (phát ngay)</MenuItem>
-                  <MenuItem value="SCHEDULED_UNPUBLISHED">SCHEDULED_UNPUBLISHED (hẹn giờ)</MenuItem>
-                </Select>
-              </FormControl>
-
-              <FormControl fullWidth>
-                <InputLabel id="privacy-label">Phạm vi lúc tạo</InputLabel>
-                <Select
-                  labelId="privacy-label"
-                  label="Phạm vi lúc tạo"
-                  value={privacyValueOnCreate}
-                  onChange={(e) => setPrivacy(e.target.value)}
-                >
-                  <MenuItem value="EVERYONE">EVERYONE (Public)</MenuItem>
-                  <MenuItem value="FRIENDS">FRIENDS</MenuItem>
-                  <MenuItem value="ALL_FRIENDS">ALL_FRIENDS</MenuItem>
-                  <MenuItem value="SELF">SELF (Only me)</MenuItem>
-                </Select>
-              </FormControl>
-
-              <FormControlLabel
-                control={
-                  <Switch checked={embeddable} onChange={(e) => setEmbeddable(e.target.checked)} />
-                }
-                label="Cho phép nhúng (embeddable)"
-              />
-
-              <FormControl fullWidth>
-                <InputLabel id="after-label">Phạm vi sau khi kết thúc</InputLabel>
-                <Select
-                  labelId="after-label"
-                  label="Phạm vi sau khi kết thúc"
-                  value={ensurePrivacyAfterEnd}
-                  onChange={(e) => setEnsureAfterEnd(e.target.value)}
-                >
-                  <MenuItem value="EVERYONE">EVERYONE (Public)</MenuItem>
-                  <MenuItem value="FRIENDS">FRIENDS</MenuItem>
-                  <MenuItem value="ALL_FRIENDS">ALL_FRIENDS</MenuItem>
-                  <MenuItem value="SELF">SELF (Only me)</MenuItem>
-                </Select>
-              </FormControl>
-
-              <Divider />
-
-              <Box>
-                <Typography variant="h6" gutterBottom>
-                  Page Pool Timing
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Các giá trị này điều khiển việc Facebook Page quay lại pool sau khi kết thúc
-                  live. Đơn vị là milliseconds.
-                </Typography>
-              </Box>
-
-              <TextField
-                fullWidth
-                label="Safe free delay (ms)"
-                value={pagePool.safeFreeDelayMs}
-                onChange={handlePoolChange("safeFreeDelayMs")}
-                helperText={`Dùng cho trường hợp end fail/skip. Hiện tại: ${formatMs(
-                  pagePool.safeFreeDelayMs,
-                )}`}
-                inputProps={{ inputMode: "numeric", min: 0 }}
-              />
-
-              <TextField
-                fullWidth
-                label="Fast free delay (ms)"
-                value={pagePool.fastFreeDelayMs}
-                onChange={handlePoolChange("fastFreeDelayMs")}
-                helperText={`Dùng khi Facebook end live thành công. Hiện tại: ${formatMs(
-                  pagePool.fastFreeDelayMs,
-                )}`}
-                inputProps={{ inputMode: "numeric", min: 0 }}
-              />
-
-              <TextField
-                fullWidth
-                label="Stale idle free delay (ms)"
-                value={pagePool.staleIdleFreeDelayMs}
-                onChange={handlePoolChange("staleIdleFreeDelayMs")}
-                helperText={`Khi cron thấy page stale nhưng Facebook đã idle, nhả sau ${formatMs(
-                  pagePool.staleIdleFreeDelayMs,
-                )}`}
-                inputProps={{ inputMode: "numeric", min: 0 }}
-              />
-
-              <TextField
-                fullWidth
-                label="Stale busy threshold (ms)"
-                value={pagePool.staleBusyMs}
-                onChange={handlePoolChange("staleBusyMs")}
-                helperText={`Qua ngưỡng này backend mới bắt đầu probe stale page. Hiện tại: ${formatMs(
-                  pagePool.staleBusyMs,
-                )}`}
-                inputProps={{ inputMode: "numeric", min: 0 }}
-              />
-
-              <TextField
-                fullWidth
-                label="Lease heartbeat interval (ms)"
-                value={pagePool.leaseHeartbeatMs}
-                onChange={handlePoolChange("leaseHeartbeatMs")}
-                helperText={`Native app sẽ ping lease theo nhịp này. Hiện tại: ${formatMs(
-                  pagePool.leaseHeartbeatMs,
-                )}`}
-                inputProps={{ inputMode: "numeric", min: 0 }}
-              />
-
-              <TextField
-                fullWidth
-                label="Lease timeout (ms)"
-                value={pagePool.leaseTimeoutMs}
-                onChange={handlePoolChange("leaseTimeoutMs")}
-                helperText={`Quá ngưỡng này không có heartbeat thành công thì backend sẽ expire lease. Hiện tại: ${formatMs(
-                  pagePool.leaseTimeoutMs,
-                )}`}
-                inputProps={{ inputMode: "numeric", min: 0 }}
-              />
-
-              <Box>
-                <Button variant="contained" onClick={handleSave} disabled={saving || !canSave}>
-                  {saving ? "Đang lưu..." : "Lưu cấu hình"}
-                </Button>
-              </Box>
-            </Stack>
-          </CardContent>
-        </Card>
-
-        <Snackbar
-          open={toast.open}
-          autoHideDuration={3000}
-          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-        >
-          <Alert
-            severity={toast.type}
-            onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-          >
-            {toast.msg}
-          </Alert>
-        </Snackbar>
-      </Box>
+      <PageTop desc="Cách hệ thống tạo buổi phát trên trang Facebook và khi nào một trang được dùng cho trận kế tiếp." />
+      <div className="kit-stack">{body}</div>
+      <Footer />
     </DashboardLayout>
   );
 }

@@ -1,386 +1,291 @@
+// Ai đang mở web, app ngay lúc này. Số liệu cập nhật qua socket presence:watch.
 /* eslint-disable react/prop-types */
-// src/pages/admin/AdminMonitorPage.jsx
-// Realtime presence monitor for Admin site
-// - Shows unique users online (total) + breakdown by client (web/app/admin/referee)
-// - Loads initial snapshot via RTK Query
-// - Subscribes to Socket.IO presence:watch for realtime updates
-// - Lists online users; supports searching any user and showing their latest online time
+import { useEffect, useState } from "react";
 
-import React, { useEffect, useMemo, useState } from "react";
 import {
-  Box,
-  Stack,
-  Grid,
-  Card,
-  CardContent,
-  Typography,
-  Divider,
-  Chip,
-  IconButton,
-  Tooltip,
   Alert,
-  TextField,
-  InputAdornment,
-  List,
-  ListItemButton,
-  ListItemText,
   Avatar,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import PeopleIcon from "@mui/icons-material/People";
-import WifiIcon from "@mui/icons-material/Wifi";
-import PhoneIphoneIcon from "@mui/icons-material/PhoneIphone";
-import ShieldIcon from "@mui/icons-material/Shield";
-import SportsIcon from "@mui/icons-material/Sports";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import CancelIcon from "@mui/icons-material/Cancel";
-import SearchIcon from "@mui/icons-material/Search";
-
-import { useGetPresenceSummaryQuery } from "slices/adminStatsApiSlice"; // snapshot totals
 import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  SearchBox,
+  Section,
+  Stats,
+  Tag,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
+import {
+  useGetPresenceSummaryQuery,
   useListPresenceUsersQuery,
   useLazySearchPresenceUsersQuery,
   useLazyGetPresenceOfUserQuery,
-} from "slices/adminStatsApiSlice"; // users
-import { useSocket } from "context/SocketContext"; // returns instance
+} from "slices/adminStatsApiSlice";
+import { useSocket } from "context/SocketContext";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import { LoadError, Loading, errText } from "./settings/parts";
+
+const CLIENTS = [
+  ["web", "Website"],
+  ["app", "App điện thoại"],
+  ["referee", "Trọng tài"],
+  ["admin", "Trang quản trị"],
+];
+const nameOf = (u) => u.nickname || u.name || u.fullName || u.email || "Chưa có tên";
+const placesOf = (byClient = {}) => CLIENTS.filter(([k]) => byClient?.[k]).map(([, label]) => label);
+const pad = (n) => String(n).padStart(2, "0");
+const clock = (v) => {
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    : "";
+};
 
 export default function AdminMonitorPage() {
   const socket = useSocket();
-
-  // Totals
   const { data: initial, isFetching, error, refetch } = useGetPresenceSummaryQuery();
   const [summary, setSummary] = useState(initial);
+  const listQ = useListPresenceUsersQuery();
+  const refetchList = listQ.refetch;
 
-  // Online users list
-  const {
-    data: listData,
-    refetch: refetchList,
-    isFetching: fetchingList,
-  } = useListPresenceUsersQuery();
-
-  // Search state
   const [q, setQ] = useState("");
-  const [triggerSearch, { data: searchData, isFetching: searching }] =
-    useLazySearchPresenceUsersQuery();
+  const [triggerSearch, searchQ] = useLazySearchPresenceUsersQuery();
 
-  // Detail dialog
-  const [open, setOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [fetchUserPresence, { data: userPresence }] = useLazyGetPresenceOfUserQuery();
-
+  const [fetchUserPresence, presenceQ] = useLazyGetPresenceOfUserQuery();
   const [socketOn, setSocketOn] = useState(!!socket?.connected);
 
-  // Helpers
-  const updatedAt = useMemo(() => (summary?.ts ? new Date(summary.ts) : null), [summary?.ts]);
-  const total = summary?.total ?? 0;
-  const byClient = summary?.byClient ?? { web: 0, app: 0, admin: 0, referee: 0 };
-
-  // Apply snapshot
   useEffect(() => {
     if (initial) setSummary(initial);
   }, [initial]);
 
-  // Subscribe realtime via socket
   useEffect(() => {
-    if (!socket) return;
-
+    if (!socket) return undefined;
     const handleConnect = () => setSocketOn(true);
     const handleDisconnect = () => setSocketOn(false);
     const handleUpdate = (payload) => {
       setSummary(payload);
-      // danh sách có thể thay đổi -> refetch
       refetchList();
-      // nếu đang xem chi tiết, refetch user đó
       if (selectedUser?._id) fetchUserPresence(selectedUser._id);
     };
-
     try {
       socket.on("connect", handleConnect);
       socket.on("disconnect", handleDisconnect);
       socket.on("presence:update", handleUpdate);
       socket.emit("presence:watch");
-    } catch (_) {}
-
+    } catch (_) {
+      // socket chưa sẵn sàng, số liệu vẫn lấy được bằng nút Tải lại
+    }
     return () => {
       try {
         socket.off("connect", handleConnect);
         socket.off("disconnect", handleDisconnect);
         socket.off("presence:update", handleUpdate);
-      } catch (_) {}
+      } catch (_) {
+        // bỏ qua
+      }
     };
   }, [socket, selectedUser, fetchUserPresence, refetchList]);
 
-  // Debounce search
+  const term = q.trim();
+  const searching = term.length >= 2;
   useEffect(() => {
     const t = setTimeout(() => {
-      if (q && q.trim().length >= 2) triggerSearch(q.trim());
+      if (term.length >= 2) triggerSearch(term);
     }, 300);
     return () => clearTimeout(t);
-  }, [q, triggerSearch]);
+  }, [term, triggerSearch]);
 
-  const usersToShow = q.trim().length >= 2 ? searchData?.items || [] : listData?.items || [];
+  const byClient = summary?.byClient ?? {};
+  const from = searching ? searchQ : listQ;
+  const users = from.data?.items || [];
+  const waiting = searching
+    ? searchQ.isFetching || searchQ.originalArgs !== term
+    : listQ.isLoading;
+  const reload = () => {
+    refetch();
+    refetchList();
+  };
+  const openUser = (u) => {
+    setSelectedUser(u);
+    fetchUserPresence(u._id);
+  };
+
+  const presence =
+    presenceQ.originalArgs === selectedUser?._id && !presenceQ.isError ? presenceQ.data : null;
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Stack spacing={2} sx={{ p: { xs: 1, md: 2 } }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center">
-          <Typography variant="h5" fontWeight={700}>
-            Theo dõi realtime
-          </Typography>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <SocketStatus connected={socketOn} />
-            <Tooltip title="Lấy lại snapshot">
-              <span>
-                <IconButton
-                  onClick={() => {
-                    refetch();
-                    refetchList();
-                  }}
-                  disabled={isFetching || fetchingList}
-                >
-                  <RefreshIcon />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-        </Stack>
-
+      <PageTop
+        desc="Số người đang mở web và app ngay lúc này. Bấm vào một người để xem họ đang ở đâu."
+        actions={
+          <>
+            <Tag tone={socketOn ? "good" : "warn"}>
+              {socketOn ? "Đang cập nhật trực tiếp" : "Mất cập nhật trực tiếp"}
+            </Tag>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={reload}
+              disabled={isFetching || listQ.isFetching}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack ht">
         {error ? (
-          <Alert severity="error">Không tải được snapshot ban đầu. Hãy thử bấm làm mới.</Alert>
+          <Alert severity="error">
+            Chưa tải được số người đang trực tuyến. {errText(error)} Bấm Tải lại để thử lần nữa.
+          </Alert>
         ) : null}
-
-        <Grid container spacing={2}>
-          <Grid item xs={12} md={4}>
-            <Card sx={{ borderRadius: 3 }}>
-              <CardContent>
-                <Stack spacing={1}>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <PeopleIcon />
-                    <Typography variant="h6">Tổng online</Typography>
-                  </Stack>
-                  <Typography variant="h2" sx={{ fontWeight: 800, lineHeight: 1 }}>
-                    {total}
-                  </Typography>
-                  <Stack direction="row" spacing={1} alignItems="center">
-                    <Chip
-                      icon={<AccessTimeIcon />}
-                      label={`Cập nhật: ${updatedAt ? updatedAt.toLocaleTimeString() : "—"}`}
-                      variant="outlined"
-                      size="small"
-                    />
-                  </Stack>
-                </Stack>
-              </CardContent>
-            </Card>
-          </Grid>
-
-          <Grid item xs={12} md={8}>
-            <Card sx={{ borderRadius: 3 }}>
-              <CardContent>
-                <Typography variant="subtitle1" sx={{ mb: 1 }}>
-                  Theo loại client
-                </Typography>
-                <Divider sx={{ mb: 2 }} />
-                <Grid container spacing={2}>
-                  <Grid item xs={6} md={3}>
-                    <StatBox icon={<WifiIcon />} label="Web" value={byClient.web} />
-                  </Grid>
-                  <Grid item xs={6} md={3}>
-                    <StatBox icon={<PhoneIphoneIcon />} label="App" value={byClient.app} />
-                  </Grid>
-                  <Grid item xs={6} md={3}>
-                    <StatBox icon={<ShieldIcon />} label="Admin" value={byClient.admin} />
-                  </Grid>
-                  <Grid item xs={6} md={3}>
-                    <StatBox icon={<SportsIcon />} label="Referee" value={byClient.referee} />
-                  </Grid>
-                </Grid>
-              </CardContent>
-            </Card>
-          </Grid>
-        </Grid>
-
-        {/* Search & Online users list */}
-        <Card sx={{ borderRadius: 3 }}>
-          <CardContent>
-            <Stack spacing={2}>
-              <TextField
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                label="Tìm kiếm user (tên, email, phone, nickname)"
-                placeholder="Nhập ≥ 2 ký tự để tìm..."
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon />
-                    </InputAdornment>
-                  ),
-                }}
-                fullWidth
-              />
-
-              <Divider />
-
-              <List dense>
-                {usersToShow.map((u) => (
-                  <ListItemButton
-                    key={u._id}
-                    onClick={async () => {
-                      setSelectedUser(u);
-                      setOpen(true);
-                      try {
-                        await fetchUserPresence(u._id);
-                      } catch (_) {}
-                    }}
-                  >
-                    <Avatar src={u.avatar} sx={{ width: 32, height: 32, mr: 1.2 }}>
-                      {(u.nickname || u.name || "?").slice(0, 1).toUpperCase()}
-                    </Avatar>
-                    <ListItemText
-                      primary={
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Typography variant="body1" fontWeight={600}>
-                            {u.nickname || u.name || u.fullName || u.email || u._id}
-                          </Typography>
-                          {u.online ? (
-                            <Chip size="small" color="success" variant="outlined" label="ONLINE" />
-                          ) : (
-                            <Chip size="small" variant="outlined" label="OFFLINE" />
-                          )}
-                        </Stack>
-                      }
-                      secondary={
-                        <Stack direction="row" spacing={1}>
-                          {u.byClient?.web ? <Chip size="small" label="Web" /> : null}
-                          {u.byClient?.app ? <Chip size="small" label="App" /> : null}
-                          {u.byClient?.admin ? <Chip size="small" label="Admin" /> : null}
-                          {u.byClient?.referee ? <Chip size="small" label="Referee" /> : null}
-                          <Chip
-                            size="small"
-                            icon={<AccessTimeIcon />}
-                            label={u.lastSeen ? new Date(u.lastSeen).toLocaleString() : "—"}
-                          />
-                        </Stack>
-                      }
-                    />
-                  </ListItemButton>
-                ))}
-                {usersToShow.length === 0 && (
-                  <Typography variant="body2" sx={{ opacity: 0.7 }}>
-                    Không có dữ liệu.
-                  </Typography>
-                )}
-              </List>
-            </Stack>
-          </CardContent>
-        </Card>
-
-        <UserPresenceDialog
-          open={open}
-          onClose={() => setOpen(false)}
-          user={selectedUser}
-          presence={userPresence}
+        <Stats
+          items={[
+            {
+              label: "Đang trực tuyến",
+              value: summary ? fmtNumber(summary.total) : "…",
+              note: summary?.ts ? `Lúc ${clock(summary.ts)}` : undefined,
+            },
+            ...CLIENTS.map(([k, label]) => ({
+              label,
+              value: summary ? fmtNumber(byClient[k]) : "…",
+            })),
+          ]}
         />
-      </Stack>
+        <Section
+          title={searching ? "Kết quả tìm" : "Đang trực tuyến"}
+          desc={
+            searching
+              ? "Gồm cả người không trực tuyến."
+              : "Một người mở cùng lúc nhiều nơi được đếm ở mỗi nơi, nhưng chỉ tính một trong tổng số."
+          }
+          flush
+        >
+          <div className="ht-bar">
+            <FilterBar>
+              <SearchBox
+                value={q}
+                onChange={setQ}
+                placeholder="Tên, email, số điện thoại, biệt danh"
+              />
+              {q && !searching ? <span className="kit-sub">Nhập ít nhất 2 ký tự.</span> : null}
+            </FilterBar>
+          </div>
+          {waiting ? (
+            <div className="ht-bar">
+              <Loading rows={5} />
+            </div>
+          ) : from.isError ? (
+            <LoadError
+              title="Chưa tải được danh sách"
+              error={from.error}
+              onRetry={() => (searching ? triggerSearch(term) : refetchList())}
+              busy={from.isFetching}
+            />
+          ) : !users.length ? (
+            <Empty
+              icon="group"
+              title={searching ? "Không tìm thấy ai" : "Chưa có ai trực tuyến"}
+              text={
+                searching
+                  ? "Thử tên khác hoặc số điện thoại."
+                  : "Người dùng đăng nhập và mở web hoặc app sẽ hiện ở đây."
+              }
+            />
+          ) : (
+            <div className="kit-list">
+              {users.map((u) => (
+                <button
+                  type="button"
+                  className="kit-item ht-person"
+                  key={u._id}
+                  onClick={() => openUser(u)}
+                >
+                  <Avatar src={u.avatar} sx={{ width: 36, height: 36 }}>
+                    {nameOf(u).slice(0, 1).toUpperCase()}
+                  </Avatar>
+                  <span className="ht-two">
+                    <strong>{nameOf(u)}</strong>
+                    <small>
+                      {u.online
+                        ? placesOf(u.byClient).join(", ") || "Đang mở"
+                        : `Lần cuối ${fmtRelative(u.lastSeen, "chưa rõ")}`}
+                    </small>
+                  </span>
+                  <Tag tone={u.online ? "good" : "default"}>
+                    {u.online ? "Trực tuyến" : "Đã thoát"}
+                  </Tag>
+                </button>
+              ))}
+            </div>
+          )}
+        </Section>
+      </div>
+      <PersonDialog
+        user={selectedUser}
+        presence={presence}
+        loading={presenceQ.isFetching && !presence}
+        failed={presenceQ.isError}
+        onClose={() => setSelectedUser(null)}
+      />
+      <Footer />
     </DashboardLayout>
   );
 }
 
-function StatBox({ icon, label, value }) {
+function PersonDialog({ user, presence, loading, failed, onClose }) {
+  const places = placesOf(presence?.byClient);
   return (
-    <Stack
-      sx={{ px: 2, py: 1.5, borderRadius: 2, border: "1px solid rgba(0,0,0,0.08)", height: "100%" }}
-      spacing={0.5}
-    >
-      <Stack direction="row" spacing={1} alignItems="center">
-        {icon}
-        <Typography variant="subtitle2">{label}</Typography>
-      </Stack>
-      <Typography variant="h4" sx={{ fontWeight: 700, lineHeight: 1.1 }}>
-        {value}
-      </Typography>
-    </Stack>
-  );
-}
-
-function SocketStatus({ connected }) {
-  return connected ? (
-    <Chip
-      icon={<CheckCircleIcon />}
-      color="success"
-      variant="outlined"
-      size="small"
-      label="Socket connected"
-    />
-  ) : (
-    <Chip
-      icon={<CancelIcon />}
-      color="error"
-      variant="outlined"
-      size="small"
-      label="Socket disconnected"
-    />
-  );
-}
-
-function UserPresenceDialog({ open, onClose, user, presence }) {
-  const lastSeen = presence?.lastSeen ? new Date(presence.lastSeen).toLocaleString() : "—";
-  const isOnline = Boolean(presence?.online);
-  const bc = presence?.byClient || {};
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Trạng thái người dùng</DialogTitle>
-      <DialogContent>
+    <Dialog open={Boolean(user)} onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{user ? nameOf(user) : ""}</DialogTitle>
+      <DialogContent className="ht">
         {user ? (
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <Stack direction="row" spacing={2} alignItems="center">
-              <Avatar src={user.avatar} sx={{ width: 48, height: 48 }}>
-                {(user.nickname || user.name || "?").slice(0, 1).toUpperCase()}
-              </Avatar>
-              <Box>
-                <Typography variant="h6">
-                  {user.nickname || user.name || user.fullName || user.email || user._id}
-                </Typography>
-                <Typography variant="body2" sx={{ opacity: 0.7 }}>
-                  {user.email || user.phone || ""}
-                </Typography>
-              </Box>
-            </Stack>
-
-            <Stack direction="row" spacing={1} alignItems="center">
-              {isOnline ? <Chip color="success" label="ĐANG ONLINE" /> : <Chip label="OFFLINE" />}
-              <Chip icon={<AccessTimeIcon />} label={`Lần cuối: ${lastSeen}`} />
-            </Stack>
-
-            <Divider />
-            <Typography variant="subtitle2">Đang hoạt động trên:</Typography>
-            <Stack direction="row" spacing={1}>
-              {bc.web ? <Chip label="Web" /> : null}
-              {bc.app ? <Chip label="App" /> : null}
-              {bc.admin ? <Chip label="Admin" /> : null}
-              {bc.referee ? <Chip label="Referee" /> : null}
-              {!bc.web && !bc.app && !bc.admin && !bc.referee && (
-                <Typography variant="body2" sx={{ opacity: 0.7 }}>
-                  Không hoạt động trên client nào.
-                </Typography>
-              )}
-            </Stack>
-          </Stack>
-        ) : (
-          <Typography variant="body2">Chọn một người dùng để xem chi tiết.</Typography>
-        )}
+          <>
+            {failed ? (
+              <Alert severity="error">Chưa đọc được trạng thái của người này. Thử lại sau.</Alert>
+            ) : loading ? (
+              <Loading rows={2} />
+            ) : (
+              <Facts
+                rows={[
+                  [
+                    "Trạng thái",
+                    <Tag key="s" tone={presence?.online ? "good" : "default"}>
+                      {presence?.online ? "Trực tuyến" : "Đã thoát"}
+                    </Tag>,
+                  ],
+                  ["Đang mở", places.length ? places.join(", ") : "Không mở ở đâu"],
+                  ["Hoạt động lần cuối", fmtDateTime(presence?.lastSeen, "Chưa rõ")],
+                  ["Liên hệ", user.email || user.phone || "Chưa có"],
+                ]}
+              />
+            )}
+            <div className="ht-sect">
+              <Fold title="Mã người dùng">
+                <p className="ht-mono">{user._id}</p>
+              </Fold>
+            </div>
+          </>
+        ) : null}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
       </DialogActions>
     </Dialog>
   );

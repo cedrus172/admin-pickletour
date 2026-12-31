@@ -1,40 +1,42 @@
 /* eslint-disable react/prop-types */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { toast } from "react-toastify";
+import Icon from "@mui/material/Icon";
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  Grid,
   LinearProgress,
-  Link,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
+  Pagination,
+  Skeleton,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import PlayCircleOutlineIcon from "@mui/icons-material/PlayCircleOutline";
-import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
-import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SearchIcon from "@mui/icons-material/Search";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-import { DataGrid } from "dreamspos/ui/DataGrid";
-import { toast } from "react-toastify";
-import { Link as RouterLink } from "react-router-dom";
-
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Stats,
+  StatusTag,
+  Tag,
+  confirmDialog,
+  fmtBytes,
+  fmtDateTime,
+  fmtDuration,
+  fmtNumber,
+  fmtRelative,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useSocket } from "context/SocketContext";
 import {
   useForceLiveRecordingExportMutation,
@@ -49,64 +51,60 @@ import {
   useRerenderLiveRecordingAiCommentaryMutation,
   useRetryLiveRecordingExportMutation,
 } from "slices/liveApiSlice";
+import { Bar, LiveMark, Verdict } from "./giamsat/parts";
+import {
+  COMMENTARY_STATUS,
+  JobRow,
+  LANGUAGES,
+  MatchName,
+  OpenLink,
+  SegmentList,
+  StageTag,
+  StageText,
+  TONES,
+  VOICES,
+  canPlay,
+  commentaryKey,
+  commentaryNote,
+  errorVi,
+  gatewayText,
+  isStuck,
+  modeText,
+  openUrl,
+  pairText,
+  playText,
+  rawUrl,
+  showsStage,
+  stageOf,
+} from "./giamsat/ghi";
 
-dayjs.extend(relativeTime);
-
+const AI_PAGE = "/admin/live-recording-ai-commentary-monitor";
 const DEFAULT_PAGE_SIZE = 25;
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
-const STATUS_META = {
-  pending_export_window: { color: "secondary", label: "Chờ khung giờ đêm" },
-  exporting: { color: "info", label: "Đang xuất" },
-  ready: { color: "success", label: "Sẵn sàng" },
-  failed: { color: "error", label: "Thất bại" },
-};
-
-const PIPELINE_STATUS_META = {
-  awaiting_queue_sync: { color: "info", label: "Đang đồng bộ" },
-  stale_no_job: { color: "warning", label: "Export treo — mất job" },
-  worker_offline: { color: "warning", label: "Worker offline" },
-};
-
-function formatRelative(ts) {
-  if (!ts) return "-";
-  return dayjs(ts).fromNow();
-}
-
-function formatDateTime(ts) {
-  if (!ts) return "-";
-  return dayjs(ts).format("DD/MM HH:mm:ss");
-}
-
-function formatBytes(bytes) {
-  const value = Number(bytes) || 0;
-  if (value <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let current = value;
-  let unitIndex = 0;
-  while (current >= 1024 && unitIndex < units.length - 1) {
-    current /= 1024;
-    unitIndex += 1;
-  }
-  return `${current.toFixed(current >= 100 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-}
-
-function formatDuration(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const hrs = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
-}
+const STATUS_OPTIONS = [
+  { value: "ALL", label: "Tất cả" },
+  { value: "pending_export_window", label: "Chờ giờ xuất" },
+  { value: "exporting", label: "Đang xuất" },
+  { value: "ready", label: "Sẵn sàng" },
+  { value: "failed", label: "Lỗi" },
+];
+const SORT_OPTIONS = [
+  { value: "newest", label: "Mới cập nhật" },
+  { value: "oldest", label: "Cập nhật lâu nhất" },
+  { value: "status", label: "Trạng thái" },
+];
 
 function getTimestampMs(value) {
   const ts = new Date(value || 0).getTime();
   return Number.isFinite(ts) ? ts : 0;
 }
 
-function buildQueueSnapshotItems(entriesByRecordingId = {}, rowsByRecordingId = new Map(), kind = "waiting") {
+function buildQueueSnapshotItems(
+  entriesByRecordingId = {},
+  rowsByRecordingId = new Map(),
+  kind = "waiting"
+) {
   return Object.entries(entriesByRecordingId || {}).map(([recordingId, entry]) => ({
     kind,
     recordingId: String(recordingId || ""),
@@ -148,8 +146,12 @@ function dedupeQueueItems(items = []) {
 
 function sortQueueItemsByPosition(items = []) {
   return [...items].sort((a, b) => {
-    const aPos = Number.isFinite(Number(a?.position)) ? Number(a.position) : Number.MAX_SAFE_INTEGER;
-    const bPos = Number.isFinite(Number(b?.position)) ? Number(b.position) : Number.MAX_SAFE_INTEGER;
+    const aPos = Number.isFinite(Number(a?.position))
+      ? Number(a.position)
+      : Number.MAX_SAFE_INTEGER;
+    const bPos = Number.isFinite(Number(b?.position))
+      ? Number(b.position)
+      : Number.MAX_SAFE_INTEGER;
     if (aPos !== bPos) return aPos - bPos;
 
     const aUpdatedAt = getTimestampMs(a?.row?.updatedAt || a?.scheduledAt);
@@ -178,294 +180,6 @@ function sortQueueItemsBySchedule(items = []) {
   });
 }
 
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
-  return (
-    <Card sx={{ borderRadius: 3, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={0.6}>
-          <Typography variant="body2" sx={{ opacity: 0.7 }}>
-            {title}
-          </Typography>
-          <Typography variant="h4" sx={{ fontWeight: 800, color }}>
-            {value}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.65 }}>
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-
-function StatusChip({ status, pipelineStage }) {
-  const meta = PIPELINE_STATUS_META[pipelineStage] ||
-    STATUS_META[status] || {
-      color: "default",
-      label: status || "Không rõ",
-    };
-  return <Chip size="small" color={meta.color} label={meta.label} />;
-}
-
-function WorkerStatusChip({ health }) {
-  const status = health?.status || "offline";
-  const alive = Boolean(health?.alive);
-  const color =
-    status === "busy" ? "info" : alive ? "success" : status === "stale" ? "warning" : "default";
-  const label =
-    status === "busy"
-      ? "Worker đang bận"
-      : alive
-      ? "Worker hoạt động"
-      : status === "stale"
-      ? "Worker bị treo"
-      : "Worker ngoại tuyến";
-  return <Chip size="small" color={color} label={label} />;
-}
-
-function CommentaryStatusChip({ commentary }) {
-  const status = String(commentary?.status || "idle").toLowerCase();
-  const meta =
-    status === "completed"
-      ? { color: "success", label: "BLV AI sẵn sàng" }
-      : status === "running"
-      ? { color: "info", label: "BLV AI đang render" }
-      : status === "queued"
-      ? { color: "secondary", label: "BLV AI đang chờ" }
-      : status === "failed"
-      ? { color: "error", label: "BLV AI lỗi" }
-      : { color: "default", label: "BLV AI chưa có" };
-  return <Chip size="small" color={meta.color} label={meta.label} />;
-}
-
-function formatTimecode(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  if (hours > 0) {
-    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(
-      secs
-    ).padStart(2, "0")}`;
-  }
-  return `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
-function ScenePreviewBlock({ job }) {
-  const summary = job?.summary || {};
-  const analysisPreview = job?.analysisPreview || {};
-  const sceneWindows = Array.isArray(analysisPreview?.sceneWindows)
-    ? analysisPreview.sceneWindows
-    : [];
-  const transcriptSnippets = Array.isArray(analysisPreview?.transcriptSnippets)
-    ? analysisPreview.transcriptSnippets
-    : [];
-  const scriptPreview = Array.isArray(analysisPreview?.scriptPreview)
-    ? analysisPreview.scriptPreview
-    : [];
-
-  if (!sceneWindows.length && !transcriptSnippets.length && !scriptPreview.length) return null;
-
-  return (
-    <Stack spacing={1.1}>
-      <Stack direction="row" spacing={0.75} flexWrap="wrap">
-        <Chip size="small" variant="outlined" label={`Scenes: ${summary.sceneCount ?? 0}`} />
-        <Chip
-          size="small"
-          variant="outlined"
-          label={`Aligned: ${summary.alignedSceneCount ?? 0}`}
-        />
-        <Chip
-          size="small"
-          variant="outlined"
-          label={`Transcript: ${summary.transcriptSnippetCount ?? 0}`}
-        />
-        <Chip size="small" variant="outlined" label={`Segments: ${summary.segmentCount ?? 0}`} />
-      </Stack>
-
-      {sceneWindows.length ? (
-        <Stack spacing={0.75}>
-          <Typography variant="caption" sx={{ opacity: 0.68 }}>
-            Scene windows
-          </Typography>
-          <Grid container spacing={1}>
-            {sceneWindows.slice(0, 4).map((scene) => (
-              <Grid item xs={12} md={6} key={`scene-${scene.sceneIndex}-${scene.startSec}`}>
-                <Card variant="outlined" sx={{ borderRadius: 2 }}>
-                  <CardContent sx={{ p: 1.25, "&:last-child": { pb: 1.25 } }}>
-                    {(() => {
-                      const sceneSegments = scriptPreview
-                        .filter(
-                          (segment) =>
-                            Number(segment?.sceneIndex) === Number(scene?.sceneIndex) &&
-                            segment?.text
-                        )
-                        .slice(0, 2);
-                      return (
-                        <Stack spacing={0.45}>
-                          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                            <Chip
-                              size="small"
-                              color="info"
-                              variant="outlined"
-                              label={`#${scene.sceneIndex + 1} ${scene.kind || "scene"}`}
-                            />
-                            <Typography variant="caption" sx={{ opacity: 0.72 }}>
-                              {formatTimecode(scene.startSec)} - {formatTimecode(scene.endSec)}
-                            </Typography>
-                          </Stack>
-                          {scene.visualSummary ? (
-                            <Typography variant="caption" sx={{ whiteSpace: "normal" }}>
-                              {scene.visualSummary}
-                            </Typography>
-                          ) : null}
-                          {scene.audioSnippet ? (
-                            <Typography
-                              variant="caption"
-                              sx={{ opacity: 0.74, whiteSpace: "normal" }}
-                            >
-                              Audio: {scene.audioSnippet}
-                            </Typography>
-                          ) : null}
-                          {sceneSegments.length ? (
-                            <Stack spacing={0.35}>
-                              <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                                Script preview
-                              </Typography>
-                              {sceneSegments.map((segment) => (
-                                <Typography
-                                  key={`scene-script-${scene.sceneIndex}-${segment.segmentIndex}`}
-                                  variant="caption"
-                                  sx={{ opacity: 0.82, whiteSpace: "normal" }}
-                                >
-                                  {formatTimecode(segment.startSec)} -{" "}
-                                  {formatTimecode(segment.endSec)}: {segment.text}
-                                </Typography>
-                              ))}
-                            </Stack>
-                          ) : null}
-                        </Stack>
-                      );
-                    })()}
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
-        </Stack>
-      ) : null}
-
-      {transcriptSnippets.length ? (
-        <Stack spacing={0.45}>
-          <Typography variant="caption" sx={{ opacity: 0.68 }}>
-            Transcript snippets
-          </Typography>
-          {transcriptSnippets.slice(0, 3).map((snippet) => (
-            <Typography
-              key={`snippet-${snippet.startSec}-${snippet.endSec}`}
-              variant="caption"
-              sx={{ opacity: 0.76, whiteSpace: "normal" }}
-            >
-              {formatTimecode(snippet.startSec)} - {formatTimecode(snippet.endSec)}: {snippet.text}
-            </Typography>
-          ))}
-        </Stack>
-      ) : null}
-
-      {scriptPreview.length ? (
-        <Stack spacing={0.45}>
-          <Typography variant="caption" sx={{ opacity: 0.68 }}>
-            Script segments
-          </Typography>
-          {scriptPreview.slice(0, 4).map((segment) => (
-            <Typography
-              key={`script-preview-${segment.segmentIndex}-${segment.startSec}`}
-              variant="caption"
-              sx={{ opacity: 0.8, whiteSpace: "normal" }}
-            >
-              {segment.sceneIndex !== null ? `Scene ${segment.sceneIndex + 1} • ` : ""}
-              {formatTimecode(segment.startSec)} - {formatTimecode(segment.endSec)}: {segment.text}
-            </Typography>
-          ))}
-        </Stack>
-      ) : null}
-    </Stack>
-  );
-}
-
-function MatchCell({ row }) {
-  return (
-    <Stack spacing={0.45} sx={{ py: 0.6 }}>
-      <Typography variant="body2" fontWeight={700} sx={{ whiteSpace: "normal" }}>
-        {row.participantsLabel || "Chưa rõ trận đấu"}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.8 }}>
-        Trận: {row.matchCode || row.matchId || "-"}
-      </Typography>
-      <Typography variant="caption" sx={{ opacity: 0.7, whiteSpace: "normal" }}>
-        {row.competitionLabel || "-"}
-      </Typography>
-    </Stack>
-  );
-}
-
-function ExportLinks({ row }) {
-  const canPlay =
-    Boolean(row.playbackUrl) && (row.status === "ready" || row.temporaryPlaybackReady);
-  const rawHref = row.rawStreamAvailable
-    ? row.rawStreamUrl || row.driveRawUrl
-    : row.driveRawUrl || null;
-  return (
-    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ py: 0.6 }} flexWrap="wrap">
-      {canPlay ? (
-        <Button
-          size="small"
-          color="info"
-          variant="outlined"
-          component={Link}
-          href={row.playbackUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<PlayCircleOutlineIcon />}
-          sx={{ minWidth: 0 }}
-        >
-          {row.status === "ready" ? "Phát" : "Tạm"}
-        </Button>
-      ) : null}
-      {rawHref ? (
-        <Button
-          size="small"
-          color="success"
-          variant="outlined"
-          component={Link}
-          href={rawHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<CloudDownloadIcon />}
-          sx={{ minWidth: 0 }}
-        >
-          Tệp gốc
-        </Button>
-      ) : null}
-      {row.drivePreviewUrl ? (
-        <Button
-          size="small"
-          color="secondary"
-          variant="outlined"
-          component={Link}
-          href={row.drivePreviewUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          startIcon={<OpenInNewIcon />}
-          sx={{ minWidth: 0 }}
-        >
-          Xem trước
-        </Button>
-      ) : null}
-    </Stack>
-  );
-}
-
 function canRetryExport(row) {
   const stage = row?.exportPipeline?.stage || "";
   const staleReason = row?.exportPipeline?.staleReason || "";
@@ -483,7 +197,13 @@ function canForceExportNow(row) {
     row?.status === "pending_export_window" ||
     row?.status === "uploading" ||
     (row?.status === "exporting" &&
-      ["queued", "queued_retry", "delayed_until_window", "awaiting_queue_sync", "stale_no_job"].includes(stage))
+      [
+        "queued",
+        "queued_retry",
+        "delayed_until_window",
+        "awaiting_queue_sync",
+        "stale_no_job",
+      ].includes(stage))
   );
 }
 
@@ -494,21 +214,7 @@ function canCleanR2Source(row) {
   );
 }
 
-const PIPELINE_STAGE_LABELS = {
-  delayed_until_window: "Đang chờ khung giờ đêm",
-  queued: "Đang chờ worker nhận job",
-  queued_retry: "Đang chờ thử lại",
-  awaiting_queue_sync: "Đang đồng bộ trạng thái hàng đợi",
-  downloading: "Tải segment từ R2",
-  merging: "Đang ghép video",
-  uploading_drive: "Đang upload lên Drive",
-  cleaning_r2: "Đang dọn segment trên R2",
-  completed: "Hoàn tất",
-  failed: "Export thất bại",
-  stale_no_job: "Export treo — không có job",
-  worker_offline: "Worker ngoại tuyến",
-};
-
+// Mốc ước lượng cho từng bước, máy xuất không báo phần trăm thật
 const PIPELINE_STAGE_PERCENT = {
   delayed_until_window: 10,
   queued: 5,
@@ -535,879 +241,480 @@ const SCHEDULED_QUEUE_STAGES = new Set([
   "waiting_facebook_vod",
 ]);
 
-function WorkerHealthPanel({ health, currentExportRow }) {
+/* ── Nút của một bản ghi, dùng ở danh sách, hàng chờ và hộp chi tiết ── */
+function ExportRow({ row, act, onOpen }) {
+  const key = commentaryKey(row.aiCommentary);
+  const ready = row.status === "ready";
+  const canQueue = act.aiOn && ready && !["queued", "running"].includes(key);
+  const canRerender = act.aiOn && ready;
+  const retry = canRetryExport(row);
+  const force = canForceExportNow(row);
+  let main = (
+    <Button size="small" variant="outlined" color="inherit" onClick={onOpen}>
+      Xem
+    </Button>
+  );
+  if (retry) {
+    main = (
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        disabled={act.busy}
+        onClick={() => act.retry(row.recordingId)}
+      >
+        {act.retryingId === row.recordingId ? "Đang gửi…" : "Xuất lại"}
+      </Button>
+    );
+  } else if (force) {
+    main = (
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        disabled={act.busy}
+        onClick={() => act.force(row.recordingId)}
+      >
+        {act.forcingId === row.recordingId ? "Đang gửi…" : "Xuất ngay"}
+      </Button>
+    );
+  } else if (canPlay(row)) {
+    main = <OpenLink href={row.playbackUrl}>{playText(row)}</OpenLink>;
+  }
+  const raw = rawUrl(row);
+  return (
+    <li className="kit-item gh-row gh-exp">
+      <MatchName row={row} code={row.matchCode} onOpen={onOpen} />
+      <StageText row={row} />
+      <div className="gh-prog">
+        <div>
+          <StatusTag map={COMMENTARY_STATUS} value={key} />
+        </div>
+        <div className={row.aiCommentary?.error && act.aiOn && ready ? "gs-bad" : "kit-sub"}>
+          {commentaryNote(row, act.aiOn, act.aiAuto)}
+        </div>
+      </div>
+      <div className="kit-sub">
+        <div className="kit-num" title={fmtDateTime(row.updatedAt)}>
+          {fmtRelative(row.updatedAt)}
+        </div>
+        <div>{fmtDuration(row.durationSeconds || 0)}</div>
+        <div>{fmtBytes(row.sizeBytes || 0)}</div>
+      </div>
+      <div className="gh-do">
+        {main}
+        <MoreMenu
+          label={`Thao tác khác với ${pairText(row)}`}
+          items={[
+            { label: "Chi tiết bản ghi", icon: "info", onClick: onOpen },
+            canPlay(row) && (retry || force)
+              ? {
+                  label: playText(row),
+                  icon: "play_circle",
+                  onClick: () => openUrl(row.playbackUrl),
+                }
+              : null,
+            raw ? { label: "Tải tệp gốc", icon: "download", onClick: () => openUrl(raw) } : null,
+            row.drivePreviewUrl
+              ? {
+                  label: "Mở trên Drive",
+                  icon: "open_in_new",
+                  onClick: () => openUrl(row.drivePreviewUrl),
+                }
+              : null,
+            retry && force
+              ? {
+                  label: "Xuất ngay",
+                  icon: "bolt",
+                  disabled: act.busy,
+                  onClick: () => act.force(row.recordingId),
+                }
+              : null,
+            "-",
+            row.aiCommentary?.ready && row.aiCommentary?.dubbedPlaybackUrl
+              ? {
+                  label: "Xem bản có bình luận AI",
+                  icon: "record_voice_over",
+                  onClick: () => openUrl(row.aiCommentary.dubbedPlaybackUrl),
+                }
+              : null,
+            {
+              label: "Lồng tiếng AI",
+              icon: "mic",
+              disabled: !canQueue || act.aiBusy,
+              onClick: () => act.comment(row.recordingId, false),
+            },
+            {
+              label: "Lồng tiếng lại",
+              icon: "replay",
+              disabled: !canRerender || act.aiBusy,
+              onClick: () => act.comment(row.recordingId, true),
+            },
+            canCleanR2Source(row) ? "-" : null,
+            canCleanR2Source(row)
+              ? {
+                  label: "Dọn kho tạm",
+                  hint: "Xoá các đoạn gốc, giữ video trên Drive",
+                  icon: "delete_sweep",
+                  danger: true,
+                  disabled: act.busy,
+                  onClick: () => act.clean(row.recordingId),
+                }
+              : null,
+          ]}
+        />
+      </div>
+    </li>
+  );
+}
+
+function WorkerSection({ health, error, currentExportRow }) {
   const worker = health?.worker || null;
-  const pipeline = currentExportRow?.exportPipeline || null;
-  const pipelineStage = pipeline?.stage || null;
-  const isBusy = health?.alive && worker?.currentRecordingId;
-  const stageLabel = pipelineStage ? PIPELINE_STAGE_LABELS[pipelineStage] || pipelineStage : null;
-  const stagePercent = pipelineStage ? PIPELINE_STAGE_PERCENT[pipelineStage] ?? null : null;
-  const matchLabel = currentExportRow?.participantsLabel || "";
-  const matchCode = currentExportRow?.matchCode || "";
-  const jobElapsed = worker?.currentJobStartedAt
-    ? dayjs(worker.currentJobStartedAt).fromNow(true)
-    : null;
+  const stage = currentExportRow?.exportPipeline?.stage || null;
+  const busy = health?.alive && worker?.currentRecordingId;
+  const percent = stage ? PIPELINE_STAGE_PERCENT[stage] ?? null : null;
+  let state = <Tag>Đang tắt</Tag>;
+  if (health?.status === "busy") state = <Tag tone="info">Đang xuất video</Tag>;
+  else if (health?.alive) state = <Tag tone="good">Đang chạy, chưa có việc</Tag>;
+  else if (health?.status === "stale") state = <Tag tone="warn">Không phản hồi</Tag>;
 
   return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={2}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", md: "center" }}
-          >
-            <Box>
-              <Typography variant="h6" fontWeight={800}>
-                Tình trạng Worker
-              </Typography>
-              <Typography variant="body2" sx={{ opacity: 0.7 }}>
-                Theo dõi heartbeat và tiến trình đẩy lên Drive theo thời gian thực
-              </Typography>
-            </Box>
-            <WorkerStatusChip health={health} />
-          </Stack>
-
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={4}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Worker
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {worker?.workerName || "-"}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Host / PID
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {worker ? `${worker.hostname || "-"} / ${worker.pid || "-"}` : "-"}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                TTL / Heartbeat
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {health?.ttlSeconds ?? "-"}s / {formatRelative(health?.lastHeartbeatAt)}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Bản ghi hiện tại
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {worker?.currentRecordingId || "idle"}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Job hiện tại bắt đầu
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {formatDateTime(worker?.currentJobStartedAt)}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Hoàn tất gần nhất
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {formatDateTime(worker?.lastCompletedAt)}
-              </Typography>
-            </Grid>
-          </Grid>
-
-          {isBusy && pipelineStage ? (
-            <>
-              <Divider />
-              <Box>
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  sx={{ mb: 0.5 }}
-                >
-                  <Stack direction="row" spacing={1} alignItems="center">
-                    <Chip
-                      size="small"
-                      label={stageLabel}
-                      color="info"
-                      variant="outlined"
-                      sx={{ fontWeight: 600 }}
-                    />
-                    {matchCode ? (
-                      <Typography variant="caption" sx={{ opacity: 0.7 }}>
-                        {matchCode}
-                        {matchLabel ? ` — ${matchLabel}` : ""}
-                      </Typography>
-                    ) : null}
-                  </Stack>
-                  {jobElapsed ? (
-                    <Typography variant="caption" sx={{ opacity: 0.6 }}>
-                      {jobElapsed}
-                    </Typography>
-                  ) : null}
-                </Stack>
-                <LinearProgress
-                  variant={stagePercent != null ? "determinate" : "indeterminate"}
-                  value={stagePercent ?? undefined}
-                  sx={{
-                    height: 8,
-                    borderRadius: 4,
-                    bgcolor: "action.hover",
-                    "& .MuiLinearProgress-bar": {
-                      borderRadius: 4,
-                      background: "linear-gradient(90deg, #3b82f6, #6366f1)",
-                    },
-                  }}
-                />
-                {stagePercent != null ? (
-                  <Typography
-                    variant="caption"
-                    sx={{ opacity: 0.55, mt: 0.25, display: "block", textAlign: "right" }}
-                  >
-                    ~{stagePercent}%
-                  </Typography>
-                ) : null}
-              </Box>
-            </>
-          ) : null}
-
-          {worker?.lastFailedReason ? (
-            <>
-              <Divider />
-              <Alert severity="warning">
-                Lỗi gần nhất lúc {formatDateTime(worker?.lastFailedAt)}: {worker.lastFailedReason}
-              </Alert>
-            </>
-          ) : null}
-        </Stack>
-      </CardContent>
-    </Card>
+    <Section
+      title="Máy xuất video"
+      desc="Ghép các đoạn thành một video rồi tải lên Drive, mỗi lần một bản ghi."
+      actions={error && !health ? null : state}
+    >
+      <div className="gs-gap gs-facts">
+        {error && !health ? (
+          <Alert severity="error">Chưa tải được tình trạng máy xuất video.</Alert>
+        ) : null}
+        {busy ? (
+          <div className="gh-prog">
+            <strong>
+              {currentExportRow ? pairText(currentExportRow) : "Đang xử lý một bản ghi"}
+            </strong>
+            {percent !== null ? <Bar value={percent} /> : <LinearProgress />}
+            <div className="kit-sub">
+              {[
+                currentExportRow?.matchCode ? `Trận ${currentExportRow.matchCode}` : "",
+                stage ? stageOf(currentExportRow).label.toLowerCase() : "",
+                percent !== null ? `khoảng ${percent}%` : "",
+                worker?.currentJobStartedAt
+                  ? `bắt đầu ${fmtRelative(worker.currentJobStartedAt)}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </div>
+          </div>
+        ) : null}
+        <Facts
+          rows={[
+            ["Báo về lần cuối", fmtRelative(health?.lastHeartbeatAt, "Chưa từng")],
+            ["Xong bản gần nhất", fmtDateTime(worker?.lastCompletedAt, "Chưa có")],
+          ]}
+        />
+        {worker?.lastFailedReason ? (
+          <Alert severity="warning">
+            Lỗi gần nhất lúc {fmtDateTime(worker.lastFailedAt)}: {errorVi(worker.lastFailedReason)}
+          </Alert>
+        ) : null}
+        <Fold>
+          <Facts
+            rows={[
+              ["Tên chương trình", worker?.workerName || "—"],
+              ["Máy", worker?.hostname || "—"],
+              ["Số tiến trình", worker?.pid || "—"],
+              ["Bản ghi đang xử lý", worker?.currentRecordingId || "Không có"],
+              ["Bắt đầu lúc", fmtDateTime(worker?.currentJobStartedAt)],
+              ["Tín hiệu còn hạn", health?.ttlSeconds > 0 ? `${health.ttlSeconds} giây` : "Đã hết"],
+            ]}
+          />
+        </Fold>
+      </div>
+    </Section>
   );
 }
 
-function AiCommentaryPanel({ monitor, currentRow }) {
+function CommentarySection({ monitor, error, currentRow }) {
   const settings = monitor?.settings || {};
-  const activeJob = monitor?.activeJob || null;
-  const gateway = monitor?.gatewayHealth || {};
-  const gatewayOnline = gateway?.overallStatus === "online";
-  const gatewayMessage =
-    gateway?.overallStatus === "online"
-      ? `${gateway?.script?.message || "Script OK"} • ${gateway?.tts?.message || "TTS OK"}`
-      : gateway?.script?.message || gateway?.tts?.message || "Gateway chưa sẵn sàng";
-  const globalEnabled = Boolean(settings?.enabled);
-  const autoEnabled = Boolean(settings?.autoGenerateAfterDriveUpload);
-  const activeRowCommentary = currentRow?.aiCommentary || null;
-
+  const { activeJob } = monitor || {};
+  const summary = monitor?.summary || {};
+  const recent = Array.isArray(monitor?.recentJobs) ? monitor.recentJobs.slice(0, 4) : [];
+  const current = currentRow?.aiCommentary || null;
+  let state = null;
+  if (monitor && !settings.enabled) state = <Tag>Đang tắt</Tag>;
+  else if (monitor) {
+    state = settings.autoGenerateAfterDriveUpload ? (
+      <Tag tone="good">Tự chạy sau khi lên Drive</Tag>
+    ) : (
+      <Tag tone="info">Bật, chỉ chạy khi bấm tay</Tag>
+    );
+  }
   return (
-    <Card sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={2}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", md: "center" }}
-          >
-            <Box>
-              <Typography variant="h6" fontWeight={800}>
-                AI bình luận video trận
-              </Typography>
-              <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                Hàng đợi riêng cho BLV AI sau khi recording đã lên Drive. Công tắc global nằm ở Cài
-                đặt
-                hệ thống.
-              </Typography>
-            </Box>
-
-            <Stack direction="row" spacing={1} flexWrap="wrap">
-              <Chip
-                size="small"
-                color={globalEnabled ? "success" : "default"}
-                label={globalEnabled ? "Global ON" : "Global OFF"}
-              />
-              <Chip
-                size="small"
-                color={autoEnabled ? "info" : "default"}
-                label={autoEnabled ? "Auto sau Drive: ON" : "Auto sau Drive: OFF"}
-              />
-              <Chip
-                size="small"
-                color={gatewayOnline ? "success" : "warning"}
-                label={gatewayMessage}
-              />
-            </Stack>
-          </Stack>
-
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={3}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Voice mặc định
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {settings?.defaultVoicePreset || "-"}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Ngôn ngữ
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {settings?.defaultLanguage || "-"}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Tông giọng
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {settings?.defaultTonePreset || "-"}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Đang chờ
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {monitor?.summary?.queued ?? 0}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={1.5}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Đang chạy
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {monitor?.summary?.running ?? 0}
-              </Typography>
-            </Grid>
-            <Grid item xs={12} md={1.5}>
-              <Typography variant="caption" sx={{ opacity: 0.65 }}>
-                Thất bại
-              </Typography>
-              <Typography variant="body2" fontWeight={700}>
-                {monitor?.summary?.failed ?? 0}
-              </Typography>
-            </Grid>
-          </Grid>
-
-          {activeJob ? (
-            <>
-              <Divider />
-              <Stack spacing={1.2}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                >
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                    <CommentaryStatusChip commentary={{ status: activeJob.status }} />
-                    {activeJob.matchCode ? (
-                      <Typography variant="body2" fontWeight={700}>
-                        {activeJob.matchCode}
-                      </Typography>
-                    ) : null}
-                    {activeJob.participantsLabel ? (
-                      <Typography variant="body2" sx={{ opacity: 0.82 }}>
-                        {activeJob.participantsLabel}
-                      </Typography>
-                    ) : null}
-                  </Stack>
-                  <Stack direction="row" spacing={1} flexWrap="wrap">
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={activeJob.currentStepLabel || activeJob.status}
-                    />
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={`${activeJob.progressPercent || 0}%`}
-                    />
-                  </Stack>
-                </Stack>
-
-                <LinearProgress
-                  variant="determinate"
-                  value={Math.max(0, Math.min(100, activeJob.progressPercent || 0))}
-                  sx={{ height: 8, borderRadius: 999 }}
-                />
-
-                <Typography variant="caption" sx={{ opacity: 0.7 }}>
-                  Bắt đầu {formatDateTime(activeJob.startedAt)} • cập nhật{" "}
-                  {formatRelative(activeJob.updatedAt)}
-                </Typography>
-
-                {activeJob.lastError ? <Alert severity="error">{activeJob.lastError}</Alert> : null}
-                <ScenePreviewBlock job={activeJob} />
-              </Stack>
-            </>
-          ) : (
-            <Alert severity="info">
-              Chưa có job AI commentary đang chạy hoặc chờ trong hàng đợi.
-            </Alert>
-          )}
-
-          {activeRowCommentary?.ready && activeRowCommentary?.dubbedPlaybackUrl ? (
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-              <Typography variant="body2" sx={{ opacity: 0.7 }}>
-                Bản ghi hiện tại của worker đã có bản BLV AI:
-              </Typography>
-              <Button
-                size="small"
-                variant="outlined"
-                component={Link}
-                href={activeRowCommentary.dubbedPlaybackUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<PlayCircleOutlineIcon />}
-              >
-                Mở bản BLV AI
-              </Button>
-            </Stack>
-          ) : null}
-          {Array.isArray(monitor?.recentJobs) && monitor.recentJobs.length ? (
-            <>
-              <Divider />
-              <Stack spacing={1}>
-                <Typography variant="subtitle2" fontWeight={700}>
-                  Job gần đây
-                </Typography>
-                {monitor.recentJobs.slice(0, 4).map((job) => (
-                  <Card key={job.id} variant="outlined" sx={{ borderRadius: 2.5 }}>
-                    <CardContent sx={{ p: 1.25, "&:last-child": { pb: 1.25 } }}>
-                      <Stack spacing={0.8}>
-                        <Stack
-                          direction={{ xs: "column", md: "row" }}
-                          spacing={1}
-                          justifyContent="space-between"
-                          alignItems={{ xs: "flex-start", md: "center" }}
-                        >
-                          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                            <CommentaryStatusChip commentary={{ status: job.status }} />
-                            {job.matchCode ? (
-                              <Typography variant="body2" fontWeight={700}>
-                                {job.matchCode}
-                              </Typography>
-                            ) : null}
-                            {job.participantsLabel ? (
-                              <Typography variant="caption" sx={{ opacity: 0.76 }}>
-                                {job.participantsLabel}
-                              </Typography>
-                            ) : null}
-                          </Stack>
-                          <Stack direction="row" spacing={0.75} flexWrap="wrap">
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={`${job.progressPercent || 0}%`}
-                            />
-                            {job.artifacts?.dubbedPlaybackUrl ? (
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                component={Link}
-                                href={job.artifacts.dubbedPlaybackUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                startIcon={<PlayCircleOutlineIcon />}
-                              >
-                                Mo
-                              </Button>
-                            ) : null}
-                          </Stack>
-                        </Stack>
-                        <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                          {formatDateTime(job.createdAt)} • {job.currentStepLabel || job.status}
-                        </Typography>
-                        <ScenePreviewBlock job={job} />
-                        {job.lastError ? (
-                          <Typography variant="caption" color="error">
-                            {job.lastError}
-                          </Typography>
-                        ) : null}
-                      </Stack>
-                    </CardContent>
-                  </Card>
-                ))}
-              </Stack>
-            </>
-          ) : null}
-        </Stack>
-      </CardContent>
-    </Card>
+    <Section
+      title="Bình luận viên AI"
+      desc="Lồng tiếng bình luận vào video sau khi đã lên Drive."
+      actions={state}
+    >
+      <div className="gs-gap gs-facts">
+        {error ? <Alert severity="error">Chưa tải được tình trạng bình luận viên AI.</Alert> : null}
+        {!monitor && !error ? <Skeleton variant="rounded" height={90} /> : null}
+        {monitor && monitor.gatewayHealth?.overallStatus !== "online" ? (
+          <Alert severity="warning">{gatewayText(monitor.gatewayHealth)}</Alert>
+        ) : null}
+        {activeJob ? <JobRow job={activeJob} detailed /> : null}
+        {monitor ? (
+          <Facts
+            rows={[
+              ["Đang xếp hàng", fmtNumber(summary.queued)],
+              ["Đang chạy", fmtNumber(summary.running)],
+              ["Bị lỗi", fmtNumber(summary.failed)],
+            ]}
+          />
+        ) : null}
+        {current?.ready && current?.dubbedPlaybackUrl ? (
+          <div className="kit-row">
+            <span className="kit-sub">Bản ghi đang xử lý đã có sẵn một bản bình luận AI.</span>
+            <OpenLink href={current.dubbedPlaybackUrl}>Xem bản có bình luận</OpenLink>
+          </div>
+        ) : null}
+        <Link className="kit-link" to={AI_PAGE}>
+          Mở trang Bình luận viên AI
+        </Link>
+        {recent.length ? (
+          <Fold title={`Lần chạy gần đây (${recent.length})`}>
+            <ul className="gh-segs">
+              {recent.map((job) => (
+                <li key={job.id}>
+                  <JobRow job={job} />
+                </li>
+              ))}
+            </ul>
+          </Fold>
+        ) : null}
+        {monitor ? (
+          <Fold title="Giọng đang dùng">
+            <Facts
+              rows={[
+                [
+                  "Giọng",
+                  VOICES[settings.defaultVoicePreset] || settings.defaultVoicePreset || "—",
+                ],
+                [
+                  "Ngôn ngữ",
+                  LANGUAGES[settings.defaultLanguage] || settings.defaultLanguage || "—",
+                ],
+                [
+                  "Tông giọng",
+                  TONES[settings.defaultTonePreset] || settings.defaultTonePreset || "—",
+                ],
+              ]}
+            />
+          </Fold>
+        ) : null}
+      </div>
+    </Section>
   );
 }
 
-function RecordingDetailDialog({
-  row,
-  open,
-  onClose,
-  loadingDetail = false,
-  detailError = null,
-  onForceExportNow,
-  onRetryExport,
-  onCleanR2Source,
-  forcingRecordingId,
-  retryingRecordingId,
-  cleaningR2SourceId,
-}) {
-  if (!row) return null;
-
-  const segments = row?.segmentSummary?.segments || [];
-  const rawHref = row?.rawStreamAvailable
-    ? row?.rawStreamUrl || row?.driveRawUrl
-    : row?.driveRawUrl || null;
-  const missingDriveLinks =
-    row.status === "ready" && !rawHref && !row.drivePreviewUrl && !row.playbackUrl;
-
+function ActionButtons({ row, act, onOpen }) {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth scroll="paper">
-      <DialogTitle sx={{ pb: 1.5 }}>
-        <Stack spacing={0.75}>
-          <Typography variant="h5" fontWeight={800}>
-            Chi tiết export lên Drive
-          </Typography>
-          <Typography variant="body2" sx={{ opacity: 0.78 }}>
-            {row.participantsLabel || "Chưa rõ trận đấu"}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.65 }}>
-            {row.competitionLabel || "-"}
-          </Typography>
-        </Stack>
-      </DialogTitle>
+    <div className="kit-row">
+      {onOpen ? (
+        <Button size="small" variant="outlined" color="inherit" onClick={() => onOpen(row)}>
+          Xem chi tiết
+        </Button>
+      ) : null}
+      {canRetryExport(row) ? (
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          disabled={act.busy}
+          onClick={() => act.retry(row.recordingId)}
+        >
+          {act.retryingId === row.recordingId ? "Đang gửi…" : "Xuất lại"}
+        </Button>
+      ) : null}
+      {canForceExportNow(row) ? (
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          disabled={act.busy}
+          onClick={() => act.force(row.recordingId)}
+        >
+          {act.forcingId === row.recordingId ? "Đang gửi…" : "Xuất ngay"}
+        </Button>
+      ) : null}
+      <OpenLink href={canPlay(row) ? row.playbackUrl : null}>{playText(row)}</OpenLink>
+    </div>
+  );
+}
 
+function RecordingDetailDialog({ row, open, onClose, loadingDetail, detailError, act }) {
+  if (!row) return null;
+  const segments = row?.segmentSummary?.segments || [];
+  const stage = stageOf(row);
+  const raw = rawUrl(row);
+  const missingDriveLinks =
+    row.status === "ready" && !raw && !row.drivePreviewUrl && !row.playbackUrl;
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+      <DialogTitle>Chi tiết xuất video</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2.5}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={1} flexWrap="wrap">
-            <StatusChip status={row.status} pipelineStage={row.exportPipeline?.stage} />
-            <Chip size="small" variant="outlined" label={`Mode: ${row.modeLabel || "-"}`} />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Tạo lúc: ${formatDateTime(row.createdAt)}`}
-            />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Hoàn tất: ${formatDateTime(row.finalizedAt)}`}
-            />
-            {row.scheduledExportAt ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                color="secondary"
-                label={`Lên lịch: ${formatDateTime(row.scheduledExportAt)}`}
-              />
-            ) : null}
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Sẵn sàng: ${formatDateTime(row.readyAt)}`}
-            />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Đầu ra: ${formatDuration(row.durationSeconds)} / ${formatBytes(
-                row.sizeBytes
-              )}`}
-            />
-          </Stack>
-
+        <div className="kit-stack gs-facts">
+          <div className="gs-gap">
+            <MatchName row={row} code={row.matchCode} />
+            <div className="gs-tags">
+              <StageTag row={row} />
+              <Tag>{modeText(row)}</Tag>
+            </div>
+          </div>
+          {row.error ? <Alert severity="error">{errorVi(row.error)}</Alert> : null}
           {missingDriveLinks ? (
             <Alert severity="warning">
-              Bản ghi đã sẵn sàng trong DB nhưng chưa có đầy đủ link Drive/Phát.
+              Bản ghi báo đã xong nhưng chưa có đường dẫn xem hay tệp trên Drive.
             </Alert>
           ) : null}
-
-          {["awaiting_queue_sync", "stale_no_job", "worker_offline"].includes(
-            row?.exportPipeline?.stage
-          ) && row?.exportPipeline?.detail ? (
-            <Alert
-              severity={row.exportPipeline.stage === "awaiting_queue_sync" ? "info" : "warning"}
-            >
-              {row.exportPipeline.detail}
+          {!["ready", "failed"].includes(row.status) && stage.label ? (
+            <Alert severity={stage.tone === "bad" ? "warning" : "info"}>
+              {stage.label}. {stage.detail}
             </Alert>
           ) : null}
-
-          <Stack direction="row" spacing={1} flexWrap="wrap">
-            <ExportLinks row={row} />
-            {row?.rawStatusUrl ? (
-              <Button
-                size="small"
-                color="primary"
-                variant="outlined"
-                component={Link}
-                href={row.rawStatusUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                startIcon={<SearchIcon />}
-              >
-                Trạng thái raw
-              </Button>
-            ) : null}
-            {canForceExportNow(row) ? (
-              <Button
-                size="small"
-                color="secondary"
-                variant="outlined"
-                disabled={Boolean(forcingRecordingId) || Boolean(retryingRecordingId)}
-                onClick={() => onForceExportNow?.(row.recordingId)}
-                startIcon={
-                  forcingRecordingId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : null
-                }
-              >
-                {forcingRecordingId === row.recordingId ? "Đang xuất..." : "Export ngay"}
-              </Button>
-            ) : null}
-            {canRetryExport(row) ? (
-              <Button
-                size="small"
-                color="warning"
-                variant="outlined"
-                disabled={
-                  Boolean(forcingRecordingId) ||
-                  Boolean(retryingRecordingId) ||
-                  Boolean(cleaningR2SourceId)
-                }
-                onClick={() => onRetryExport?.(row.recordingId)}
-                startIcon={
-                  retryingRecordingId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : null
-                }
-              >
-                {retryingRecordingId === row.recordingId ? "Đang thử lại..." : "Thử lại export"}
-              </Button>
-            ) : null}
+          <ActionButtons row={row} act={act} />
+          <div className="kit-row">
+            <OpenLink href={raw}>Tải tệp gốc</OpenLink>
+            <OpenLink href={row.drivePreviewUrl}>Mở trên Drive</OpenLink>
             {canCleanR2Source(row) ? (
               <Button
                 size="small"
                 color="error"
-                variant="outlined"
-                disabled={
-                  Boolean(forcingRecordingId) ||
-                  Boolean(retryingRecordingId) ||
-                  Boolean(cleaningR2SourceId)
-                }
-                onClick={() => onCleanR2Source?.(row.recordingId)}
-                startIcon={
-                  cleaningR2SourceId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : (
-                    <DeleteSweepIcon fontSize="small" />
-                  )
-                }
+                disabled={act.busy}
+                onClick={() => act.clean(row.recordingId)}
               >
-                {cleaningR2SourceId === row.recordingId ? "Đang dọn..." : "Dọn R2"}
+                {act.cleaningId === row.recordingId ? "Đang dọn…" : "Dọn kho tạm"}
               </Button>
             ) : null}
-          </Stack>
-
-          {row.error ? <Alert severity="error">{row.error}</Alert> : null}
-
-          <Divider />
-
-          <Typography variant="h6" fontWeight={700}>
-            Tổng quan segment
-          </Typography>
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Segments"
-                value={row.segmentSummary?.totalSegments || 0}
-                hint={`${row.segmentSummary?.uploadedSegments || 0} đã upload`}
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Duration"
-                value={formatDuration(row.durationSeconds)}
-                hint="Tổng thời lượng đã ghi"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Kích thước đầu ra"
-                value={formatBytes(row.sizeBytes)}
-                hint="Kích thước file cuối"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Số lần export"
-                value={row.exportAttempts || 0}
-                hint={`Cập nhật ${formatRelative(row.updatedAt)}`}
-              />
-            </Grid>
-          </Grid>
-
-          <Divider />
-
-          {loadingDetail ? (
-            <Alert severity="info">Đang tải danh sách segment chi tiết...</Alert>
-          ) : null}
-
+          </div>
+          <Facts
+            rows={[
+              ["Thời lượng", fmtDuration(row.durationSeconds || 0)],
+              ["Dung lượng video", fmtBytes(row.sizeBytes || 0)],
+              [
+                "Đoạn đã tải lên",
+                `${row.segmentSummary?.uploadedSegments || 0} trên ${
+                  row.segmentSummary?.totalSegments || 0
+                }`,
+              ],
+              ["Số lần đã xuất", fmtNumber(row.exportAttempts)],
+              ["Bắt đầu ghi", fmtDateTime(row.createdAt)],
+              ["Ghi xong", fmtDateTime(row.finalizedAt)],
+              row.scheduledExportAt ? ["Hẹn xuất", fmtDateTime(row.scheduledExportAt)] : null,
+              ["Xem được từ", fmtDateTime(row.readyAt)],
+              ["Cập nhật", fmtRelative(row.updatedAt)],
+            ].filter(Boolean)}
+          />
           {detailError ? (
             <Alert severity="warning">
-              Không tải được chi tiết segment mới nhất. Đang hiển thị dữ liệu tóm tắt hiện có.
+              Chưa tải được danh sách đoạn mới nhất, đang hiện số liệu tóm tắt.
             </Alert>
           ) : null}
-
-          {segments.length === 0 && loadingDetail ? (
-            <Stack direction="row" spacing={1} alignItems="center">
-              <CircularProgress size={18} />
-              <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                Đang tải segment...
-              </Typography>
-            </Stack>
-          ) : segments.length === 0 ? (
-            <Alert severity="info">Chưa có segment nào được ghi vào DB.</Alert>
-          ) : (
-            <Stack spacing={1.25}>
-              <Typography variant="h6" fontWeight={700}>
-                Danh sách segment
-              </Typography>
-              {segments.map((segment) => (
-                <Card
-                  key={`${row.id}-segment-${segment.index}`}
-                  variant="outlined"
-                  sx={{ borderRadius: 2.5 }}
-                >
-                  <CardContent>
-                    <Stack spacing={0.8}>
-                      <Stack
-                        direction={{ xs: "column", md: "row" }}
-                        spacing={1}
-                        justifyContent="space-between"
-                        alignItems={{ xs: "flex-start", md: "center" }}
-                      >
-                        <Typography variant="subtitle1" fontWeight={700}>
-                          Segment #{segment.index}
-                          {segment.isFinal ? " (final)" : ""}
-                        </Typography>
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          label={segment.uploadStatus || "unknown"}
-                        />
-                      </Stack>
-                      <Typography variant="caption" sx={{ opacity: 0.8 }}>
-                        {formatBytes(segment.sizeBytes)} - {formatDuration(segment.durationSeconds)}
-                      </Typography>
-                      <Typography variant="caption" sx={{ opacity: 0.7, whiteSpace: "normal" }}>
-                        {segment.objectKey || "-"}
-                      </Typography>
-                    </Stack>
-                  </CardContent>
-                </Card>
-              ))}
-            </Stack>
-          )}
-        </Stack>
+          {loadingDetail ? <LinearProgress /> : null}
+          {segments.length ? (
+            <Fold title={`Từng đoạn video (${fmtNumber(segments.length)})`}>
+              <SegmentList segments={segments} />
+            </Fold>
+          ) : null}
+          {!segments.length && !loadingDetail ? (
+            <p className="kit-sub">Chưa có đoạn video nào được lưu.</p>
+          ) : null}
+          <Fold>
+            <div className="gs-gap">
+              <Facts
+                rows={[
+                  ["Mã bản ghi", row.recordingId || "—"],
+                  ["Mã trận", row.matchCode || row.matchId || "—"],
+                  ["Mã lượt xuất", row.exportPipeline?.jobId || "—"],
+                  ["Bước đang ghi nhận", row.exportPipeline?.stage || "—"],
+                ]}
+              />
+              <div className="kit-row">
+                <OpenLink href={row.rawStatusUrl}>Xem trạng thái tệp gốc</OpenLink>
+              </div>
+            </div>
+          </Fold>
+        </div>
       </DialogContent>
-
       <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-function ExportQueueItemCard({ item, onOpenDetail, onForceExportNow, onRetryExport, forcingRecordingId, retryingRecordingId }) {
-  const row = item?.row || null;
-  const stage = row?.exportPipeline?.stage || "";
-  const isWindowGate =
-    item?.kind === "delayed" &&
-    (stage === "delayed_until_window" || row?.status === "pending_export_window");
-  const stageLabel =
-    PIPELINE_STAGE_LABELS[stage] ||
-    row?.exportPipeline?.label ||
-    (item?.kind === "delayed" ? "Chờ đến lượt" : "Đang chờ xử lý");
+/* ── Hàng chờ xuất ── */
+function QueueItem({ item, act, onOpenDetail }) {
+  const { row } = item;
   const scheduledAt =
-    item?.scheduledAt || row?.scheduledExportAt || row?.exportPipeline?.scheduledExportAt || null;
-  const title = row?.participantsLabel || `Recording ${item?.recordingId || "-"}`;
-  const subtitle = row?.competitionLabel || item?.recordingId || "-";
-  const showForce = canForceExportNow(row);
-  const showRetry = canRetryExport(row);
-  const busy = Boolean(forcingRecordingId) || Boolean(retryingRecordingId);
-
+    item.scheduledAt || row?.scheduledExportAt || row?.exportPipeline?.scheduledExportAt || null;
+  const stage = row ? stageOf(row) : null;
+  let line = row?.error ? errorVi(row.error) : stage?.detail || "";
+  if (!line && scheduledAt) line = `Dự kiến lúc ${fmtDateTime(scheduledAt)}.`;
+  if (!line && !["active", "attention"].includes(item.kind)) line = "Đang chờ tới lượt.";
   return (
-    <Card variant="outlined" sx={{ borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={1}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", md: "flex-start" }}
-          >
-            <Stack spacing={0.45}>
-              <Typography variant="subtitle1" fontWeight={700} sx={{ whiteSpace: "normal" }}>
-                {title}
-              </Typography>
-              <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-                {row?.matchCode ? `${row.matchCode} • ${subtitle}` : subtitle}
-              </Typography>
-            </Stack>
-
-            <Stack direction="row" spacing={0.75} flexWrap="wrap">
-              {item?.position ? (
-                <Chip
-                  size="small"
-                  color="info"
-                  variant="outlined"
-                  label={`Queue #${item.position}`}
-                />
-              ) : null}
-              <StatusChip status={row?.status} pipelineStage={stage} />
-            </Stack>
-          </Stack>
-
-          <Typography variant="body2" sx={{ opacity: 0.84, whiteSpace: "normal" }}>
-            {row?.exportPipeline?.detail ||
-              (scheduledAt
-                ? isWindowGate
-                  ? `Mở queue lúc ${formatDateTime(
-                      scheduledAt
-                    )}. Sau đó worker chạy tuần tự theo thứ tự chờ.`
-                  : `Dự kiến xử lý lúc ${formatDateTime(scheduledAt)}`
-                : "Đang chờ worker nhận job.")}
-          </Typography>
-
-          <Stack direction="row" spacing={0.75} flexWrap="wrap">
-            <Chip size="small" variant="outlined" label={stageLabel} />
-            {scheduledAt ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                color="secondary"
-                label={`${isWindowGate ? "Mở queue" : "Lịch"}: ${formatDateTime(scheduledAt)}`}
-              />
-            ) : null}
-            {item?.jobId ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`Job: ${String(item.jobId).slice(0, 24)}`}
-              />
-            ) : null}
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Cập nhật: ${formatRelative(row?.updatedAt)}`}
-            />
-          </Stack>
-
-          {isWindowGate && item?.position ? (
-            <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-              {`00:00 là mốc mở hàng chờ, không phải giờ tất cả video cùng chạy. Video này sẽ đợi tới lượt Queue #${item.position}.`}
-            </Typography>
+    <li>
+      <div className="kit-row">
+        {item.position ? <Tag tone="info">Thứ {item.position}</Tag> : null}
+        {row ? <StageTag row={row} /> : null}
+      </div>
+      {row ? (
+        <MatchName row={row} code={row.matchCode} />
+      ) : (
+        <strong>
+          Bản ghi <span className="gs-code">{item.recordingId}</span>
+        </strong>
+      )}
+      <div>
+        {[row?.error || showsStage(row) ? "" : stage?.label, line].filter(Boolean).join(". ") ||
+          "Không rõ nguyên nhân."}
+      </div>
+      {row?.updatedAt ? (
+        <div className="kit-sub">
+          Cập nhật {fmtRelative(row.updatedAt)}
+          {item.jobId ? (
+            <>
+              , mã lượt <span className="gs-code">{String(item.jobId).slice(0, 24)}</span>
+            </>
           ) : null}
-
-          {row ? (
-            <Stack direction="row" spacing={1} flexWrap="wrap">
-              <Button size="small" variant="outlined" onClick={() => onOpenDetail?.(row)}>
-                Xem chi tiết
-              </Button>
-              {showForce ? (
-                <Button
-                  size="small"
-                  color="secondary"
-                  variant="outlined"
-                  disabled={busy}
-                  onClick={() => onForceExportNow?.(row.recordingId)}
-                  startIcon={
-                    forcingRecordingId === row.recordingId ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : null
-                  }
-                >
-                  {forcingRecordingId === row.recordingId ? "Đang xuất..." : "Export ngay"}
-                </Button>
-              ) : null}
-              {showRetry ? (
-                <Button
-                  size="small"
-                  color="warning"
-                  variant="outlined"
-                  disabled={busy}
-                  onClick={() => onRetryExport?.(row.recordingId)}
-                  startIcon={
-                    retryingRecordingId === row.recordingId ? (
-                      <CircularProgress size={14} color="inherit" />
-                    ) : null
-                  }
-                >
-                  {retryingRecordingId === row.recordingId ? "Đang thử lại..." : "Thử lại export"}
-                </Button>
-              ) : null}
-              {row?.playbackUrl && (row?.status === "ready" || row?.temporaryPlaybackReady) ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  component={Link}
-                  href={row.playbackUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Mở phát lại
-                </Button>
-              ) : null}
-            </Stack>
-          ) : null}
-        </Stack>
-      </CardContent>
-    </Card>
+        </div>
+      ) : null}
+      {row ? <ActionButtons row={row} act={act} onOpen={onOpenDetail} /> : null}
+    </li>
   );
 }
 
-function ExportQueueSection({
-  title,
-  hint,
-  items,
-  emptyMessage,
-  onOpenDetail,
-  onForceExportNow,
-  onRetryExport,
-  forcingRecordingId,
-  retryingRecordingId,
-}) {
+function QueueGroup({ title, hint, items, empty, act, onOpenDetail }) {
   return (
-    <Stack spacing={1.1}>
-      <Box>
-        <Typography variant="h6" fontWeight={800}>
-          {title}
-        </Typography>
-        <Typography variant="body2" sx={{ opacity: 0.72 }}>
-          {hint}
-        </Typography>
-      </Box>
-
-      {!items.length ? (
-        <Alert severity="info">{emptyMessage}</Alert>
-      ) : (
-        <Stack spacing={1.1}>
-          {items.map((item) => (
-            <ExportQueueItemCard
-              key={`${item.kind}-${item.recordingId}`}
-              item={item}
-              onOpenDetail={onOpenDetail}
-              onForceExportNow={onForceExportNow}
-              onRetryExport={onRetryExport}
-              forcingRecordingId={forcingRecordingId}
-              retryingRecordingId={retryingRecordingId}
-            />
-          ))}
-        </Stack>
-      )}
-    </Stack>
+    <div>
+      <h6 className="gs-h">
+        {title} ({fmtNumber(items.length)})
+      </h6>
+      <p className="kit-sub">{items.length ? hint : empty}</p>
+      <ul className="gh-segs">
+        {items.map((item) => (
+          <QueueItem
+            key={`${item.kind}-${item.recordingId}`}
+            item={item}
+            act={act}
+            onOpenDetail={onOpenDetail}
+          />
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -1416,10 +723,7 @@ function ExportQueueDialog({
   onClose,
   onRefresh,
   onOpenDetail,
-  onForceExportNow,
-  onRetryExport,
-  forcingRecordingId,
-  retryingRecordingId,
+  act,
   rows = [],
   currentExportRow = null,
   queueSnapshot = null,
@@ -1428,9 +732,7 @@ function ExportQueueDialog({
   const queueData = useMemo(() => {
     const safeRows = Array.isArray(rows) ? rows : [];
     const rowsByRecordingId = new Map(
-      safeRows
-        .filter((row) => row?.recordingId)
-        .map((row) => [String(row.recordingId), row])
+      safeRows.filter((row) => row?.recordingId).map((row) => [String(row.recordingId), row])
     );
 
     const activeItems = dedupeQueueItems(
@@ -1518,136 +820,83 @@ function ExportQueueDialog({
   );
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth scroll="paper">
-      <DialogTitle sx={{ pb: 1.5 }}>
-        <Stack spacing={0.75}>
-          <Typography variant="h5" fontWeight={800}>
-            Hàng chờ export Drive
-          </Typography>
-          <Typography variant="body2" sx={{ opacity: 0.78 }}>
-            Theo dõi job đang chạy, thứ tự chờ worker và các job đang hẹn giờ theo queue hiện tại.
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.62 }}>
-            Snapshot: {formatDateTime(generatedAt)}
-            {queueSnapshot?.queueName ? ` • ${queueSnapshot.queueName}` : ""}
-          </Typography>
-        </Stack>
-      </DialogTitle>
-
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth scroll="paper">
+      <DialogTitle>Hàng chờ xuất video</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2.5}>
-          <Grid container spacing={1.5}>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Đang chạy"
-                value={activeCount}
-                hint="Job worker đang xử lý"
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Chờ worker"
-                value={waitingCount}
-                hint="Sẽ chạy tuần tự theo thứ tự queue"
-                color="primary.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Hẹn giờ / retry"
-                value={delayedCount}
-                hint="Đang chờ đến khung giờ hoặc lần thử lại"
-                color="secondary.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Đồng bộ queue"
-                value={queueData.syncingItems.length}
-                hint="Đợi queue và worker đồng bộ lại"
-                color="warning.main"
-              />
-            </Grid>
-          </Grid>
-
-          {queueData.attentionItems.length ? (
-            <Alert severity="warning">
-              Có {queueData.attentionItems.length} bản ghi đang lỗi hoặc treo, chưa nằm trong hàng chờ hợp lệ.
-            </Alert>
-          ) : null}
-
+        <div className="kit-stack">
+          <Stats
+            items={[
+              { label: "Đang chạy", value: fmtNumber(activeCount) },
+              { label: "Chờ tới lượt", value: fmtNumber(waitingCount) },
+              { label: "Hẹn giờ, chờ thử lại", value: fmtNumber(delayedCount) },
+              { label: "Vừa vào hàng", value: fmtNumber(queueData.syncingItems.length) },
+            ]}
+          />
           {delayedCount > 0 ? (
-            <Alert severity="info">
-              00:00 là mốc mở hàng chờ theo khung giờ đêm, không phải tất cả video cùng bắt đầu export lúc 00:00.
-              Worker vẫn chạy tuần tự từng video theo đúng thứ tự queue.
-            </Alert>
+            <p className="kit-sub">
+              Giờ hẹn là lúc bắt đầu xếp hàng. Máy xuất vẫn làm lần lượt từng video nên bản ghi ở
+              cuối hàng sẽ xong muộn hơn.
+            </p>
           ) : null}
-
-          <ExportQueueSection
-            title="Job đang chạy"
-            hint="Worker export chỉ xử lý một job tại một thời điểm."
+          {queueData.attentionItems.length ? (
+            <QueueGroup
+              title="Cần xử lý"
+              hint="Các bản ghi này bị lỗi hoặc kẹt, không còn trong hàng chờ. Bấm Xuất lại để chạy tiếp."
+              items={queueData.attentionItems}
+              act={act}
+              onOpenDetail={onOpenDetail}
+            />
+          ) : null}
+          <QueueGroup
+            title="Đang chạy"
+            hint="Máy xuất làm mỗi lần một bản ghi."
+            empty="Chưa có video nào đang xuất."
             items={queueData.activeItems}
-            emptyMessage="Hiện chưa có job export nào đang chạy."
+            act={act}
             onOpenDetail={onOpenDetail}
-            onForceExportNow={onForceExportNow}
-            onRetryExport={onRetryExport}
-            forcingRecordingId={forcingRecordingId}
-            retryingRecordingId={retryingRecordingId}
           />
-
-          <Divider />
-
-          <ExportQueueSection
-            title="Đang chờ worker"
-            hint="Các bản ghi này sẽ lần lượt được worker nhận theo đúng thứ tự queue."
+          <QueueGroup
+            title="Chờ tới lượt"
+            hint="Chạy lần lượt theo thứ tự bên dưới."
+            empty="Không có bản ghi nào đang chờ."
             items={queueData.waitingItems}
-            emptyMessage="Hiện không có job nào đang chờ worker."
+            act={act}
             onOpenDetail={onOpenDetail}
-            onForceExportNow={onForceExportNow}
-            onRetryExport={onRetryExport}
-            forcingRecordingId={forcingRecordingId}
-            retryingRecordingId={retryingRecordingId}
           />
-
-          <Divider />
-
-          <ExportQueueSection
-            title="Hẹn giờ / chờ retry"
-            hint="Bao gồm bản ghi chờ đến khung giờ export hoặc đang delay để thử lại."
+          <QueueGroup
+            title="Hẹn giờ, chờ thử lại"
+            hint="Chờ tới khung giờ đêm hoặc tới lần thử lại kế tiếp."
+            empty="Không có bản ghi nào được hẹn giờ."
             items={queueData.delayedItems}
-            emptyMessage="Hiện không có job delayed nào trong queue."
+            act={act}
             onOpenDetail={onOpenDetail}
-            onForceExportNow={onForceExportNow}
-            onRetryExport={onRetryExport}
-            forcingRecordingId={forcingRecordingId}
-            retryingRecordingId={retryingRecordingId}
           />
-
           {queueData.syncingItems.length ? (
-            <>
-              <Divider />
-              <ExportQueueSection
-                title="Đang đồng bộ queue"
-                hint="Các bản ghi này vừa chuyển trạng thái và đang chờ queue phản ánh đầy đủ."
-                items={queueData.syncingItems}
-                emptyMessage="Không có bản ghi nào đang chờ đồng bộ queue."
-                onOpenDetail={onOpenDetail}
-                onForceExportNow={onForceExportNow}
-                onRetryExport={onRetryExport}
-                forcingRecordingId={forcingRecordingId}
-                retryingRecordingId={retryingRecordingId}
-              />
-            </>
+            <QueueGroup
+              title="Vừa vào hàng chờ"
+              hint="Trạng thái sẽ rõ trong ít phút."
+              items={queueData.syncingItems}
+              act={act}
+              onOpenDetail={onOpenDetail}
+            />
           ) : null}
-        </Stack>
+          <p className="kit-sub">
+            Số liệu lúc {fmtDateTime(generatedAt)}
+            {queueSnapshot?.queueName ? (
+              <>
+                , hàng chờ <span className="gs-code">{queueSnapshot.queueName}</span>
+              </>
+            ) : null}
+          </p>
+        </div>
       </DialogContent>
-
       <DialogActions>
-        <Button onClick={onRefresh} startIcon={<RefreshIcon />}>
-          Làm mới
+        <Button variant="outlined" color="inherit" onClick={onRefresh}>
+          Tải lại
         </Button>
-        <Button onClick={onClose}>Đóng</Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
       </DialogActions>
     </Dialog>
   );
@@ -1659,6 +908,7 @@ export default function DriveExportMonitorPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [selectedRowId, setSelectedRowId] = useState(null);
+  const [sort, setSort] = useState("newest");
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const [retryingRecordingId, setRetryingRecordingId] = useState(null);
   const [forcingRecordingId, setForcingRecordingId] = useState(null);
@@ -1808,9 +1058,7 @@ export default function DriveExportMonitorPage() {
   );
 
   useEffect(() => {
-    setPaginationModel((current) =>
-      current.page === 0 ? current : { ...current, page: 0 }
-    );
+    setPaginationModel((current) => (current.page === 0 ? current : { ...current, page: 0 }));
   }, [deferredSearch, statusFilter]);
 
   useEffect(() => {
@@ -1818,9 +1066,7 @@ export default function DriveExportMonitorPage() {
     if (paginationModel.page <= lastPage) return;
     setPaginationModel((current) => {
       const safeLastPage = Math.max(0, Math.ceil(count / current.pageSize) - 1);
-      return current.page <= safeLastPage
-        ? current
-        : { ...current, page: safeLastPage };
+      return current.page <= safeLastPage ? current : { ...current, page: safeLastPage };
     });
   }, [count, paginationModel.page, paginationModel.pageSize]);
 
@@ -1865,11 +1111,7 @@ export default function DriveExportMonitorPage() {
         socket.off("recordings-v2:update", handleUpdate);
       } catch (_) {}
     };
-  }, [
-    socket,
-    refreshAll,
-    scheduleRealtimeRefetch,
-  ]);
+  }, [socket, refreshAll, scheduleRealtimeRefetch]);
 
   const selectedRow = useMemo(
     () =>
@@ -1930,10 +1172,10 @@ export default function DriveExportMonitorPage() {
     try {
       setRetryingRecordingId(recordingId);
       await retryExport(recordingId).unwrap();
-      toast.success("Đã đưa video vào hàng đợi retry export.");
+      toast.success("Đã đưa vào hàng chờ xuất lại");
       await refreshAll();
     } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể retry export.");
+      toast.error(apiError?.data?.message || apiError?.error || "Chưa xuất lại được, thử lại sau.");
     } finally {
       setRetryingRecordingId(null);
     }
@@ -1943,38 +1185,48 @@ export default function DriveExportMonitorPage() {
     try {
       setForcingRecordingId(recordingId);
       await forceExport(recordingId).unwrap();
-      toast.success("Đã force export ngay.");
+      toast.success("Đã chuyển lên xuất ngay");
       await refreshAll();
     } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể force export.");
+      toast.error(
+        apiError?.data?.message || apiError?.error || "Chưa xuất ngay được, thử lại sau."
+      );
     } finally {
       setForcingRecordingId(null);
     }
   };
 
-  const handleCleanR2Source = useCallback(async (recordingId) => {
-    if (!recordingId || cleaningR2SourceId) return;
-    if (
-      !window.confirm(
-        "Dọn toàn bộ source R2 của recording này? Drive file và record DB vẫn được giữ lại, nhưng source R2 sau khi xóa sẽ không phục hồi được."
-      )
-    ) {
-      return;
-    }
+  const handleCleanR2Source = useCallback(
+    async (recordingId) => {
+      if (!recordingId || cleaningR2SourceId) return;
+      if (
+        !(await confirmDialog({
+          title: "Dọn các đoạn video gốc?",
+          text: "Các đoạn video trong kho tạm sẽ bị xoá và không lấy lại được, nên không xuất lại được nữa. Video trên Drive và bản ghi vẫn giữ nguyên.",
+          confirm: "Dọn kho tạm",
+          danger: true,
+        }))
+      ) {
+        return;
+      }
 
-    try {
-      setCleaningR2SourceId(recordingId);
-      const result = await cleanR2Source(recordingId).unwrap();
-      toast.success(
-        result?.message || `Đã dọn ${Number(result?.deletedObjects || 0)} file R2.`
-      );
-      await refreshAll();
-    } catch (apiError) {
-      toast.error(apiError?.data?.message || apiError?.error || "Không thể dọn source R2.");
-    } finally {
-      setCleaningR2SourceId(null);
-    }
-  }, [cleanR2Source, cleaningR2SourceId, refreshAll]);
+      try {
+        setCleaningR2SourceId(recordingId);
+        const result = await cleanR2Source(recordingId).unwrap();
+        toast.success(
+          result?.message || `Đã dọn ${Number(result?.deletedObjects || 0)} tệp trong kho tạm`
+        );
+        await refreshAll();
+      } catch (apiError) {
+        toast.error(
+          apiError?.data?.message || apiError?.error || "Chưa dọn được kho tạm, thử lại sau."
+        );
+      } finally {
+        setCleaningR2SourceId(null);
+      }
+    },
+    [cleanR2Source, cleaningR2SourceId, refreshAll]
+  );
 
   const handleOpenQueueDetail = useCallback((row) => {
     if (!row?.id) return;
@@ -1987,11 +1239,11 @@ export default function DriveExportMonitorPage() {
       if (forceRerender) {
         setRerenderingCommentaryId(recordingId);
         await rerenderAiCommentary(recordingId).unwrap();
-        toast.success("Đã đưa job render lại BLV AI vào hàng đợi.");
+        toast.success("Đã xếp hàng để lồng tiếng lại");
       } else {
         setQueueingCommentaryId(recordingId);
         await queueAiCommentary(recordingId).unwrap();
-        toast.success("Đã đưa job BLV AI vào hàng đợi.");
+        toast.success("Đã xếp hàng để lồng tiếng AI");
       }
       await refreshAll();
     } catch (error) {
@@ -1999,8 +1251,8 @@ export default function DriveExportMonitorPage() {
         error?.data?.message ||
           error?.error ||
           (forceRerender
-            ? "Không thể render lại BLV AI."
-            : "Không thể đưa job BLV AI vào hàng đợi.")
+            ? "Chưa lồng tiếng lại được, thử lại sau."
+            : "Chưa xếp hàng lồng tiếng được, thử lại sau.")
       );
     } finally {
       setQueueingCommentaryId(null);
@@ -2008,587 +1260,296 @@ export default function DriveExportMonitorPage() {
     }
   };
 
-  const columns = useMemo(
-    () => [
-      {
-        field: "status",
-        headerName: "Trạng thái",
-        minWidth: 130,
-        renderCell: ({ row }) => (
-          <StatusChip status={row.status} pipelineStage={row.exportPipeline?.stage} />
-        ),
-      },
-      {
-        field: "match",
-        headerName: "Trận đấu",
-        flex: 1.2,
-        minWidth: 280,
-        sortable: false,
-        renderCell: ({ row }) => <MatchCell row={row} />,
-      },
-      {
-        field: "pipeline",
-        headerName: "Export / Worker",
-        minWidth: 280,
-        sortable: false,
-        renderCell: ({ row }) => {
-          const stage = row.exportPipeline?.stage || "";
-          const isStale = ["stale_no_job", "worker_offline"].includes(stage);
-          const wasAutoRequeued = row.exportPipeline?.forceReason === "stale_reconciliation";
-          const stageLabel =
-            PIPELINE_STAGE_LABELS[stage] ||
-            row.exportPipeline?.label ||
-            row.statusMeta?.label ||
-            row.status;
-          return (
-            <Stack spacing={0.35} sx={{ py: 0.6 }}>
-              <Typography
-                variant="body2"
-                fontWeight={700}
-                color={isStale ? "warning.main" : "text.primary"}
-              >
-                {stageLabel}
-              </Typography>
-              <Typography variant="caption" sx={{ opacity: 0.8, whiteSpace: "normal" }}>
-                {row.exportPipeline?.detail ||
-                  (row.scheduledExportAt
-                    ? `Lên lịch ${formatDateTime(row.scheduledExportAt)}`
-                    : "-")}
-              </Typography>
-              {wasAutoRequeued ? (
-                <Chip
-                  size="small"
-                  color="info"
-                  variant="outlined"
-                  label="Tự động xếp lại hàng đợi"
-                  sx={{ width: "fit-content" }}
-                />
-              ) : null}
-              {isStale ? (
-                <Typography variant="caption" color="warning.main" sx={{ fontWeight: 600 }}>
-                  ⚠ Job BullMQ bị mất, cần thử lại
-                </Typography>
-              ) : null}
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "output",
-        headerName: "Đầu ra",
-        minWidth: 180,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.35} sx={{ py: 0.6 }}>
-            <Typography variant="body2" fontWeight={700}>
-              {formatDuration(row.durationSeconds)}
-            </Typography>
-            <Typography variant="caption" sx={{ opacity: 0.8 }}>
-              {formatBytes(row.sizeBytes)}
-            </Typography>
-            <Typography variant="caption" sx={{ opacity: 0.7 }}>
-              Segment: {row.segmentSummary?.totalSegments || 0}
-            </Typography>
-          </Stack>
-        ),
-      },
-      {
-        field: "drive",
-        headerName: "Drive / Phát",
-        minWidth: 360,
-        sortable: false,
-        filterable: false,
-        renderCell: ({ row }) => (
-          <Stack
-            direction="row"
-            spacing={0.75}
-            alignItems="center"
-            sx={{ py: 0.6 }}
-            flexWrap="wrap"
-          >
-            <ExportLinks row={row} />
-            {canRetryExport(row) ? (
-              <Button
-                size="small"
-                color="warning"
-                variant="outlined"
-                disabled={
-                  Boolean(retryingRecordingId) ||
-                  Boolean(forcingRecordingId) ||
-                  Boolean(cleaningR2SourceId)
-                }
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handleRetryExport(row.recordingId);
-                }}
-                startIcon={
-                  retryingRecordingId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : null
-                }
-              >
-                {retryingRecordingId === row.recordingId ? "Đang thử lại..." : "Thử lại export"}
-              </Button>
-            ) : null}
-            {canForceExportNow(row) ? (
-              <Button
-                size="small"
-                color="secondary"
-                variant="outlined"
-                disabled={
-                  Boolean(retryingRecordingId) ||
-                  Boolean(forcingRecordingId) ||
-                  Boolean(cleaningR2SourceId)
-                }
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handleForceExportNow(row.recordingId);
-                }}
-                startIcon={
-                  forcingRecordingId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : null
-                }
-              >
-                {forcingRecordingId === row.recordingId ? "Đang xuất..." : "Xuất ngay"}
-              </Button>
-            ) : null}
-            {canCleanR2Source(row) ? (
-              <Button
-                size="small"
-                color="error"
-                variant="outlined"
-                disabled={
-                  Boolean(retryingRecordingId) ||
-                  Boolean(forcingRecordingId) ||
-                  Boolean(cleaningR2SourceId)
-                }
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handleCleanR2Source(row.recordingId);
-                }}
-                startIcon={
-                  cleaningR2SourceId === row.recordingId ? (
-                    <CircularProgress size={14} color="inherit" />
-                  ) : (
-                    <DeleteSweepIcon fontSize="small" />
-                  )
-                }
-              >
-                {cleaningR2SourceId === row.recordingId ? "Đang dọn..." : "Dọn R2"}
-              </Button>
-            ) : null}
-          </Stack>
-        ),
-      },
-      {
-        field: "aiCommentary",
-        headerName: "BLV AI",
-        minWidth: 330,
-        sortable: false,
-        renderCell: ({ row }) => {
-          const commentary = row.aiCommentary || {};
-          const queueingThisRow = queueingCommentaryId === row.recordingId;
-          const rerenderingThisRow = rerenderingCommentaryId === row.recordingId;
-          const rowReady = row.status === "ready";
-          const busy = Boolean(
-            retryingRecordingId ||
-              forcingRecordingId ||
-              queueingCommentaryId ||
-              rerenderingCommentaryId
-          );
-          const canQueue =
-            commentaryGlobalEnabled &&
-            rowReady &&
-            !["queued", "running"].includes(String(commentary.status || "").toLowerCase());
-          const canRerender = commentaryGlobalEnabled && rowReady;
+  const act = {
+    busy: Boolean(retryingRecordingId || forcingRecordingId || cleaningR2SourceId),
+    aiBusy: Boolean(
+      retryingRecordingId || forcingRecordingId || queueingCommentaryId || rerenderingCommentaryId
+    ),
+    retryingId: retryingRecordingId,
+    forcingId: forcingRecordingId,
+    cleaningId: cleaningR2SourceId,
+    aiOn: commentaryGlobalEnabled,
+    aiAuto: commentaryAutoEnabled,
+    retry: handleRetryExport,
+    force: handleForceExportNow,
+    clean: handleCleanR2Source,
+    comment: handleQueueCommentary,
+  };
 
-          return (
-            <Stack spacing={0.6} sx={{ py: 0.7 }}>
-              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                <CommentaryStatusChip commentary={commentary} />
-                {commentary.ready && commentary.dubbedPlaybackUrl ? (
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    component={Link}
-                    href={commentary.dubbedPlaybackUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    startIcon={<PlayCircleOutlineIcon />}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    Mở
-                  </Button>
-                ) : null}
-              </Stack>
+  const visibleRows = useMemo(() => {
+    const time = (row) => getTimestampMs(row?.updatedAt);
+    const next = [...rows].sort((a, b) => time(b) - time(a));
+    if (sort === "oldest") next.reverse();
+    if (sort === "status") {
+      const order = STATUS_OPTIONS.map((o) => o.value);
+      next.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+    }
+    return next;
+  }, [rows, sort]);
 
-              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                <Button
-                  size="small"
-                  variant="outlined"
-                  disabled={!canQueue || busy}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleQueueCommentary(row.recordingId, false);
-                  }}
-                  startIcon={
-                    queueingThisRow ? <CircularProgress size={14} color="inherit" /> : null
-                  }
-                >
-                  {queueingThisRow ? "Đang xếp hàng..." : "Lồng tiếng AI"}
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="secondary"
-                  disabled={!canRerender || busy}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleQueueCommentary(row.recordingId, true);
-                  }}
-                  startIcon={
-                    rerenderingThisRow ? <CircularProgress size={14} color="inherit" /> : null
-                  }
-                >
-                  {rerenderingThisRow ? "Đang render lại..." : "Render lại"}
-                </Button>
-              </Stack>
+  const failed = Number(summary.failed || 0);
+  const stuck = exportQueueRows.filter((row) => row.status !== "failed" && isStuck(row)).length;
+  const showOnly = (status) => {
+    setSearch("");
+    setStatusFilter(status);
+  };
+  const issues = [];
+  if (workerAlertVisible) {
+    issues.push({
+      tone: "bad",
+      text: `Máy xuất video không phản hồi, ${fmtNumber(
+        summary.exporting
+      )} bản ghi đang chờ. Cần người quản trị máy chủ chạy lại.`,
+    });
+  }
+  if (workerHealth && !workerHealth.alive && !workerAlertVisible) {
+    issues.push({
+      tone: "warn",
+      text: "Máy xuất video đang không chạy, bản ghi mới sẽ chưa được đưa lên Drive.",
+    });
+  }
+  if (stuck) {
+    issues.push({
+      tone: "bad",
+      text: `${fmtNumber(stuck)} bản ghi bị kẹt.`,
+      action: "Mở hàng chờ",
+      onClick: () => setQueueDialogOpen(true),
+    });
+  }
+  if (failed) {
+    issues.push({
+      tone: "warn",
+      text: `${fmtNumber(failed)} bản ghi xuất không thành công.`,
+      action: "Xem và xuất lại",
+      onClick: () => showOnly("failed"),
+    });
+  }
+  if (exportQueueError) {
+    issues.push({
+      tone: "warn",
+      text: "Chưa tải được hàng chờ, danh sách bên dưới vẫn dùng được.",
+    });
+  }
+  let nowText = "Không có video nào đang xuất.";
+  if (currentExportRow) nowText = `Đang xuất ${pairText(currentExportRow)}.`;
+  else if (Number(summary.exporting)) nowText = `${fmtNumber(summary.exporting)} video đang xuất.`;
 
-              <Typography variant="caption" sx={{ opacity: 0.72, whiteSpace: "normal" }}>
-                {!commentaryGlobalEnabled
-                  ? "Đang tắt global trong Cài đặt hệ thống."
-                  : !rowReady
-                  ? "Chỉ chạy khi recording đã ready."
-                  : commentary.error || commentary.renderedAt
-                  ? commentary.error || `Xong ${formatRelative(commentary.renderedAt)}`
-                  : commentaryAutoEnabled
-                  ? "Auto sẽ tự đưa vào hàng đợi khi video lên Drive."
-                  : "Auto đang tắt, có thể chạy tay."}
-              </Typography>
-            </Stack>
-          );
-        },
-      },
-      {
-        field: "updatedAt",
-        headerName: "Cập nhật",
-        minWidth: 160,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.3} sx={{ py: 0.6 }}>
-            <Typography variant="body2">{formatRelative(row.updatedAt)}</Typography>
-            <Typography variant="caption" sx={{ opacity: 0.7 }}>
-              {formatDateTime(row.updatedAt)}
-            </Typography>
-          </Stack>
-        ),
-      },
-      {
-        field: "error",
-        headerName: "Lỗi gần nhất",
-        flex: 1,
-        minWidth: 240,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Typography
-            variant="caption"
-            sx={{
-              whiteSpace: "normal",
-              color: row.error ? "error.main" : "text.secondary",
-              py: 0.6,
-            }}
-          >
-            {row.error ||
-              row.exportPipeline?.detail ||
-              (row.status === "ready" && !row.driveRawUrl && !row.drivePreviewUrl
-                ? "Đã sẵn sàng nhưng thiếu link Drive"
-                : "-")}
-          </Typography>
-        ),
-      },
-    ],
-    [
-      commentaryAutoEnabled,
-      commentaryGlobalEnabled,
-      cleaningR2SourceId,
-      forcingRecordingId,
-      handleCleanR2Source,
-      queueingCommentaryId,
-      rerenderingCommentaryId,
-      retryingRecordingId,
-    ]
-  );
+  let verdict = <Verdict tone="good" title="Xuất video đang chạy tốt" text={nowText} />;
+  if (queryError) {
+    verdict = (
+      <Verdict
+        tone="bad"
+        title="Chưa tải được số liệu xuất video"
+        text={
+          rows.length
+            ? "Danh sách bên dưới là số liệu của lần tải trước."
+            : "Máy chủ chưa trả lời. Bấm Tải lại, nếu vẫn lỗi thì xem trang Tình trạng máy chủ."
+        }
+        end={
+          <Button variant="contained" onClick={refreshAll}>
+            Tải lại
+          </Button>
+        }
+      />
+    );
+  } else if (isInitialLoading) {
+    verdict = <Skeleton variant="rounded" height={84} />;
+  } else if (issues.length) {
+    verdict = (
+      <Verdict
+        tone={issues.some((it) => it.tone === "bad") ? "bad" : "warn"}
+        title={issues.length === 1 ? "Có một việc cần xem" : `Có ${issues.length} việc cần xem`}
+        text={nowText}
+        issues={issues}
+      />
+    );
+  }
+
+  const filtering = Boolean(search || statusFilter !== "ALL");
+  const totalPages = Math.max(1, Math.ceil(count / paginationModel.pageSize));
+  const stat = (label, status, value, note, tone) => ({
+    label,
+    value: summaryData ? fmtNumber(value) : "—",
+    note,
+    tone,
+    active: statusFilter === status,
+    onClick: () => setStatusFilter(statusFilter === status ? "ALL" : status),
+  });
+
+  let list;
+  if (!rowsData && rowsError) {
+    list = (
+      <Empty
+        icon="cloud_off"
+        title="Chưa tải được danh sách bản ghi"
+        action={
+          <Button variant="outlined" color="inherit" onClick={refreshAll}>
+            Tải lại
+          </Button>
+        }
+      />
+    );
+  } else if (!rowsData) {
+    list = (
+      <div className="kit-card-body" aria-busy="true">
+        <Skeleton variant="rounded" height={260} />
+      </div>
+    );
+  } else if (!rows.length) {
+    list = (
+      <Empty
+        icon={filtering ? "search_off" : "movie"}
+        title={filtering ? "Không có bản ghi nào khớp" : "Chưa có bản ghi nào để xuất"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc."
+            : "Trận ghi xong sẽ tự vào đây để ghép và tải lên Drive."
+        }
+      />
+    );
+  } else {
+    list = (
+      <>
+        <ul className="kit-list">
+          {visibleRows.map((row) => (
+            <ExportRow key={row.id} row={row} act={act} onOpen={() => setSelectedRowId(row.id)} />
+          ))}
+        </ul>
+        <div className="kit-pager">
+          <span>{fmtNumber(count)} bản ghi</span>
+          {totalPages > 1 ? (
+            <Pagination
+              color="primary"
+              page={paginationModel.page + 1}
+              count={totalPages}
+              onChange={(_, page) =>
+                setPaginationModel((current) =>
+                  current.page === page - 1 ? current : { ...current, page: page - 1 }
+                )
+              }
+            />
+          ) : null}
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box py={3}>
-        <Stack spacing={2.5}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            spacing={1.5}
-            justifyContent="space-between"
-            alignItems={{ xs: "stretch", md: "center" }}
-          >
-            <Box>
-              <Typography variant="h4" fontWeight={800}>
-                Giám sát Máy chủ Ghi hình - Drive
-              </Typography>
-              <Typography variant="body2" sx={{ opacity: 0.75 }}>
-                Theo dõi tiến trình worker export, backlog lên Drive, và các bản ghi đã sẵn sàng
-                phát lại
-              </Typography>
-            </Box>
-
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-              <Chip
-                color={socketOn ? "success" : "default"}
-                label={socketOn ? "Socket realtime OK" : "Socket mất kết nối"}
+      <PageTop
+        desc="Theo dõi việc ghép video trận và đưa lên Google Drive để xem lại."
+        actions={
+          <>
+            <LiveMark on={socketOn}>
+              {socketOn
+                ? "Đang cập nhật trực tiếp"
+                : `Mất kết nối trực tiếp, tự tải lại mỗi ${Math.round(
+                    monitorPollingInterval / 1000
+                  )} giây`}
+            </LiveMark>
+            <Button variant="outlined" color="inherit" onClick={() => setQueueDialogOpen(true)}>
+              Hàng chờ xuất
+            </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<Icon>refresh</Icon>}
+              onClick={refreshAll}
+              disabled={isInitialLoading || isRefreshing || isCommentaryMonitorFetching}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {verdict}
+        <Stats
+          items={[
+            stat(
+              "Chờ giờ xuất",
+              "pending_export_window",
+              summary.pendingExportWindow,
+              "Chạy vào khung giờ đêm"
+            ),
+            stat(
+              "Đang xuất",
+              "exporting",
+              summary.exporting,
+              "Đang ghép, tải lên Drive",
+              workerAlertVisible ? "bad" : undefined
+            ),
+            stat("Sẵn sàng", "ready", summary.ready, "Đã có trên Drive"),
+            stat(
+              "Lỗi",
+              "failed",
+              summary.failed,
+              failed ? "Bấm để xem và xuất lại" : "Không có lỗi",
+              failed ? "bad" : undefined
+            ),
+          ]}
+        />
+        <FilterBar
+          onClear={filtering ? () => showOnly("ALL") : undefined}
+          end={
+            <>
+              <Pick label="Xếp theo" value={sort} onChange={setSort} options={SORT_OPTIONS} />
+              <Pick
+                label="Mỗi trang"
+                value={paginationModel.pageSize}
+                onChange={(value) => setPaginationModel({ page: 0, pageSize: Number(value) })}
+                options={[
+                  DEFAULT_PAGE_SIZE,
+                  ...PAGE_SIZE_OPTIONS.filter((n) => n !== DEFAULT_PAGE_SIZE),
+                ].map((n) => ({ value: n, label: `${n} dòng` }))}
               />
-              <WorkerStatusChip health={effectiveWorkerHealth} />
-              <Button variant="outlined" onClick={() => setQueueDialogOpen(true)}>
-                Hàng chờ export
-              </Button>
-              <Button
-                component={RouterLink}
-                to="/admin/live-recording-ai-commentary-monitor"
-                variant="outlined"
-                startIcon={<OpenInNewIcon />}
-              >
-                BLV AI realtime
-              </Button>
-              <Button
-                variant="outlined"
-                startIcon={
-                  isRefreshing || isCommentaryMonitorFetching ? (
-                    <CircularProgress size={16} color="inherit" />
-                  ) : (
-                    <RefreshIcon />
-                  )
-                }
-                onClick={refreshAll}
-                disabled={isInitialLoading}
-              >
-                Làm mới
-              </Button>
-            </Stack>
-          </Stack>
-
-          {workerAlertVisible ? (
-            <Alert severity="warning">
-              Worker export không còn heartbeat nhưng vẫn còn recording đang xuất.
-            </Alert>
-          ) : null}
-
-          {queryError ? (
-            <Alert severity="error">Không tải được dữ liệu export bản ghi.</Alert>
-          ) : null}
-          {exportQueueError ? (
-            <Alert severity="warning">
-              Không tải được snapshot hàng chờ export. Bảng chính vẫn tiếp tục hoạt động.
-            </Alert>
-          ) : null}
-          {workerHealthError && !effectiveWorkerHealth ? (
-            <Alert severity="error">Không tải được trạng thái worker.</Alert>
-          ) : null}
-          {commentaryMonitorError ? (
-            <Alert severity="error">Không tải được monitor AI commentary.</Alert>
-          ) : null}
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Worker"
-                value={effectiveWorkerHealth?.status || "offline"}
-                hint={`Heartbeat ${formatRelative(effectiveWorkerHealth?.lastHeartbeatAt)}`}
-                color={
-                  effectiveWorkerHealth?.status === "busy"
-                    ? "info.main"
-                    : effectiveWorkerHealth?.alive
-                    ? "success.main"
-                    : effectiveWorkerHealth?.status === "stale"
-                    ? "warning.main"
-                    : "text.primary"
-                }
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Job hiện tại"
-                value={
-                  currentExportRow?.matchCode ||
-                  effectiveWorkerHealth?.worker?.currentRecordingId ||
-                  "idle"
-                }
-                hint={currentExportRow?.participantsLabel || "Không có job export hiện tại"}
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Hàng đợi đêm"
-                value={summary.pendingExportWindow || 0}
-                hint="Đang đợi khung giờ export đêm"
-                color="secondary.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Đang xuất"
-                value={summary.exporting || 0}
-                hint="Đang ghép và đẩy lên Drive"
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Sẵn sàng"
-                value={summary.ready || 0}
-                hint="Đã có file trên Drive"
-                color="success.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={2}>
-              <SummaryCard
-                title="Thất bại"
-                value={summary.failed || 0}
-                hint="Cần kiểm tra lỗi export"
-                color="error.main"
-              />
-            </Grid>
-          </Grid>
-
-          <WorkerHealthPanel health={effectiveWorkerHealth} currentExportRow={currentExportRow} />
-          <AiCommentaryPanel monitor={commentaryMonitor} currentRow={commentaryCurrentRow} />
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.5}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "stretch", md: "center" }}
-                >
-                  <TextField
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Tìm kiếm bản ghi, trận đấu, giải đấu, tệp drive, lỗi..."
-                    InputProps={{
-                      startAdornment: <SearchIcon sx={{ mr: 1, opacity: 0.5 }} />,
-                    }}
-                    fullWidth
-                  />
-
-                  <TextField
-                    select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    sx={{ width: { xs: "100%", md: 220 } }}
-                  >
-                    <MenuItem value="pending_export_window">Hàng đợi đêm</MenuItem>
-                    <MenuItem value="ALL">Tất cả trạng thái</MenuItem>
-                    <MenuItem value="exporting">Đang xuất</MenuItem>
-                    <MenuItem value="ready">Sẵn sàng</MenuItem>
-                    <MenuItem value="failed">Lỗi</MenuItem>
-                  </TextField>
-                </Stack>
-
-                <DataGrid
-                  getRowHeight={() => "auto"}
-                  autoHeight
-                  rows={rows}
-                  columns={columns}
-                  loading={isRowsInitialLoading && rows.length === 0}
-                  disableRowSelectionOnClick
-                  pagination
-                  paginationMode="server"
-                  rowCount={count}
-                  page={paginationModel.page}
-                  pageSize={paginationModel.pageSize}
-                  rowsPerPageOptions={PAGE_SIZE_OPTIONS}
-                  initialState={{
-                    sorting: { sortModel: [{ field: "updatedAt", sort: "desc" }] },
-                  }}
-                  onRowClick={(params) => setSelectedRowId(params.row.id)}
-                  onPageChange={(nextPage) => {
-                    setPaginationModel((current) =>
-                      current.page === nextPage
-                        ? current
-                        : { ...current, page: nextPage }
-                    );
-                  }}
-                  onPageSizeChange={(nextPageSize) => {
-                    setPaginationModel({
-                      page: 0,
-                      pageSize: nextPageSize,
-                    });
-                  }}
-                  hideFooterSelectedRowCount
-                  sx={{
-                    border: "none",
-                    "& .MuiDataGrid-cell": {
-                      alignItems: "stretch",
-                      py: 1,
-                      cursor: "pointer",
-                    },
-                    "& .MuiDataGrid-columnHeaders": {
-                      borderRadius: 2,
-                    },
-                  }}
-                />
-
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.25}
-                  alignItems={{ xs: "flex-start", md: "center" }}
-                  justifyContent="space-between"
-                >
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    Hiển thị {rows.length}/{count} bản ghi
-                  </Typography>
-                  <Typography variant="caption" sx={{ opacity: 0.68 }}>
-                    {`Trang ${paginationModel.page + 1}/${Math.max(
-                      1,
-                      Math.ceil(count / paginationModel.pageSize)
-                    )}`}
-                  </Typography>
-                </Stack>
-
-              </Stack>
-            </CardContent>
-          </Card>
-
-          <ExportQueueDialog
-            open={queueDialogOpen}
-            onClose={() => setQueueDialogOpen(false)}
-            onRefresh={refreshAll}
-            onOpenDetail={handleOpenQueueDetail}
-            onForceExportNow={handleForceExportNow}
-            onRetryExport={handleRetryExport}
-            forcingRecordingId={forcingRecordingId}
-            retryingRecordingId={retryingRecordingId}
-            rows={exportQueueRows}
+            </>
+          }
+        >
+          <SearchBox value={search} onChange={setSearch} placeholder="Tìm trận, giải, tệp, lỗi" />
+          <Pick
+            label="Trạng thái"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={STATUS_OPTIONS}
+          />
+        </FilterBar>
+        <Section flush>{list}</Section>
+        <div className="kit-cols">
+          <WorkerSection
+            health={effectiveWorkerHealth}
+            error={workerHealthError}
             currentExportRow={currentExportRow}
-            queueSnapshot={queueSnapshot}
-            generatedAt={exportQueueData?.generatedAt}
           />
+          <CommentarySection
+            monitor={commentaryMonitor}
+            error={commentaryMonitorError}
+            currentRow={commentaryCurrentRow}
+          />
+        </div>
+      </div>
+      <Footer />
 
-          <RecordingDetailDialog
-            row={selectedRowForDialog}
-            open={Boolean(selectedRow)}
-            onClose={() => setSelectedRowId(null)}
-            onForceExportNow={handleForceExportNow}
-            onRetryExport={handleRetryExport}
-            onCleanR2Source={handleCleanR2Source}
-            forcingRecordingId={forcingRecordingId}
-            retryingRecordingId={retryingRecordingId}
-            cleaningR2SourceId={cleaningR2SourceId}
-            loadingDetail={selectedRowDetailLoading}
-            detailError={selectedRowDetailError}
-          />
-        </Stack>
-      </Box>
+      <ExportQueueDialog
+        open={queueDialogOpen}
+        onClose={() => setQueueDialogOpen(false)}
+        onRefresh={refreshAll}
+        onOpenDetail={handleOpenQueueDetail}
+        act={act}
+        rows={exportQueueRows}
+        currentExportRow={currentExportRow}
+        queueSnapshot={queueSnapshot}
+        generatedAt={exportQueueData?.generatedAt}
+      />
+      <RecordingDetailDialog
+        row={selectedRowForDialog}
+        open={Boolean(selectedRow)}
+        onClose={() => setSelectedRowId(null)}
+        act={act}
+        loadingDetail={selectedRowDetailLoading}
+        detailError={selectedRowDetailError}
+      />
     </DashboardLayout>
   );
 }

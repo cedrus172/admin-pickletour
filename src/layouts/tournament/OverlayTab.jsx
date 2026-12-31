@@ -1,59 +1,38 @@
+/* eslint-disable react/prop-types */
+// Bảng điểm chồng lên hình phát trực tiếp: mỗi giải một kiểu, sửa đến đâu thấy ngay đến đó.
 import { useEffect, useMemo, useState } from "react";
+import { skipToken } from "@reduxjs/toolkit/query";
+import { toast } from "react-toastify";
+
+import { Alert, Autocomplete, Box, Button, Skeleton, TextField } from "dreamspos/ui";
 import {
-  Alert,
-  Autocomplete,
-  Box,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  Chip,
-  CircularProgress,
-  Container,
-  Divider,
-  FormControl,
-  FormControlLabel,
-  IconButton,
-  InputAdornment,
-  InputLabel,
-  List,
-  ListItemButton,
-  ListItemText,
-  MenuItem,
-  Paper,
-  Select,
-  Skeleton,
-  Snackbar,
-  Stack,
-  Switch,
-  TextField,
-  Tooltip,
-  Typography,
-} from "dreamspos/ui";
-import PaletteIcon from "@mui/icons-material/Palette";
-import SaveIcon from "@mui/icons-material/Save";
-import RestartAltIcon from "@mui/icons-material/RestartAlt";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import SearchIcon from "@mui/icons-material/Search";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
-import ColorLensIcon from "@mui/icons-material/ColorLens";
+  Empty,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  Section,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
-import PropTypes from "prop-types";
-import { skipToken } from "@reduxjs/toolkit/query";
+import Footer from "examples/Footer";
 import {
   useGetRecentTournamentsQuery,
   useSearchTournamentsQuery,
   useGetTournamentByIdQuery,
   useUpdateTournamentOverlayMutation,
 } from "slices/tournamentsApiSlice";
+import { Choice } from "./liveParts";
 
-/* ===== Default overlay (khớp ScoreOverlay) ===== */
+const WEB = "https://pickletour.vn"; // trang bảng điểm nằm ở web chính, không nằm ở trang quản trị
+
+/* Giá trị mặc định, khớp với ScoreOverlay của web */
 const DEFAULT_OVERLAY = {
   theme: "dark",
-  size: "md", // ⬅️ NEW
+  size: "md",
   accentA: "#25C2A0",
   accentB: "#4F46E5",
   corner: "tl",
@@ -65,39 +44,33 @@ const DEFAULT_OVERLAY = {
   scoreScale: 1,
   customCss: "",
   logoUrl: "",
-  /* NEW */
-  webLogoUrl: "", // logo website (góc trên phải)
-  sponsors: [], // danh sách URL ảnh sponsor (góc dưới phải)F
+  webLogoUrl: "", // logo web, góc trên bên phải
+  sponsors: [], // danh sách ảnh nhà tài trợ, góc dưới bên phải
 };
 
-/* ---------- Small helpers ---------- */
-const ColorField = ({ label, value, onChange }) => (
-  <TextField
-    label={label}
-    type="color"
-    value={value}
-    onChange={onChange}
-    fullWidth
-    InputProps={{
-      startAdornment: (
-        <InputAdornment position="start">
-          <ColorLensIcon fontSize="small" />
-        </InputAdornment>
-      ),
-      sx: { height: 48, pl: 1 },
-    }}
-    sx={{
-      "& input[type=color]": {
-        p: 0,
-        minWidth: 40,
-        height: 40,
-        cursor: "pointer",
-      },
-    }}
-  />
-);
+const CORNERS = [
+  { value: "tl", label: "Trên, bên trái" },
+  { value: "tr", label: "Trên, bên phải" },
+  { value: "bl", label: "Dưới, bên trái" },
+  { value: "br", label: "Dưới, bên phải" },
+];
+const STAGES = [
+  { value: "group", label: "Vòng bảng" },
+  { value: "po", label: "Playoff" },
+  { value: "ko", label: "Loại trực tiếp" },
+  { value: "single", label: "Loại trực tiếp một lần thua" },
+  { value: "double", label: "Loại kép (hai lần thua)" },
+];
+const ROUNDS = ["R64", "R32", "R16", "R8", "R4", "R2"];
 
-/* ---------- Debounce helper ---------- */
+const listOf = (res) => {
+  const arr = Array.isArray(res) ? res : res?.items || res?.tournaments || [];
+  return Array.isArray(arr) ? arr : [];
+};
+const idOf = (t) => t?._id || t?.id;
+const errorText = (e, fallback) => e?.data?.message || e?.error || fallback;
+
+/* ── Trễ một nhịp khi đang gõ ── */
 function useDebouncedValue(value, delay = 250) {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -107,7 +80,7 @@ function useDebouncedValue(value, delay = 250) {
   return debounced;
 }
 
-/* ---------- CSS validity checker (realtime) ---------- */
+/* ── Kiểm CSS ngay khi gõ ── */
 function useCssValidity(
   css,
   { requireScope = true, scopeSelector = "[data-ovl]", maxLen = 20000 } = {}
@@ -124,7 +97,7 @@ function useCssValidity(
     if (text.length > maxLen) {
       setState({
         ok: false,
-        reason: `CSS quá dài (${text.length}/${maxLen})`,
+        reason: `CSS quá dài: ${text.length}/${maxLen} ký tự.`,
       });
       return;
     }
@@ -132,7 +105,7 @@ function useCssValidity(
       requireScope &&
       !new RegExp(scopeSelector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(text)
     ) {
-      setState({ ok: false, reason: `CSS cần scope bằng ${scopeSelector}` });
+      setState({ ok: false, reason: `Mỗi quy tắc CSS phải bắt đầu bằng ${scopeSelector}.` });
       return;
     }
 
@@ -156,13 +129,13 @@ function useCssValidity(
           el.sheet && el.sheet.cssRules;
         } catch (e) {
           ok = false;
-          reason = "Sai cú pháp CSS";
+          reason = "Sai cú pháp CSS.";
         }
         document.head.removeChild(el);
       }
     } catch {
       ok = false;
-      reason = "Sai cú pháp CSS";
+      reason = "Sai cú pháp CSS.";
     }
     setState({ ok, reason });
   }, [debounced, requireScope, scopeSelector, maxLen]);
@@ -170,7 +143,7 @@ function useCssValidity(
   return state; // { ok: boolean, reason: string }
 }
 
-/* ===== Helpers cho chip “giai đoạn vòng” (đồng bộ ScoreOverlay) ===== */
+/* ── Nhãn vòng đấu trên bảng điểm (khớp ScoreOverlay của web) ── */
 const parseRoundSize = (roundCode) => {
   if (!roundCode) return null;
   const m = String(roundCode)
@@ -193,7 +166,7 @@ const phaseLabelFromPreview = (bracketType, roundCode) => {
   if (bt === "group") return "Vòng bảng";
 
   if (bt === "po" || bt === "playoff" || bt === "play-offs")
-    return size ? `Vòng ${size}` : "Vòng PO";
+    return size ? `Vòng ${size}` : "Vòng Playoff";
 
   if (
     bt === "ko" ||
@@ -209,8 +182,8 @@ const phaseLabelFromPreview = (bracketType, roundCode) => {
   return size ? labelForRoundSize(size) : "";
 };
 
-/* ---------- Live preview (mini) ---------- */
-function OverlayPreview({ form, previewCtx }) {
+/* ── Bảng điểm xem thử: tên lớp phải giữ nguyên để CSS tuỳ chỉnh chạy đúng ── */
+function OverlayPreview({ form, previewCtx, title, cssOK }) {
   const {
     theme,
     size = "md",
@@ -224,11 +197,10 @@ function OverlayPreview({ form, previewCtx }) {
     showSets,
     customCss,
     logoUrl,
+    corner,
   } = { ...DEFAULT_OVERLAY, ...(form || {}) };
 
-  const cssOK = useCssValidity(customCss);
-
-  // Map kích thước giống ScoreOverlay
+  // Map kích thước theo ScoreOverlay
   const baseName = size === "lg" ? 18 : size === "sm" ? 14 : 16;
   const baseScore = size === "lg" ? 28 : size === "sm" ? 20 : 24;
   const baseMeta = size === "lg" ? 12 : size === "sm" ? 10 : 11;
@@ -253,7 +225,6 @@ function OverlayPreview({ form, previewCtx }) {
     "--font": fontFamily || DEFAULT_OVERLAY.fontFamily,
   };
 
-  // inline style objects (giữ nguyên như trước)
   const card = {
     display: "inline-flex",
     flexDirection: "column",
@@ -304,13 +275,6 @@ function OverlayPreview({ form, previewCtx }) {
     fontSize: "var(--table)",
     marginTop: 4,
   };
-  const th = {
-    padding: "4px 6px",
-    borderRadius: 6,
-    border: "1px solid #cbd5e1",
-    textAlign: "center",
-    color: "var(--muted)",
-  };
   const td = {
     padding: "4px 6px",
     borderRadius: 6,
@@ -330,17 +294,7 @@ function OverlayPreview({ form, previewCtx }) {
   const phaseText = phaseLabelFromPreview(previewCtx?.bracketType, previewCtx?.roundCode);
 
   return (
-    <Box
-      className="ovl-preview-wrap"
-      sx={{
-        p: 2,
-        borderRadius: 2,
-        border: "1px dashed",
-        borderColor: "divider",
-        bgcolor: theme === "light" ? "#f8fafc" : "#0b0f14",
-      }}
-    >
-      {/* ✅ scope + data-attrs để target CSS dễ */}
+    <div className="al-stage" data-corner={corner}>
       <Box
         id="ovl-preview"
         className={`ovl ovl--${theme} ovl--${size}`}
@@ -351,7 +305,7 @@ function OverlayPreview({ form, previewCtx }) {
         data-round-code={previewCtx?.roundCode || ""}
         sx={{ ...cssVars }}
       >
-        {/* Inject custom CSS khi hợp lệ */}
+        {/* Chỉ áp dụng CSS tuỳ chỉnh khi hợp lệ */}
         {cssOK.ok && !!(customCss || "").trim() ? <style>{customCss}</style> : null}
 
         <div className="ovl-card" style={card} data-theme={theme}>
@@ -381,7 +335,7 @@ function OverlayPreview({ form, previewCtx }) {
                 className="ovl-tournament"
                 style={{ overflow: "hidden", textOverflow: "ellipsis" }}
               >
-                Vietnam Open 2025
+                {title}
               </span>
             </span>
 
@@ -404,8 +358,8 @@ function OverlayPreview({ form, previewCtx }) {
                 className="ovl-pill ovl-pill--a"
                 style={{ ...pill, background: "var(--accent-a)" }}
               />
-              <span className="ovl-name" style={nameStyle} title="Nguyen A & Tran B">
-                Nguyen A & Tran B
+              <span className="ovl-name" style={nameStyle} title="Tuấn Anh & Bảo Vũ">
+                Tuấn Anh & Bảo Vũ
               </span>
             </div>
             <div className="ovl-score ovl-score--a" style={score}>
@@ -420,8 +374,8 @@ function OverlayPreview({ form, previewCtx }) {
                 className="ovl-pill ovl-pill--b"
                 style={{ ...pill, background: "var(--accent-b)" }}
               />
-              <span className="ovl-name" style={nameStyle} title="Le C & Pham D">
-                Le C & Pham D
+              <span className="ovl-name" style={nameStyle} title="Long Đỗ & Huy Bùi">
+                Long Đỗ & Huy Bùi
               </span>
             </div>
             <div className="ovl-score ovl-score--b" style={score}>
@@ -507,97 +461,91 @@ function OverlayPreview({ form, previewCtx }) {
           )}
         </div>
       </Box>
-
-      {!cssOK.ok && (customCss || "").trim() && (
-        <Typography variant="caption" color="error" sx={{ mt: 1, display: "block" }}>
-          CSS không hợp lệ, không áp dụng vào preview. {cssOK.reason}
-        </Typography>
-      )}
-    </Box>
+    </div>
   );
 }
 
-/* ---------- Main page ---------- */
+function ColorField({ label, value, onChange }) {
+  return (
+    <TextField
+      size="small"
+      fullWidth
+      type="color"
+      label={label}
+      value={value}
+      onChange={onChange}
+      helperText={String(value || "").toUpperCase()}
+    />
+  );
+}
+
 export default function AdminOverlayPage() {
-  /* ---- list hiện có ---- */
+  /* Chọn giải */
   const {
     data: recentData,
     isFetching: listLoading,
+    error: listError,
     refetch: refetchRecent,
   } = useGetRecentTournamentsQuery({ limit: 50, sort: "-updatedAt" });
-
-  const recentList = useMemo(() => {
-    const arr = Array.isArray(recentData)
-      ? recentData
-      : recentData?.items || recentData?.tournaments || [];
-    return Array.isArray(arr) ? arr : [];
-  }, [recentData]);
-
-  /* ---- search & select ---- */
-  const [input, setInput] = useState("");
-  const debounced = useDebouncedValue(input, 300);
-
-  const { data: searchData, isFetching: searching } = useSearchTournamentsQuery(
-    debounced ? { keyword: debounced, limit: 20 } : skipToken
-  );
-
-  const searchList = useMemo(() => {
-    const arr = Array.isArray(searchData)
-      ? searchData
-      : searchData?.items || searchData?.tournaments || [];
-    return Array.isArray(arr) ? arr : [];
-  }, [searchData]);
-
-  const options = debounced ? searchList : recentList;
-
+  const recentList = useMemo(() => listOf(recentData), [recentData]);
   const [selected, setSelected] = useState(null);
-  const selId = selected?._id || selected?.id;
+  const [input, setInput] = useState("");
+  const typed = input !== (selected?.name || "") ? input : "";
+  const keyword = useDebouncedValue(typed, 300);
+  const { data: searchData, isFetching: searching } = useSearchTournamentsQuery(
+    keyword ? { keyword, limit: 20 } : skipToken
+  );
+  const searchList = useMemo(() => listOf(searchData), [searchData]);
+  const selId = idOf(selected);
 
-  /* ---- form ---- */
+  /* Kiểu bảng điểm của giải đang chọn. currentData để không lấy nhầm của giải vừa xem trước đó */
+  const {
+    currentData: detail,
+    error: detailError,
+    refetch: refetchDetail,
+  } = useGetTournamentByIdQuery(selId ?? skipToken);
+  const saved = useMemo(() => ({ ...DEFAULT_OVERLAY, ...(detail?.overlay || {}) }), [detail]);
   const [form, setForm] = useState(DEFAULT_OVERLAY);
-
-  /* ---- detail for selected ---- */
-  const { data: detailData } = useGetTournamentByIdQuery(selId ?? skipToken);
-
   useEffect(() => {
-    if (!selId) return;
-    const ovl = detailData?.overlay || selected?.overlay || {};
-    setForm({ ...DEFAULT_OVERLAY, ...ovl });
-  }, [selId, detailData, selected]);
+    setForm(saved);
+  }, [saved]);
+  const dirty = Boolean(detail) && JSON.stringify(form) !== JSON.stringify(saved);
 
-  const onField = (k) => (e) => {
-    const val = e?.target?.type === "checkbox" ? e.target.checked : e.target.value;
-    setForm((p) => ({ ...p, [k]: val }));
-  };
-
-  const resetToDefault = () => setForm(DEFAULT_OVERLAY);
-
+  const setF = (k) => (value) => setForm((p) => ({ ...p, [k]: value }));
+  const onField = (k) => (e) => setF(k)(e.target.value);
+  const cssCheck = useCssValidity(form.customCss);
+  const [previewCtx, setPreviewCtx] = useState({ bracketType: "group", roundCode: "R16" });
   const [updateOverlay, { isLoading: saving }] = useUpdateTournamentOverlayMutation();
 
-  const [snack, setSnack] = useState({
-    open: false,
-    type: "success",
-    msg: "",
-  });
+  const pickTournament = async (t) => {
+    if (dirty) {
+      const ok = await confirmDialog({
+        title: "Bỏ các thay đổi chưa lưu?",
+        text: `Kiểu bảng điểm của "${selected?.name}" đang sửa dở sẽ mất.`,
+        confirm: "Bỏ thay đổi",
+        danger: true,
+      });
+      if (!ok) {
+        setInput(selected?.name || "");
+        return;
+      }
+    }
+    setSelected(t);
+    setInput(t?.name || "");
+  };
 
   const save = async () => {
-    if (!selId) return;
     try {
       await updateOverlay({ id: selId, body: form }).unwrap();
-      setSnack({ open: true, type: "success", msg: "Đã lưu overlay" });
+      toast.success("Đã lưu kiểu bảng điểm");
     } catch (e) {
-      setSnack({
-        open: true,
-        type: "error",
-        msg: "Lưu thất bại. Kiểm tra quyền/endpoint.",
-      });
+      toast.error(errorText(e, "Chưa lưu được kiểu bảng điểm"));
     }
   };
 
   const copyObsUrl = async () => {
-    if (!selId) return;
     const q = new URLSearchParams({
-      matchId: "<MATCH_ID>",
+      matchId: "MA_TRAN",
       theme: form.theme,
       size: form.size || "md",
       accentA: form.accentA,
@@ -611,508 +559,300 @@ export default function AdminOverlayPage() {
       scoreScale: String(form.scoreScale ?? 1),
       logo: form.logoUrl || "",
     });
-    const url = `${window.location.origin}/overlay?${q.toString()}`;
     try {
-      await navigator.clipboard.writeText(url);
-      setSnack({ open: true, type: "success", msg: "Đã copy URL overlay" });
+      await navigator.clipboard.writeText(`${WEB}/overlay/score?${q.toString()}`);
+      toast.success("Đã chép đường dẫn. Thay MA_TRAN bằng mã nội bộ của trận rồi dán vào OBS.");
     } catch {
-      setSnack({ open: true, type: "error", msg: "Copy URL thất bại" });
+      toast.error("Trình duyệt không cho chép đường dẫn");
     }
   };
 
-  const onPickFromList = (t) => {
-    setSelected(t);
-    setInput(t?.name || "");
-  };
+  let body;
+  if (!selId) {
+    body = (
+      <Section title="Kiểu bảng điểm">
+        <Empty
+          icon="scoreboard"
+          title="Chưa chọn giải"
+          text="Chọn một giải ở trên để xem và sửa bảng điểm hiện khi phát trực tiếp."
+        />
+      </Section>
+    );
+  } else if (detailError) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={refetchDetail}>
+            Tải lại
+          </Button>
+        }
+      >
+        Chưa tải được kiểu bảng điểm của giải. {errorText(detailError, "")}
+      </Alert>
+    );
+  } else if (!detail) {
+    body = (
+      <Section title="Kiểu bảng điểm">
+        <div aria-busy="true">
+          <Skeleton height={48} />
+          <Skeleton height={48} />
+          <Skeleton height={48} />
+        </div>
+      </Section>
+    );
+  } else {
+    body = (
+      <div className="al-editor">
+        <Section
+          className="al-sticky"
+          title="Xem thử"
+          actions={dirty ? <Tag tone="warn">Chưa lưu</Tag> : <Tag tone="good">Đã lưu</Tag>}
+        >
+          <div className="al-form">
+            <OverlayPreview
+              form={form}
+              previewCtx={previewCtx}
+              title={selected?.name}
+              cssOK={cssCheck}
+            />
+            <p className="kit-sub" style={{ margin: 0 }}>
+              Tên đội và điểm là mẫu. Trên hình thật bảng điểm nhỏ hơn so với khung.
+            </p>
+            <div className="kit-row">
+              <Pick
+                label="Thử ở"
+                value={previewCtx.bracketType}
+                onChange={(bracketType) => setPreviewCtx((p) => ({ ...p, bracketType }))}
+                options={STAGES}
+              />
+              {previewCtx.bracketType !== "group" ? (
+                <Pick
+                  label="Vòng"
+                  value={previewCtx.roundCode}
+                  onChange={(roundCode) => setPreviewCtx((p) => ({ ...p, roundCode }))}
+                  options={ROUNDS.map((r) => ({
+                    value: r,
+                    label: phaseLabelFromPreview(previewCtx.bracketType, r),
+                  }))}
+                />
+              ) : null}
+            </div>
+            <div className="kit-row">
+              <Button variant="contained" onClick={save} disabled={!dirty || saving}>
+                {saving ? "Đang lưu" : "Lưu kiểu bảng điểm"}
+              </Button>
+              <Button variant="outlined" color="inherit" onClick={copyObsUrl}>
+                Chép đường dẫn cho OBS
+              </Button>
+              <MoreMenu
+                items={[
+                  {
+                    label: "Bỏ thay đổi",
+                    icon: "undo",
+                    disabled: !dirty,
+                    onClick: () => setForm(saved),
+                  },
+                  {
+                    label: "Đưa về mặc định",
+                    icon: "restart_alt",
+                    hint: "Bấm Lưu mới có hiệu lực",
+                    onClick: () => setForm(DEFAULT_OVERLAY),
+                  },
+                ]}
+              />
+            </div>
+          </div>
+        </Section>
 
-  const canEdit = !!selId;
+        <div className="kit-stack">
+          <Section title="Vị trí và màu">
+            <div className="al-form">
+              <div className="al-two">
+                <Choice
+                  label="Vị trí trên hình"
+                  value={form.corner}
+                  onChange={setF("corner")}
+                  options={CORNERS}
+                />
+                <Choice
+                  label="Nền"
+                  value={form.theme}
+                  onChange={setF("theme")}
+                  options={[
+                    { value: "dark", label: "Tối" },
+                    { value: "light", label: "Sáng" },
+                  ]}
+                />
+                <ColorField label="Màu đội A" value={form.accentA} onChange={onField("accentA")} />
+                <ColorField label="Màu đội B" value={form.accentB} onChange={onField("accentB")} />
+              </div>
+              <div>
+                <SwitchRow
+                  label="Hiện điểm từng ván"
+                  hint="Bảng nhỏ bên dưới tỉ số, ghi điểm các ván đã đấu."
+                  checked={!!form.showSets}
+                  onChange={setF("showSets")}
+                />
+                <SwitchRow
+                  label="Đổ bóng"
+                  hint="Giúp bảng điểm nổi hơn trên hình sáng."
+                  checked={!!form.shadow}
+                  onChange={setF("shadow")}
+                />
+              </div>
+            </div>
+          </Section>
 
-  const cssCheck = useCssValidity(form.customCss);
-
-  /* ---- Ngữ cảnh preview: chọn bracketType + roundCode ---- */
-  const [previewCtx, setPreviewCtx] = useState({
-    bracketType: "group",
-    roundCode: "R16",
-  });
+          <Section title="Cỡ chữ và logo">
+            <div className="al-form">
+              <div className="al-two">
+                <Choice
+                  label="Cỡ bảng điểm"
+                  value={form.size}
+                  onChange={setF("size")}
+                  options={[
+                    { value: "sm", label: "Nhỏ" },
+                    { value: "md", label: "Vừa" },
+                    { value: "lg", label: "Lớn" },
+                  ]}
+                />
+                <TextField
+                  size="small"
+                  fullWidth
+                  type="number"
+                  label="Độ bo góc"
+                  inputProps={{ min: 0, max: 40, step: 1 }}
+                  value={form.rounded}
+                  onChange={onField("rounded")}
+                  helperText="Từ 0 (vuông) đến 40"
+                />
+                <TextField
+                  size="small"
+                  fullWidth
+                  type="number"
+                  label="Phóng tên đội"
+                  inputProps={{ step: 0.05, min: 0.5, max: 3 }}
+                  value={form.nameScale}
+                  onChange={onField("nameScale")}
+                  helperText="1 là cỡ gốc, 1,5 là to gấp rưỡi"
+                />
+                <TextField
+                  size="small"
+                  fullWidth
+                  type="number"
+                  label="Phóng tỉ số"
+                  inputProps={{ step: 0.05, min: 0.5, max: 3 }}
+                  value={form.scoreScale}
+                  onChange={onField("scoreScale")}
+                  helperText="Từ 0,5 đến 3"
+                />
+              </div>
+              <TextField
+                size="small"
+                fullWidth
+                label="Đường dẫn ảnh logo"
+                placeholder="https://…"
+                value={form.logoUrl}
+                onChange={onField("logoUrl")}
+                helperText="Hiện cạnh tên giải trên bảng điểm. Để trống thì không hiện."
+              />
+              <Fold title="Phông chữ và CSS tuỳ chỉnh">
+                <div className="al-form">
+                  <TextField
+                    size="small"
+                    fullWidth
+                    label="Phông chữ"
+                    value={form.fontFamily}
+                    onChange={onField("fontFamily")}
+                    helperText="Danh sách phông theo thứ tự ưu tiên, máy phát có phông nào thì dùng phông đó."
+                  />
+                  <TextField
+                    size="small"
+                    fullWidth
+                    multiline
+                    minRows={6}
+                    label="CSS tuỳ chỉnh"
+                    value={form.customCss}
+                    onChange={onField("customCss")}
+                    placeholder={
+                      "[data-ovl] .ovl-name { text-transform: uppercase; }\n[data-ovl] .ovl-card { border: 2px solid #fff3; }"
+                    }
+                    error={!cssCheck.ok && !!form.customCss}
+                    helperText={
+                      form.customCss && !cssCheck.ok
+                        ? `${cssCheck.reason} Bản xem thử chưa áp dụng đoạn này.`
+                        : "Mỗi quy tắc bắt đầu bằng [data-ovl]. Viết đúng sẽ hiện ngay ở bản xem thử."
+                    }
+                  />
+                </div>
+              </Fold>
+            </div>
+          </Section>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-
-      <Container maxWidth="lg" sx={{ py: 3 }}>
-        {/* Header */}
-        <Stack direction="row" alignItems="center" spacing={1} mb={2}>
-          <PaletteIcon />
-          <Typography variant="h6" fontWeight={700}>
-            Cấu hình Overlay theo giải
-          </Typography>
-          {canEdit && (
-            <Chip
-              size="small"
-              color="success"
-              icon={<CheckCircleIcon />}
-              label={selected?.name}
-              sx={{ ml: 1, maxWidth: 320 }}
-            />
-          )}
-        </Stack>
-
-        <GridLike>
-          {/* LEFT: List & search */}
-          <Box sx={{ flex: 5, minWidth: 280 }}>
-            <Card variant="outlined" sx={{ borderRadius: 2, overflow: "hidden" }}>
-              <CardHeader
-                title="Tìm & chọn giải đấu"
-                subheader="Gõ để tìm hoặc chọn từ danh sách gần đây"
-                action={
-                  <Tooltip title="Tải lại danh sách">
-                    <span>
-                      <IconButton onClick={() => refetchRecent()} disabled={listLoading}>
-                        <RefreshIcon />
-                      </IconButton>
-                    </span>
-                  </Tooltip>
-                }
+      <PageTop desc="Màu, vị trí và cỡ của bảng điểm chồng lên hình khi phát trực tiếp. Mỗi giải một kiểu." />
+      <div className="kit-stack">
+        <Section title="Giải đấu">
+          {listError ? (
+            <Alert
+              severity="error"
+              sx={{ mb: 1.5 }}
+              action={
+                <Button size="small" onClick={refetchRecent}>
+                  Tải lại
+                </Button>
+              }
+            >
+              Chưa tải được danh sách giải. {errorText(listError, "")}
+            </Alert>
+          ) : null}
+          <Autocomplete
+            disableClearable
+            value={selected}
+            onChange={(_e, v) => pickTournament(v)}
+            inputValue={input}
+            onInputChange={(_e, v, reason) => {
+              if (reason !== "reset") setInput(v);
+            }}
+            onOpen={() => {
+              if (!listLoading) refetchRecent();
+            }}
+            onClose={(_e, reason) => {
+              if (reason !== "selectOption") setInput(selected?.name || "");
+            }}
+            options={typed ? searchList : recentList}
+            loading={searching || listLoading}
+            loadingText="Đang tìm"
+            noOptionsText="Không có giải phù hợp"
+            groupBy={typed ? undefined : () => "Cập nhật gần đây"}
+            getOptionLabel={(o) => o?.name || ""}
+            isOptionEqualToValue={(a, b) => idOf(a) === idOf(b)}
+            filterOptions={(x) => x}
+            renderOption={(props, o) => (
+              <li {...props} key={idOf(o)}>
+                {o.name}
+              </li>
+            )}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                size="small"
+                label="Chọn giải"
+                placeholder="Bấm để xem giải gần đây, hoặc nhập tên để tìm"
               />
-              <CardContent sx={{ pt: 0 }}>
-                <Autocomplete
-                  value={selected}
-                  onChange={(_e, v) => setSelected(v)}
-                  inputValue={input}
-                  onInputChange={(_e, v) => setInput(v)}
-                  options={options}
-                  loading={searching}
-                  getOptionLabel={(o) => o?.name || ""}
-                  filterOptions={(x) => x}
-                  renderInput={(params) => (
-                    <TextField
-                      {...params}
-                      placeholder="Nhập tên giải…"
-                      InputProps={{
-                        ...params.InputProps,
-                        startAdornment: (
-                          <>
-                            <InputAdornment position="start">
-                              <SearchIcon fontSize="small" />
-                            </InputAdornment>
-                            {params.InputProps.startAdornment}
-                          </>
-                        ),
-                        endAdornment: (
-                          <>
-                            {searching ? <CircularProgress size={18} /> : null}
-                            {params.InputProps.endAdornment}
-                          </>
-                        ),
-                      }}
-                    />
-                  )}
-                  renderOption={(props, option) => (
-                    <Box component="li" {...props} key={option._id || option.id}>
-                      <Stack width="100%">
-                        <Typography fontWeight={600} noWrap>
-                          {option.name}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" noWrap>
-                          {option._id || option.id}
-                        </Typography>
-                      </Stack>
-                    </Box>
-                  )}
-                  noOptionsText={input ? "Không có kết quả" : "Nhập để tìm kiếm"}
-                />
-
-                <Typography variant="subtitle2" mt={2} mb={1}>
-                  Gần đây
-                </Typography>
-
-                <Paper
-                  variant="outlined"
-                  sx={{
-                    maxHeight: 380,
-                    overflow: "auto",
-                    borderRadius: 1.5,
-                  }}
-                >
-                  {listLoading ? (
-                    <Box sx={{ p: 2 }}>
-                      {Array.from({ length: 6 }).map((_, i) => (
-                        <Stack
-                          key={i}
-                          direction="row"
-                          spacing={2}
-                          alignItems="center"
-                          sx={{ py: 1 }}
-                        >
-                          <Skeleton variant="circular" width={18} height={18} />
-                          <Skeleton variant="text" width="60%" />
-                        </Stack>
-                      ))}
-                    </Box>
-                  ) : recentList.length === 0 ? (
-                    <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-                      Chưa có giải đấu nào.
-                    </Typography>
-                  ) : (
-                    <List disablePadding>
-                      {recentList.map((t, idx) => {
-                        const id = t._id || t.id;
-                        const selectedItem = selId && selId === id;
-                        return (
-                          <Box key={id}>
-                            <ListItemButton
-                              onClick={() => onPickFromList(t)}
-                              selected={!!selectedItem}
-                              sx={{ "&.Mui-selected": { bgcolor: "action.selected" } }}
-                            >
-                              <ListItemText
-                                primary={
-                                  <Typography fontWeight={600} noWrap title={t.name}>
-                                    {t.name}
-                                  </Typography>
-                                }
-                                secondary={
-                                  <Typography variant="caption" color="text.secondary" noWrap>
-                                    {id}
-                                  </Typography>
-                                }
-                              />
-                            </ListItemButton>
-                            {idx < recentList.length - 1 && <Divider component="li" />}
-                          </Box>
-                        );
-                      })}
-                    </List>
-                  )}
-                </Paper>
-              </CardContent>
-            </Card>
-          </Box>
-
-          {/* RIGHT: Form + preview */}
-          <Box sx={{ flex: 7, minWidth: 320 }}>
-            <Stack spacing={2}>
-              <Card variant="outlined">
-                <CardHeader title="Giao diện & Vị trí" />
-                <CardContent>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                    <FormControl fullWidth>
-                      <InputLabel id="theme-lbl">Theme</InputLabel>
-                      <Select
-                        labelId="theme-lbl"
-                        label="Theme"
-                        value={form.theme}
-                        onChange={onField("theme")}
-                      >
-                        <MenuItem value="dark">Dark</MenuItem>
-                        <MenuItem value="light">Light</MenuItem>
-                      </Select>
-                    </FormControl>
-
-                    {/* NEW: size */}
-                    <FormControl fullWidth>
-                      <InputLabel id="size-lbl">Kích thước</InputLabel>
-                      <Select
-                        labelId="size-lbl"
-                        label="Kích thước"
-                        value={form.size}
-                        onChange={onField("size")}
-                      >
-                        <MenuItem value="sm">Small</MenuItem>
-                        <MenuItem value="md">Medium</MenuItem>
-                        <MenuItem value="lg">Large</MenuItem>
-                      </Select>
-                    </FormControl>
-
-                    <FormControl fullWidth>
-                      <InputLabel id="corner-lbl">Vị trí</InputLabel>
-                      <Select
-                        labelId="corner-lbl"
-                        label="Vị trí"
-                        value={form.corner}
-                        onChange={onField("corner")}
-                      >
-                        <MenuItem value="tl">Trên trái</MenuItem>
-                        <MenuItem value="tr">Trên phải</MenuItem>
-                        <MenuItem value="bl">Dưới trái</MenuItem>
-                        <MenuItem value="br">Dưới phải</MenuItem>
-                      </Select>
-                    </FormControl>
-
-                    <TextField
-                      type="number"
-                      label="Bo góc"
-                      inputProps={{ min: 0, max: 40, step: 1 }}
-                      value={form.rounded}
-                      onChange={onField("rounded")}
-                      fullWidth
-                    />
-                  </Stack>
-
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
-                    <ColorField
-                      label="Accent A"
-                      value={form.accentA}
-                      onChange={onField("accentA")}
-                    />
-                    <ColorField
-                      label="Accent B"
-                      value={form.accentB}
-                      onChange={onField("accentB")}
-                    />
-                  </Stack>
-
-                  <Stack direction="row" spacing={3} mt={2}>
-                    <FormControlLabel
-                      label="Hiện bảng set"
-                      control={<Switch checked={!!form.showSets} onChange={onField("showSets")} />}
-                    />
-                    <FormControlLabel
-                      label="Đổ bóng"
-                      control={<Switch checked={!!form.shadow} onChange={onField("shadow")} />}
-                    />
-                  </Stack>
-                </CardContent>
-              </Card>
-
-              <Card variant="outlined">
-                <CardHeader title="Kiểu chữ & Tỷ lệ" />
-                <CardContent>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                    <TextField
-                      label="Font family"
-                      value={form.fontFamily}
-                      onChange={onField("fontFamily")}
-                      fullWidth
-                    />
-                  </Stack>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
-                    <TextField
-                      label="Name x scale"
-                      type="number"
-                      inputProps={{ step: 0.05, min: 0.5, max: 3 }}
-                      value={form.nameScale}
-                      onChange={onField("nameScale")}
-                      fullWidth
-                    />
-                    <TextField
-                      label="Score x scale"
-                      type="number"
-                      inputProps={{ step: 0.05, min: 0.5, max: 3 }}
-                      value={form.scoreScale}
-                      onChange={onField("scoreScale")}
-                      fullWidth
-                    />
-                  </Stack>
-                </CardContent>
-              </Card>
-
-              <Card variant="outlined">
-                <CardHeader title="Logo & CSS tuỳ chỉnh" />
-                <CardContent>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                    <TextField
-                      label="Logo URL"
-                      value={form.logoUrl}
-                      onChange={onField("logoUrl")}
-                      fullWidth
-                    />
-                  </Stack>
-
-                  <TextField
-                    label="Custom CSS (scope [data-ovl])"
-                    value={form.customCss}
-                    onChange={onField("customCss")}
-                    multiline
-                    minRows={6}
-                    fullWidth
-                    sx={{ mt: 2 }}
-                    placeholder={`/* ví dụ:
-[data-ovl] .name { text-transform: uppercase; }
-[data-ovl] .card { border: 2px solid #fff3; }
-*/`}
-                    error={!cssCheck.ok && !!form.customCss}
-                    helperText={
-                      form.customCss
-                        ? cssCheck.ok
-                          ? "CSS hợp lệ – áp dụng ngay ở phần Preview."
-                          : cssCheck.reason || "CSS không hợp lệ."
-                        : " "
-                    }
-                    InputProps={{
-                      endAdornment: form.customCss ? (
-                        <InputAdornment position="end" sx={{ alignSelf: "flex-start", mt: 1 }}>
-                          {cssCheck.ok ? (
-                            <CheckCircleIcon color="success" fontSize="small" />
-                          ) : (
-                            <ErrorOutlineIcon color="error" fontSize="small" />
-                          )}
-                        </InputAdornment>
-                      ) : null,
-                    }}
-                  />
-                </CardContent>
-              </Card>
-
-              {/* NEW: Ngữ cảnh Preview (để chip phase hiển thị đúng) */}
-              <Card variant="outlined">
-                <CardHeader title="Ngữ cảnh Preview (vòng đấu)" />
-                <CardContent>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                    <FormControl fullWidth>
-                      <InputLabel id="bt-lbl">Bracket type</InputLabel>
-                      <Select
-                        labelId="bt-lbl"
-                        label="Bracket type"
-                        value={previewCtx.bracketType}
-                        onChange={(e) =>
-                          setPreviewCtx((p) => ({ ...p, bracketType: e.target.value }))
-                        }
-                      >
-                        <MenuItem value="group">Group</MenuItem>
-                        <MenuItem value="po">Play-off</MenuItem>
-                        <MenuItem value="ko">Knockout</MenuItem>
-                        <MenuItem value="single">Single Elimination</MenuItem>
-                        <MenuItem value="double">Double Elimination</MenuItem>
-                      </Select>
-                    </FormControl>
-
-                    <FormControl fullWidth>
-                      <InputLabel id="rc-lbl">Round code</InputLabel>
-                      <Select
-                        labelId="rc-lbl"
-                        label="Round code"
-                        value={previewCtx.roundCode}
-                        onChange={(e) =>
-                          setPreviewCtx((p) => ({ ...p, roundCode: e.target.value }))
-                        }
-                      >
-                        {["R64", "R32", "R16", "R8", "R4", "R2"].map((r) => (
-                          <MenuItem key={r} value={r}>
-                            {r}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Stack>
-                </CardContent>
-              </Card>
-
-              <Card variant="outlined">
-                <CardHeader title="Preview" subheader="Xem thử overlay với cấu hình hiện tại" />
-                <CardContent>
-                  <OverlayPreview form={form} previewCtx={previewCtx} />
-                </CardContent>
-              </Card>
-
-              {/* Sticky action bar */}
-              <Paper
-                elevation={3}
-                sx={{
-                  position: "sticky",
-                  bottom: 16,
-                  borderRadius: 999,
-                  p: 1,
-                  ml: "auto",
-                  width: "fit-content",
-                  bgcolor: "background.paper",
-                }}
-              >
-                <Stack direction="row" spacing={1}>
-                  <Button
-                    variant="outlined"
-                    startIcon={<RestartAltIcon />}
-                    onClick={resetToDefault}
-                    disabled={!canEdit}
-                  >
-                    Về mặc định
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    startIcon={<ContentCopyIcon />}
-                    onClick={copyObsUrl}
-                    disabled={!canEdit}
-                  >
-                    Copy URL Overlay
-                  </Button>
-                  <Button
-                    variant="contained"
-                    startIcon={<SaveIcon />}
-                    onClick={save}
-                    disabled={!canEdit || saving}
-                  >
-                    {saving ? "Đang lưu..." : "Lưu"}
-                  </Button>
-                </Stack>
-              </Paper>
-            </Stack>
-          </Box>
-        </GridLike>
-
-        <Snackbar
-          open={snack.open}
-          autoHideDuration={2800}
-          onClose={() => setSnack((s) => ({ ...s, open: false }))}
-          anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        >
-          <Alert
-            severity={snack.type}
-            variant="filled"
-            onClose={() => setSnack((s) => ({ ...s, open: false }))}
-          >
-            {snack.msg}
-          </Alert>
-        </Snackbar>
-      </Container>
+            )}
+          />
+        </Section>
+        {body}
+      </div>
+      <Footer />
     </DashboardLayout>
   );
 }
-
-/* Simple responsive grid without importing Grid to keep code tight */
-function GridLike({ children }) {
-  return (
-    <Box
-      sx={{
-        display: "grid",
-        gridTemplateColumns: { xs: "1fr", md: "5fr 7fr" },
-        gap: 2,
-        alignItems: "start",
-      }}
-    >
-      {children}
-    </Box>
-  );
-}
-
-// PropTypes
-ColorField.propTypes = {
-  label: PropTypes.string.isRequired,
-  value: PropTypes.string.isRequired,
-  onChange: PropTypes.func.isRequired,
-};
-
-OverlayPreview.propTypes = {
-  form: PropTypes.shape({
-    theme: PropTypes.oneOf(["dark", "light"]),
-    size: PropTypes.oneOf(["sm", "md", "lg"]),
-    accentA: PropTypes.string,
-    accentB: PropTypes.string,
-    corner: PropTypes.oneOf(["tl", "tr", "bl", "br"]),
-    rounded: PropTypes.number,
-    shadow: PropTypes.bool,
-    showSets: PropTypes.bool,
-    fontFamily: PropTypes.string,
-    nameScale: PropTypes.number,
-    scoreScale: PropTypes.number,
-    customCss: PropTypes.string,
-    logoUrl: PropTypes.string,
-  }).isRequired,
-  previewCtx: PropTypes.shape({
-    bracketType: PropTypes.string,
-    roundCode: PropTypes.string,
-  }).isRequired,
-};
-
-GridLike.propTypes = {
-  children: PropTypes.node.isRequired,
-};

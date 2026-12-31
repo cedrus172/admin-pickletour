@@ -1,236 +1,201 @@
-import React, { useEffect, useMemo, useState } from "react";
-import PropTypes from "prop-types";
+// Theo dõi các lượt gửi thông báo đẩy tới app. Trang chỉ xem, không gửi gì.
+/* eslint-disable react/prop-types */
+import { useEffect, useMemo, useState } from "react";
+
 import {
   Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
   Dialog,
+  DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  Grid,
   LinearProgress,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import HubIcon from "@mui/icons-material/Hub";
-import NotificationImportantIcon from "@mui/icons-material/NotificationImportant";
 import { DataGrid } from "dreamspos/ui/DataGrid";
-
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  PageTop,
+  Pick,
+  Section,
+  Stats,
+  StatusTag,
+  Tag,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+  fmtTime,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
 import { useSocket } from "context/SocketContext";
 import {
   useGetPushDispatchSummaryQuery,
   useGetPushDispatchesQuery,
   useLazyGetPushDispatchByIdQuery,
 } from "slices/pushDispatchApiSlice";
+import { Bars, Lb, LoadError, Loading, errText } from "../settings/parts";
+import {
+  PUSH_EVENTS,
+  PUSH_PLATFORM,
+  PUSH_SOURCE,
+  PUSH_STATUS,
+  eventLabel,
+  pushErrorLabel,
+  skipReason,
+} from "../settings/pushText";
 
-function formatDateTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("vi-VN", {
-    dateStyle: "short",
-    timeStyle: "medium",
-  }).format(date);
-}
+const NO_FILTER = { status: "", sourceKind: "", eventName: "", platform: "", from: "", to: "" };
+const optionsOf = (map) => [
+  { value: "", label: "Tất cả" },
+  ...Object.entries(map).map(([value, x]) => ({ value, label: x.label || x })),
+];
 
-function formatRelativeTime(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  const diffMs = Date.now() - date.getTime();
-  const suffix = diffMs >= 0 ? "ago" : "from now";
-  const diffMinutes = Math.round(Math.abs(diffMs) / 60000);
-  if (diffMinutes < 1) return "just now";
-  if (diffMinutes < 60) return `${diffMinutes}m ${suffix}`;
-  const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ${suffix}`;
-  const diffDays = Math.round(diffHours / 24);
-  return `${diffDays}d ${suffix}`;
-}
-
-function formatNumber(value) {
-  return new Intl.NumberFormat("en-US").format(Number(value || 0));
-}
-
-const SKIP_REASON_LABELS = {
-  system_push_disabled: "Push hệ thống đang tắt",
-  empty_audience: "Không có người nhận phù hợp",
-  all_audience_already_notified: "Tất cả người nhận đã nhận thông báo này",
-  no_active_tokens: "Người nhận không có token push đang bật",
-};
-
-function getSkipReasonLabel(dispatch) {
-  if (dispatch?.status !== "skipped") return "";
-
-  const note = String(dispatch?.note || "").trim();
-  if (note) return SKIP_REASON_LABELS[note] || note;
-
-  const audienceCount = Number(dispatch?.target?.audienceCount || 0);
-  const tokens = Number(dispatch?.summary?.tokens || 0);
-  if (audienceCount <= 0) return SKIP_REASON_LABELS.empty_audience;
-  if (tokens <= 0) return "Không có token push hoặc người nhận đã nhận trước đó";
-  return "Đã bị bỏ qua";
-}
-
-function SummaryCard({ title, value, hint, color = "text.primary" }) {
+function Progress({ progress = {} }) {
+  const done = Number(progress?.processedTokens || 0);
+  const total = Number(progress?.totalTokens || 0);
+  if (!total) return <span className="kit-sub">Không có máy nhận</span>;
   return (
-    <Card sx={{ height: "100%", borderRadius: 3 }}>
-      <CardContent>
-        <Stack spacing={0.5}>
-          <Typography variant="body2" sx={{ opacity: 0.72 }}>
-            {title}
-          </Typography>
-          <Typography variant="h4" sx={{ fontWeight: 800, color }}>
-            {value}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.64 }}>
-            {hint}
-          </Typography>
-        </Stack>
-      </CardContent>
-    </Card>
+    <span className="ht-progress">
+      <LinearProgress
+        variant="determinate"
+        value={Math.max(0, Math.min(100, Math.round((done / total) * 100)))}
+      />
+      <small className="kit-num">
+        {fmtNumber(done)} trong {fmtNumber(total)} máy
+      </small>
+    </span>
   );
 }
-SummaryCard.propTypes = {
-  title: PropTypes.string,
-  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  hint: PropTypes.string,
-  color: PropTypes.string,
-};
 
-function StatusChip({ status }) {
-  const colorMap = {
-    queued: "warning",
-    running: "info",
-    completed: "success",
-    failed: "error",
-    skipped: "default",
-  };
-  return <Chip size="small" color={colorMap[status] || "default"} label={status || "unknown"} />;
-}
-StatusChip.propTypes = {
-  status: PropTypes.string,
-};
+const Json = ({ title, value }) =>
+  value && Object.keys(value).length ? (
+    <>
+      <p className="kit-sub ht-gap">{title}</p>
+      <pre className="ht-code">{JSON.stringify(value, null, 2)}</pre>
+    </>
+  ) : null;
 
-function SourceChip({ sourceKind }) {
-  const colorMap = {
-    admin_broadcast: "primary",
-    admin_direct: "secondary",
-    system_event: "default",
-  };
+function DetailBody({ d }) {
+  const errors = Object.entries(d.summary?.errorBreakdown || {});
+  const failures = d.sampleFailures || [];
   return (
-    <Chip
-      size="small"
-      variant="outlined"
-      color={colorMap[sourceKind] || "default"}
-      label={sourceKind || "unknown"}
-    />
+    <>
+      <div className="ht-push">
+        <strong>{d.payload?.title || "Không có tiêu đề"}</strong>
+        <p>{d.payload?.body || "Không có nội dung"}</p>
+      </div>
+      {d.status === "skipped" ? (
+        <Alert severity="warning" className="ht-gap">
+          {skipReason(d)}
+        </Alert>
+      ) : null}
+      {d.status === "failed" ? (
+        <Alert severity="error" className="ht-gap">
+          Lượt gửi này bị lỗi. {d.note}
+        </Alert>
+      ) : null}
+      <div className="ht-gap">
+        <Facts
+          rows={[
+            ["Trạng thái", <StatusTag key="s" map={PUSH_STATUS} value={d.status} />],
+            ["Loại", eventLabel(d.eventName)],
+            [
+              "Ai gửi",
+              [PUSH_SOURCE[d.sourceKind] || d.sourceKind, d.triggeredBy?.name]
+                .filter(Boolean)
+                .join(": "),
+            ],
+            ["Tạo lúc", fmtDateTime(d.createdAt)],
+            ["Người nhận", fmtNumber(d.target?.audienceCount)],
+            ["Máy nhận", fmtNumber(d.summary?.tokens)],
+            [
+              "Đã gửi đi",
+              `${fmtNumber(d.progress?.processedTokens)} trong ${fmtNumber(d.progress?.totalTokens)} máy`,
+            ],
+            [
+              "Dịch vụ gửi nhận",
+              `${fmtNumber(d.summary?.ticketOk)} được, ${fmtNumber(d.summary?.ticketError)} lỗi`,
+            ],
+            [
+              "Tới máy",
+              `${fmtNumber(d.summary?.receiptOk)} được, ${fmtNumber(d.summary?.receiptError)} lỗi`,
+            ],
+            ["Máy bị gỡ khỏi danh sách", fmtNumber(d.summary?.disabledTokens)],
+            ["Cập nhật lần cuối", fmtDateTime(d.lastProgressAt, "Chưa có")],
+          ]}
+        />
+      </div>
+      {errors.length ? (
+        <div className="ht-sect">
+          <h6>Lý do lỗi</h6>
+          <Bars items={errors.map(([k, v]) => ({ label: pushErrorLabel(k), value: v }))} />
+        </div>
+      ) : null}
+      {failures.length ? (
+        <div className="ht-sect">
+          <h6>Một vài máy bị lỗi</h6>
+          <div className="ht-scroll">
+            <table className="kit-table">
+              <tbody>
+                {failures.map((f, i) => (
+                  // eslint-disable-next-line react/no-array-index-key
+                  <tr key={i}>
+                    <td>{PUSH_PLATFORM[f.platform] || f.platform || "Không rõ"}</td>
+                    <td>
+                      <span className="ht-two">
+                        <span>{pushErrorLabel(f.error)}</span>
+                        <small>{f.message}</small>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+      <div className="ht-sect">
+        <Fold>
+          <Facts
+            rows={[
+              ["Mã lượt gửi", d._id],
+              ["Mã loại", d.eventName],
+              ["Phạm vi", d.target?.scope || "Không có"],
+              ["Chủ đề", d.target?.topicType || "Không có"],
+              ["Mã chủ đề", d.target?.topicId || "Không có"],
+              ["Mã người nhận", d.target?.userId || "Không có"],
+              [
+                "Số đợt gửi",
+                `${fmtNumber(d.progress?.processedBatches)} trong ${fmtNumber(d.progress?.totalBatches)}`,
+              ],
+            ]}
+          />
+          <Json title="Nội dung gửi" value={d.payload} />
+          <Json title="Điều kiện chọn người nhận" value={d.target?.filters} />
+          <Json title="Ngữ cảnh" value={d.context} />
+          <Json title="Máy lỗi" value={failures} />
+        </Fold>
+      </div>
+    </>
   );
 }
-SourceChip.propTypes = {
-  sourceKind: PropTypes.string,
-};
-
-function KeyValueList({ title, rows = [] }) {
-  return (
-    <Card sx={{ borderRadius: 3, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={1.2}>
-          <Typography variant="h6" fontWeight={800}>
-            {title}
-          </Typography>
-          {rows.length ? (
-            rows.map((row) => (
-              <Stack
-                key={`${title}-${row.label}`}
-                direction="row"
-                justifyContent="space-between"
-                spacing={2}
-              >
-                <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                  {row.label}
-                </Typography>
-                <Typography variant="body2" fontWeight={700} textAlign="right">
-                  {row.value}
-                </Typography>
-              </Stack>
-            ))
-          ) : (
-            <Typography variant="body2" sx={{ opacity: 0.64 }}>
-              No data
-            </Typography>
-          )}
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-KeyValueList.propTypes = {
-  title: PropTypes.string,
-  rows: PropTypes.arrayOf(PropTypes.shape({ label: PropTypes.string, value: PropTypes.any })),
-};
-
-function JsonCard({ title, value }) {
-  return (
-    <Card sx={{ borderRadius: 3, height: "100%" }}>
-      <CardContent>
-        <Stack spacing={1.2}>
-          <Typography variant="h6" fontWeight={800}>
-            {title}
-          </Typography>
-          <Box
-            component="pre"
-            sx={{
-              mb: 0,
-              p: 1.5,
-              borderRadius: 2,
-              bgcolor: "var(--dp-soft)",
-              overflow: "auto",
-              fontSize: 12,
-              lineHeight: 1.5,
-            }}
-          >
-            {JSON.stringify(value || {}, null, 2)}
-          </Box>
-        </Stack>
-      </CardContent>
-    </Card>
-  );
-}
-JsonCard.propTypes = {
-  title: PropTypes.string,
-  value: PropTypes.any,
-};
 
 export default function PushRealtimePage() {
   const socket = useSocket();
-  const [socketState, setSocketState] = useState(socket?.connected ? "connected" : "idle");
+  const [socketOn, setSocketOn] = useState(Boolean(socket?.connected));
   const [lastSocketAt, setLastSocketAt] = useState("");
-  const [filters, setFilters] = useState({
-    status: "",
-    sourceKind: "",
-    eventName: "",
-    platform: "",
-    from: "",
-    to: "",
-  });
-  const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 25 });
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [selectedDispatchId, setSelectedDispatchId] = useState("");
+  const [filters, setFilters] = useState(NO_FILTER);
+  const [paging, setPaging] = useState({ page: 0, pageSize: 25 });
+  const [selectedId, setSelectedId] = useState("");
 
   const queryArgs = useMemo(
     () => ({
-      page: paginationModel.page + 1,
-      limit: paginationModel.pageSize,
+      page: paging.page + 1,
+      limit: paging.pageSize,
       ...(filters.status ? { status: filters.status } : {}),
       ...(filters.sourceKind ? { sourceKind: filters.sourceKind } : {}),
       ...(filters.eventName ? { eventName: filters.eventName.trim() } : {}),
@@ -238,589 +203,385 @@ export default function PushRealtimePage() {
       ...(filters.from ? { from: filters.from } : {}),
       ...(filters.to ? { to: filters.to } : {}),
     }),
-    [filters, paginationModel]
+    [filters, paging]
   );
-
-  const {
-    data: summary,
-    isFetching: isFetchingSummary,
-    refetch: refetchSummary,
-  } = useGetPushDispatchSummaryQuery();
-  const {
-    data: dispatches,
-    isFetching: isFetchingList,
-    refetch: refetchList,
-  } = useGetPushDispatchesQuery(queryArgs);
-  const [loadDetail, { data: detail, isFetching: isFetchingDetail }] =
-    useLazyGetPushDispatchByIdQuery();
+  const sumQ = useGetPushDispatchSummaryQuery();
+  const listQ = useGetPushDispatchesQuery(queryArgs);
+  const [loadDetail, detailQ] = useLazyGetPushDispatchByIdQuery();
+  const refetchSummary = sumQ.refetch;
+  const refetchList = listQ.refetch;
+  const summary = sumQ.data;
 
   useEffect(() => {
     if (!socket) return undefined;
     let timer = null;
-
-    const queueRefresh = (payload = {}) => {
-      if (timer) clearTimeout(timer);
+    const handleConnect = () => {
+      setSocketOn(true);
+      socket.emit("push-monitor:watch");
+    };
+    const handleDisconnect = () => setSocketOn(false);
+    const handleUpdate = (payload = {}) => {
+      setSocketOn(Boolean(socket.connected));
+      clearTimeout(timer);
       setLastSocketAt(payload?.ts || new Date().toISOString());
       timer = setTimeout(() => {
         refetchSummary();
         refetchList();
-        if (selectedDispatchId) {
-          loadDetail(selectedDispatchId, true);
-        }
+        if (selectedId) loadDetail(selectedId, false);
       }, 250);
     };
-
-    const handleConnect = () => {
-      setSocketState("connected");
-      socket.emit("push-monitor:watch");
-    };
-
-    const handleDisconnect = () => {
-      setSocketState("disconnected");
-    };
-
-    const handleUpdate = (payload) => {
-      setSocketState(socket.connected ? "connected" : "disconnected");
-      queueRefresh(payload);
-    };
-
     socket.on("connect", handleConnect);
     socket.on("disconnect", handleDisconnect);
     socket.on("push-monitor:update", handleUpdate);
-
-    if (socket.connected) {
-      handleConnect();
-    }
-
+    if (socket.connected) handleConnect();
     return () => {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       socket.emit("push-monitor:unwatch");
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
       socket.off("push-monitor:update", handleUpdate);
     };
-  }, [socket, refetchSummary, refetchList, loadDetail, selectedDispatchId]);
+  }, [socket, refetchSummary, refetchList, loadDetail, selectedId]);
 
-  const handleRefresh = () => {
+  const reload = () => {
     refetchSummary();
     refetchList();
-    if (selectedDispatchId) {
-      loadDetail(selectedDispatchId, true);
-    }
+    if (selectedId) loadDetail(selectedId, false);
   };
-
-  const handleCloseDetail = () => {
-    setDetailOpen(false);
-    setSelectedDispatchId("");
-  };
-
-  const handleFilterChange = (name, value) => {
-    setPaginationModel((prev) => ({ ...prev, page: 0 }));
+  const change = (name, value) => {
+    setPaging((prev) => ({ ...prev, page: 0 }));
     setFilters((prev) => ({ ...prev, [name]: value }));
   };
+  const openDetail = (id) => {
+    setSelectedId(id);
+    loadDetail(id, false);
+  };
+  const detail = detailQ.data?._id === selectedId ? detailQ.data : null;
 
-  const rows = (dispatches?.items || []).map((item) => ({
-    id: item._id,
-    ...item,
-    title: item?.payload?.title || "",
-    skipReasonText: getSkipReasonLabel(item),
-    createdAtText: formatDateTime(item.createdAt),
-    progressPercent:
-      Number(item?.progress?.totalTokens || 0) > 0
-        ? Math.round(
-            (Number(item?.progress?.processedTokens || 0) /
-              Number(item?.progress?.totalTokens || 1)) *
-              100
-          )
-        : 0,
-  }));
-
+  const rows = (listQ.data?.items || []).map((x) => ({ ...x, id: x._id }));
+  // Loại lạ xuất hiện trong danh sách cũng chọn lọc được
+  const eventNames = [
+    ...new Set([...PUSH_EVENTS, filters.eventName, ...rows.map((x) => x.eventName)]),
+  ].filter(Boolean);
+  const filtering = Object.values(filters).some(Boolean);
   const columns = [
     {
       field: "createdAt",
-      headerName: "Created",
-      minWidth: 170,
-      flex: 0.9,
+      headerName: "Lúc",
+      width: 145,
+      sortable: false,
+      renderCell: ({ value }) => (
+        <span className="ht-two">
+          <span className="kit-num">{fmtDateTime(value)}</span>
+          <small>{fmtRelative(value)}</small>
+        </span>
+      ),
+    },
+    {
+      field: "title",
+      headerName: "Thông báo",
+      flex: 1.6,
+      minWidth: 240,
+      sortable: false,
       renderCell: ({ row }) => (
-        <Stack sx={{ py: 0.8 }}>
-          <Typography variant="body2" fontWeight={700}>
-            {row.createdAtText}
-          </Typography>
-          <Typography variant="caption" sx={{ opacity: 0.64 }}>
-            {formatRelativeTime(row.createdAt)}
-          </Typography>
-        </Stack>
+        <span className="ht-two">
+          <strong>{row.payload?.title || eventLabel(row.eventName)}</strong>
+          <small>
+            {eventLabel(row.eventName)}. {PUSH_SOURCE[row.sourceKind] || row.sourceKind}
+          </small>
+        </span>
       ),
     },
     {
       field: "status",
-      headerName: "Status",
-      minWidth: 120,
-      renderCell: ({ value }) => <StatusChip status={value} />,
-    },
-    {
-      field: "skipReasonText",
-      headerName: "Lý do skipped",
-      minWidth: 260,
-      flex: 1,
-      renderCell: ({ row }) =>
-        row.status === "skipped" ? (
-          <Typography variant="body2" title={row.skipReasonText} sx={{ fontWeight: 600 }}>
-            {row.skipReasonText}
-          </Typography>
-        ) : (
-          <Typography variant="body2" sx={{ opacity: 0.48 }}>
-            -
-          </Typography>
-        ),
-    },
-    {
-      field: "sourceKind",
-      headerName: "Source",
-      minWidth: 150,
-      renderCell: ({ value }) => <SourceChip sourceKind={value} />,
-    },
-    {
-      field: "eventName",
-      headerName: "Event",
-      minWidth: 190,
-      flex: 1,
-    },
-    {
-      field: "title",
-      headerName: "Title",
-      minWidth: 220,
-      flex: 1.2,
+      headerName: "Trạng thái",
+      width: 210,
+      sortable: false,
+      renderCell: ({ row }) => (
+        <span className="ht-result">
+          <StatusTag map={PUSH_STATUS} value={row.status} />
+          {row.status === "skipped" ? <small>{skipReason(row)}</small> : null}
+        </span>
+      ),
     },
     {
       field: "audience",
-      headerName: "Audience",
-      minWidth: 130,
-      renderCell: ({ row }) => formatNumber(row?.target?.audienceCount || 0),
-    },
-    {
-      field: "tokens",
-      headerName: "Tokens",
-      minWidth: 110,
-      renderCell: ({ row }) => formatNumber(row?.summary?.tokens || 0),
+      headerName: "Người nhận",
+      width: 105,
+      align: "right",
+      headerAlign: "right",
+      sortable: false,
+      renderCell: ({ row }) => (
+        <span className="kit-num">
+          <Lb>Người nhận</Lb>
+          {fmtNumber(row.target?.audienceCount)}
+        </span>
+      ),
     },
     {
       field: "progress",
-      headerName: "Progress",
-      minWidth: 210,
-      flex: 1,
+      headerName: "Đã gửi",
+      width: 170,
+      sortable: false,
+      renderCell: ({ row }) => <Progress progress={row.progress} />,
+    },
+    {
+      field: "actions",
+      headerName: "",
+      width: 90,
+      align: "right",
+      sortable: false,
       renderCell: ({ row }) => (
-        <Stack spacing={0.7} sx={{ width: "100%", py: 0.8 }}>
-          <LinearProgress
-            variant="determinate"
-            value={Math.max(0, Math.min(100, Number(row.progressPercent || 0)))}
-            sx={{ height: 8, borderRadius: 999 }}
-          />
-          <Typography variant="caption" sx={{ opacity: 0.72 }}>
-            {formatNumber(row?.progress?.processedTokens || 0)} /{" "}
-            {formatNumber(row?.progress?.totalTokens || 0)} tokens
-          </Typography>
-        </Stack>
+        <button type="button" className="kit-link" onClick={() => openDetail(row.id)}>
+          Chi tiết
+        </button>
       ),
     },
   ];
 
-  const tokenPlatformRows = Object.entries(summary?.tokens?.byPlatform || {}).map(
-    ([platform, stats]) => ({
-      label: platform,
-      value: `${formatNumber(stats?.enabled || 0)} enabled / ${formatNumber(
-        stats?.disabled || 0
-      )} disabled / ${formatNumber(stats?.active24h || 0)} active 24h`,
-    })
-  );
-
-  const topVersionRows = (summary?.tokens?.byVersion || []).slice(0, 8).map((item) => ({
-    label: `${item.platform} ${item.appVersion}`,
-    value: `${formatNumber(item.enabled)} enabled / ${formatNumber(item.total)} total`,
-  }));
-
-  const topErrorRows = (summary?.topTokenErrors || []).map((item) => ({
-    label: item.error,
-    value: formatNumber(item.count),
-  }));
-
-  const detailSummaryRows = detail
-    ? [
-        ...(detail.status === "skipped"
-          ? [{ label: "Lý do skipped", value: getSkipReasonLabel(detail) }]
-          : []),
-        { label: "Tokens", value: formatNumber(detail?.summary?.tokens || 0) },
-        { label: "Ticket OK", value: formatNumber(detail?.summary?.ticketOk || 0) },
-        { label: "Ticket Error", value: formatNumber(detail?.summary?.ticketError || 0) },
-        { label: "Receipt OK", value: formatNumber(detail?.summary?.receiptOk || 0) },
-        { label: "Receipt Error", value: formatNumber(detail?.summary?.receiptError || 0) },
-        {
-          label: "Disabled Tokens",
-          value: formatNumber(detail?.summary?.disabledTokens || 0),
-        },
-      ]
-    : [];
+  const day = summary?.dispatches?.last24h || {};
+  const week = summary?.dispatches?.last7d || {};
+  const tokens = summary?.tokens || {};
+  const running = summary?.runningDispatches || [];
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: { xs: 1, md: 2 } }}>
-        <Stack spacing={2}>
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack
-                direction={{ xs: "column", md: "row" }}
-                justifyContent="space-between"
-                alignItems={{ xs: "flex-start", md: "center" }}
-                spacing={2}
-              >
-                <Stack spacing={0.6}>
-                  <Stack direction="row" spacing={1} alignItems="center">
-                    <HubIcon color="primary" />
-                    <Typography variant="h5" fontWeight={800}>
-                      Push Realtime
-                    </Typography>
-                  </Stack>
-                  <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                    Monitor all server-side Expo push dispatches, including admin sends and system
-                    events.
-                  </Typography>
-                </Stack>
+      <PageTop
+        desc="Mọi thông báo đẩy máy chủ gửi tới app và web, cùng số máy nhận được. Trang này chỉ để xem."
+        actions={
+          <>
+            <Tag
+              tone={socketOn ? "good" : "warn"}
+              title={lastSocketAt ? `Tin mới nhất lúc ${fmtDateTime(lastSocketAt)}` : undefined}
+            >
+              {socketOn
+                ? `Đang cập nhật trực tiếp${lastSocketAt ? `, ${fmtTime(lastSocketAt)}` : ""}`
+                : "Mất cập nhật trực tiếp"}
+            </Tag>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={reload}
+              disabled={sumQ.isFetching || listQ.isFetching}
+            >
+              Tải lại
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack ht">
+        {sumQ.error ? (
+          <Alert severity="error">Chưa tải được số liệu tổng. {errText(sumQ.error)}</Alert>
+        ) : null}
+        {sumQ.isLoading ? (
+          <Loading rows={1} height={96} />
+        ) : summary ? (
+          <Stats
+            items={[
+              {
+                label: "Lượt gửi 24 giờ qua",
+                value: fmtNumber(day.total),
+                note: `${fmtNumber(day.completed)} xong, ${fmtNumber(day.failed)} lỗi`,
+              },
+              {
+                label: "Lượt gửi 7 ngày qua",
+                value: fmtNumber(week.total),
+                note: `${fmtNumber(week.skipped)} không gửi`,
+              },
+              {
+                label: "Đang gửi",
+                value: fmtNumber(summary.dispatches?.running),
+                note: `${fmtNumber(summary.dispatches?.queued)} đang chờ`,
+              },
+              {
+                label: "Máy bật thông báo",
+                value: fmtNumber(tokens.enabled),
+                note: `${fmtNumber(tokens.active24h)} máy mở app 24 giờ qua`,
+              },
+            ]}
+          />
+        ) : null}
+        {running.length ? (
+          <Section title="Đang gửi" flush>
+            <div className="kit-list">
+              {running.map((x) => (
+                <div className="kit-item" key={x._id || `${x.eventName}-${x.title}`}>
+                  <span className="ht-two">
+                    <strong>{x.title || eventLabel(x.eventName)}</strong>
+                    <small>
+                      {eventLabel(x.eventName)}. {PUSH_SOURCE[x.sourceKind] || x.sourceKind}
+                    </small>
+                  </span>
+                  <Progress progress={x.progress} />
+                </div>
+              ))}
+            </div>
+          </Section>
+        ) : null}
 
-                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                  <Chip
-                    color={socketState === "connected" ? "success" : "warning"}
-                    label={`Socket ${socketState}`}
-                  />
-                  <Typography variant="caption" sx={{ opacity: 0.72 }}>
-                    Last event: {lastSocketAt ? formatDateTime(lastSocketAt) : "-"}
-                  </Typography>
-                  <Button
-                    variant="outlined"
-                    startIcon={<RefreshIcon />}
-                    onClick={handleRefresh}
-                    disabled={isFetchingSummary || isFetchingList}
-                  >
-                    Refresh
-                  </Button>
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
+        <FilterBar
+          onClear={
+            filtering
+              ? () => {
+                  setFilters(NO_FILTER);
+                  setPaging((prev) => ({ ...prev, page: 0 }));
+                }
+              : null
+          }
+        >
+          <Pick
+            label="Trạng thái"
+            value={filters.status}
+            onChange={(v) => change("status", v)}
+            options={optionsOf(PUSH_STATUS)}
+          />
+          <Pick
+            label="Loại"
+            value={filters.eventName}
+            onChange={(v) => change("eventName", v)}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...eventNames.map((v) => ({ value: v, label: eventLabel(v) })),
+            ]}
+          />
+          <Pick
+            label="Ai gửi"
+            value={filters.sourceKind}
+            onChange={(v) => change("sourceKind", v)}
+            options={optionsOf(PUSH_SOURCE)}
+          />
+          <Pick
+            label="Máy nhận"
+            value={filters.platform}
+            onChange={(v) => change("platform", v)}
+            options={optionsOf(PUSH_PLATFORM)}
+          />
+          <label className="ht-when" htmlFor="pr-from">
+            Từ
+            <input
+              id="pr-from"
+              type="date"
+              value={filters.from}
+              onChange={(e) => change("from", e.target.value)}
+            />
+          </label>
+          <label className="ht-when" htmlFor="pr-to">
+            Đến
+            <input
+              id="pr-to"
+              type="date"
+              value={filters.to}
+              onChange={(e) => change("to", e.target.value)}
+            />
+          </label>
+        </FilterBar>
+        <Section flush className="ht-flush">
+          {listQ.isLoading ? (
+            <div className="ht-bar">
+              <Loading rows={6} />
+            </div>
+          ) : listQ.error ? (
+            <LoadError
+              title="Chưa tải được lịch sử gửi"
+              error={listQ.error}
+              onRetry={refetchList}
+              busy={listQ.isFetching}
+            />
+          ) : !rows.length && !paging.page ? (
+            <Empty
+              icon="notifications"
+              title={filtering ? "Không có lượt gửi nào khớp" : "Chưa gửi thông báo nào"}
+              text={
+                filtering
+                  ? "Đổi điều kiện lọc hoặc khoảng ngày."
+                  : "Khi hệ thống hoặc quản trị viên gửi thông báo, lượt gửi sẽ hiện ở đây."
+              }
+            />
+          ) : (
+            <DataGrid
+              className="ht-grid"
+              autoHeight
+              rows={rows}
+              columns={columns}
+              rowCount={listQ.data?.total || 0}
+              paginationMode="server"
+              paginationModel={paging}
+              onPaginationModelChange={setPaging}
+              pageSizeOptions={[10, 25, 50, 100]}
+              loading={listQ.isFetching}
+              onRowClick={({ row }) => openDetail(row.id)}
+            />
+          )}
+        </Section>
 
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Dispatch 24h"
-                value={formatNumber(summary?.dispatches?.last24h?.total || 0)}
-                hint={`completed ${formatNumber(
-                  summary?.dispatches?.last24h?.completed || 0
-                )} / failed ${formatNumber(summary?.dispatches?.last24h?.failed || 0)}`}
+        {summary ? (
+          <div className="ht-vm">
+            <Section title="Máy nhận theo hệ máy">
+              <Bars
+                items={Object.entries(tokens.byPlatform || {}).map(([k, s]) => ({
+                  label: PUSH_PLATFORM[k] || k,
+                  value: s?.enabled || 0,
+                  note: `${fmtNumber(s?.active24h)} máy mở app 24 giờ qua, ${fmtNumber(s?.disabled)} máy đã tắt`,
+                }))}
+                empty="Chưa có máy nào bật thông báo."
               />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Dispatch 7d"
-                value={formatNumber(summary?.dispatches?.last7d?.total || 0)}
-                hint={`skipped ${formatNumber(
-                  summary?.dispatches?.last7d?.skipped || 0
-                )} / queued ${formatNumber(summary?.dispatches?.queued || 0)}`}
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Running"
-                value={formatNumber(summary?.dispatches?.running || 0)}
-                hint="currently active dispatches"
-                color="info.main"
-              />
-            </Grid>
-            <Grid item xs={12} md={3}>
-              <SummaryCard
-                title="Enabled Tokens"
-                value={formatNumber(summary?.tokens?.enabled || 0)}
-                hint={`disabled ${formatNumber(
-                  summary?.tokens?.disabled || 0
-                )} / active 24h ${formatNumber(summary?.tokens?.active24h || 0)}`}
-                color="success.main"
-              />
-            </Grid>
-          </Grid>
-
-          {isFetchingSummary ? <LinearProgress sx={{ borderRadius: 999 }} /> : null}
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={5}>
-              <KeyValueList
-                title="Running Dispatches"
-                rows={(summary?.runningDispatches || []).map((item) => ({
-                  label: `${item.sourceKind} / ${item.eventName}`,
-                  value: `${item.title || "-"} (${formatNumber(
-                    item?.progress?.processedTokens || 0
-                  )}/${formatNumber(item?.progress?.totalTokens || 0)})`,
+            </Section>
+            <Section title="Phiên bản app dùng nhiều">
+              <Bars
+                items={(tokens.byVersion || []).slice(0, 8).map((x) => ({
+                  label: `${PUSH_PLATFORM[x.platform] || x.platform} ${x.appVersion}`,
+                  value: x.enabled || 0,
+                  note: `Trong ${fmtNumber(x.total)} máy từng đăng ký`,
                 }))}
               />
-            </Grid>
-            <Grid item xs={12} md={3.5}>
-              <KeyValueList title="Token Health By Platform" rows={tokenPlatformRows} />
-            </Grid>
-            <Grid item xs={12} md={3.5}>
-              <KeyValueList title="Top Token Errors" rows={topErrorRows} />
-            </Grid>
-          </Grid>
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={6}>
-              <KeyValueList title="Top App Versions" rows={topVersionRows} />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <KeyValueList
-                title="Inactive Tokens"
+            </Section>
+            <Section title="Lỗi gửi hay gặp">
+              <Bars
+                items={(summary.topTokenErrors || []).map((x) => ({
+                  label: pushErrorLabel(x.error),
+                  value: x.count,
+                }))}
+                empty="Chưa ghi nhận lỗi nào."
+              />
+            </Section>
+            <Section title="Máy lâu không mở app">
+              <Facts
                 rows={[
-                  {
-                    label: "Active 7d",
-                    value: formatNumber(summary?.tokens?.active7d || 0),
-                  },
-                  {
-                    label: "Inactive > 7d",
-                    value: formatNumber(summary?.tokens?.inactive?.olderThan7d || 0),
-                  },
-                  {
-                    label: "Inactive > 30d",
-                    value: formatNumber(summary?.tokens?.inactive?.olderThan30d || 0),
-                  },
+                  ["Mở trong 7 ngày qua", fmtNumber(tokens.active7d)],
+                  ["Không mở hơn 7 ngày", fmtNumber(tokens.inactive?.olderThan7d)],
+                  ["Không mở hơn 30 ngày", fmtNumber(tokens.inactive?.olderThan30d)],
+                  ["Đã tắt thông báo", fmtNumber(tokens.disabled)],
                 ]}
               />
-            </Grid>
-          </Grid>
+            </Section>
+          </div>
+        ) : null}
+      </div>
 
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={2}>
-                <Stack
-                  direction={{ xs: "column", md: "row" }}
-                  spacing={1.5}
-                  justifyContent="space-between"
-                  alignItems={{ xs: "stretch", md: "center" }}
-                >
-                  <Stack spacing={0.5}>
-                    <Typography variant="h6" fontWeight={800}>
-                      Dispatch History
-                    </Typography>
-                    <Typography variant="body2" sx={{ opacity: 0.72 }}>
-                      Filter by source, status, event, platform, and time range.
-                    </Typography>
-                  </Stack>
-                </Stack>
-
-                <Grid container spacing={1.5}>
-                  <Grid item xs={12} md={2}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Status"
-                      value={filters.status}
-                      onChange={(e) => handleFilterChange("status", e.target.value)}
-                    >
-                      <MenuItem value="">All</MenuItem>
-                      <MenuItem value="queued">queued</MenuItem>
-                      <MenuItem value="running">running</MenuItem>
-                      <MenuItem value="completed">completed</MenuItem>
-                      <MenuItem value="failed">failed</MenuItem>
-                      <MenuItem value="skipped">skipped</MenuItem>
-                    </TextField>
-                  </Grid>
-                  <Grid item xs={12} md={2}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Source"
-                      value={filters.sourceKind}
-                      onChange={(e) => handleFilterChange("sourceKind", e.target.value)}
-                    >
-                      <MenuItem value="">All</MenuItem>
-                      <MenuItem value="system_event">system_event</MenuItem>
-                      <MenuItem value="admin_broadcast">admin_broadcast</MenuItem>
-                      <MenuItem value="admin_direct">admin_direct</MenuItem>
-                    </TextField>
-                  </Grid>
-                  <Grid item xs={12} md={2}>
-                    <TextField
-                      select
-                      fullWidth
-                      label="Platform"
-                      value={filters.platform}
-                      onChange={(e) => handleFilterChange("platform", e.target.value)}
-                    >
-                      <MenuItem value="">All</MenuItem>
-                      <MenuItem value="ios">ios</MenuItem>
-                      <MenuItem value="android">android</MenuItem>
-                      <MenuItem value="web">web</MenuItem>
-                      <MenuItem value="unknown">unknown</MenuItem>
-                    </TextField>
-                  </Grid>
-                  <Grid item xs={12} md={2.5}>
-                    <TextField
-                      fullWidth
-                      label="Event Name"
-                      value={filters.eventName}
-                      onChange={(e) => handleFilterChange("eventName", e.target.value)}
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={1.75}>
-                    <TextField
-                      fullWidth
-                      type="date"
-                      label="From"
-                      value={filters.from}
-                      onChange={(e) => handleFilterChange("from", e.target.value)}
-                      InputLabelProps={{ shrink: true }}
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={1.75}>
-                    <TextField
-                      fullWidth
-                      type="date"
-                      label="To"
-                      value={filters.to}
-                      onChange={(e) => handleFilterChange("to", e.target.value)}
-                      InputLabelProps={{ shrink: true }}
-                    />
-                  </Grid>
-                </Grid>
-
-                <Box sx={{ height: 640 }}>
-                  <DataGrid
-                    rows={rows}
-                    columns={columns}
-                    loading={isFetchingList}
-                    disableRowSelectionOnClick
-                    paginationMode="server"
-                    rowCount={dispatches?.total || 0}
-                    paginationModel={paginationModel}
-                    onPaginationModelChange={setPaginationModel}
-                    pageSizeOptions={[10, 25, 50, 100]}
-                    onRowClick={(params) => {
-                      setSelectedDispatchId(params.row.id);
-                      setDetailOpen(true);
-                      loadDetail(params.row.id);
-                    }}
-                    sx={{
-                      border: 0,
-                      "& .MuiDataGrid-cell": { alignItems: "center" },
-                    }}
-                  />
-                </Box>
-              </Stack>
-            </CardContent>
-          </Card>
-        </Stack>
-      </Box>
-
-      <Dialog open={detailOpen} onClose={handleCloseDetail} fullWidth maxWidth="lg">
-        <DialogTitle sx={{ pb: 1 }}>
-          <Stack spacing={1}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <NotificationImportantIcon color="primary" />
-              <Typography variant="h6" fontWeight={800}>
-                Dispatch Detail
-              </Typography>
-              {detail ? <StatusChip status={detail.status} /> : null}
-            </Stack>
-            <Typography variant="body2" sx={{ opacity: 0.72 }}>
-              {detail?._id || selectedDispatchId || "-"}
-            </Typography>
-          </Stack>
-        </DialogTitle>
-        <DialogContent dividers>
-          {isFetchingDetail ? <LinearProgress sx={{ borderRadius: 999, mb: 2 }} /> : null}
+      <Dialog open={Boolean(selectedId)} onClose={() => setSelectedId("")} fullWidth maxWidth="md">
+        <DialogTitle>Chi tiết lượt gửi</DialogTitle>
+        <DialogContent className="ht">
           {detail ? (
-            <Stack spacing={2}>
-              <Alert
-                severity={
-                  detail.status === "failed"
-                    ? "error"
-                    : detail.status === "skipped"
-                    ? "warning"
-                    : "info"
-                }
-              >
-                {detail.eventName} from {detail.sourceKind} at {formatDateTime(detail.createdAt)}
-                {detail.status === "skipped" ? ` - ${getSkipReasonLabel(detail)}` : ""}
-              </Alert>
-
-              <Grid container spacing={2}>
-                <Grid item xs={12} md={4}>
-                  <KeyValueList title="Summary" rows={detailSummaryRows} />
-                </Grid>
-                <Grid item xs={12} md={4}>
-                  <KeyValueList
-                    title="Progress"
-                    rows={[
-                      {
-                        label: "Processed Tokens",
-                        value: `${formatNumber(
-                          detail?.progress?.processedTokens || 0
-                        )} / ${formatNumber(detail?.progress?.totalTokens || 0)}`,
-                      },
-                      {
-                        label: "Processed Batches",
-                        value: `${formatNumber(
-                          detail?.progress?.processedBatches || 0
-                        )} / ${formatNumber(detail?.progress?.totalBatches || 0)}`,
-                      },
-                      {
-                        label: "Last Progress",
-                        value: formatDateTime(detail?.lastProgressAt),
-                      },
-                    ]}
-                  />
-                </Grid>
-                <Grid item xs={12} md={4}>
-                  <KeyValueList
-                    title="Target"
-                    rows={[
-                      { label: "Scope", value: detail?.target?.scope || "-" },
-                      { label: "Topic Type", value: detail?.target?.topicType || "-" },
-                      { label: "Topic Id", value: detail?.target?.topicId || "-" },
-                      { label: "User Id", value: detail?.target?.userId || "-" },
-                      {
-                        label: "Audience Count",
-                        value: formatNumber(detail?.target?.audienceCount || 0),
-                      },
-                    ]}
-                  />
-                </Grid>
-              </Grid>
-
-              <Grid container spacing={2}>
-                <Grid item xs={12} md={4}>
-                  <JsonCard title="Payload" value={detail?.payload || {}} />
-                </Grid>
-                <Grid item xs={12} md={4}>
-                  <JsonCard title="Filters" value={detail?.target?.filters || {}} />
-                </Grid>
-                <Grid item xs={12} md={4}>
-                  <JsonCard title="Context" value={detail?.context || {}} />
-                </Grid>
-              </Grid>
-
-              <Divider />
-
-              <Grid container spacing={2}>
-                <Grid item xs={12} md={6}>
-                  <JsonCard title="Error Breakdown" value={detail?.summary?.errorBreakdown || {}} />
-                </Grid>
-                <Grid item xs={12} md={6}>
-                  <JsonCard title="Sample Failures" value={detail?.sampleFailures || []} />
-                </Grid>
-              </Grid>
-            </Stack>
+            <DetailBody d={detail} />
+          ) : detailQ.isError ? (
+            <LoadError
+              title="Chưa tải được chi tiết"
+              error={detailQ.error}
+              onRetry={() => loadDetail(selectedId, false)}
+              busy={detailQ.isFetching}
+            />
           ) : (
-            <Alert severity="info">Select a dispatch to inspect details.</Alert>
+            <Loading rows={4} />
           )}
         </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" color="inherit" onClick={() => setSelectedId("")}>
+            Đóng
+          </Button>
+        </DialogActions>
       </Dialog>
+      <Footer />
     </DashboardLayout>
   );
 }

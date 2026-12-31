@@ -532,7 +532,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Nhánh/Bảng đấu",
+    name: "Giai đoạn",
     key: "tournament-brackets",
     route: "/admin/tournaments/:id/brackets",
     component: <AdminBracketsPage />,

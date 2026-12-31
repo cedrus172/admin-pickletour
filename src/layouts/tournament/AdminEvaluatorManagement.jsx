@@ -1,68 +1,36 @@
-/*
-  Admin Evaluator Management (MUI) – v2 (no delete user)
-  -------------------------------------------------------
-  Cập nhật theo yêu cầu:
-  - Gỡ toàn bộ tính năng xoá user.
-  - Dialog "Thêm người chấm trình": chọn User bằng Autocomplete (search – useGetUsersQuery).
-  - Chọn TỈNH: Autocomplete multiple + checkbox + search (ở dialog Thêm và Sửa phạm vi).
-  - Toolbar filter tỉnh: Autocomplete để tránh label đè chữ.
-  - Giữ lại các API RTK đã wiring (trừ delete).
-*/
-
 /* eslint-disable react/prop-types */
-import { useEffect, useMemo, useState } from "react";
-import {
-  Grid,
-  Card,
-  IconButton,
-  Select,
-  MenuItem,
-  Tooltip,
-  CircularProgress,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  TextField,
-  Chip,
-  Stack,
-  Box,
-  Pagination,
-  Snackbar,
-  Alert,
-  InputLabel,
-  FormControl,
-  OutlinedInput,
-  useMediaQuery,
-  useTheme,
-  Autocomplete,
-  Checkbox,
-  ListItemText,
-} from "dreamspos/ui";
-import PersonAddAltIcon from "@mui/icons-material/PersonAddAlt";
-import EditIcon from "@mui/icons-material/Edit";
-import TuneIcon from "@mui/icons-material/Tune";
-import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
-import SearchIcon from "@mui/icons-material/Search";
+// Người chấm trình: ai được chấm điểm trình, ở những tỉnh nào, môn nào.
+import { useEffect, useState } from "react";
+import Icon from "@mui/material/Icon";
+import { toast } from "react-toastify";
 
-import MDBox from "components/MDBox";
-import MDTypography from "components/MDTypography";
+import { Alert, Autocomplete, Button, Pagination, Skeleton, TextField } from "dreamspos/ui";
+import {
+  Empty,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  confirmDialog,
+  fmtDate,
+  fmtNumber,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import DataTable from "examples/Tables/DataTable";
-
 import {
   useGetEvaluatorsQuery,
   useUpdateEvaluatorScopesMutation,
   usePromoteToEvaluatorMutation,
   useDemoteEvaluatorMutation,
   useUpdateUserInfoMutation,
-  useGetUsersQuery, // ⬅️ lấy list user cho Autocomplete
+  useGetUsersQuery,
 } from "slices/adminApiSlice";
+import { Choice, FormDialog, errorText, useSave } from "./liveParts";
 
-// Provinces (đồng nhất với hệ thống)
+// Tên tỉnh gửi đi phải trùng với tên đang lưu trong hồ sơ người dùng
 const PROVINCES = [
   "An Giang",
   "Bà Rịa-Vũng Tàu",
@@ -129,549 +97,449 @@ const PROVINCES = [
   "Yên Bái",
 ];
 
-const SPORTS = ["pickleball"]; // hiện tại
-const prettyDate = (d) => (d ? new Date(d).toLocaleDateString("vi-VN") : "—");
+const SPORTS = ["pickleball"];
+const SPORT_LABEL = { pickleball: "Pickleball" };
+const sportName = (s) => SPORT_LABEL[s] || s;
 
-function ChipsOverflow({ items = [], max = 3 }) {
-  if (!items?.length) return <MDTypography variant="button">—</MDTypography>;
-  const shown = items.slice(0, max);
-  const rest = items.length - shown.length;
+function useDebounced(value, delay) {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
+
+function ScopeFields({ provinces, sports, onChange }) {
   return (
-    <Stack direction="row" spacing={0.5} sx={{ flexWrap: "wrap" }}>
-      {shown.map((p) => (
-        <Chip key={p} size="small" label={p} />
-      ))}
-      {rest > 0 && <Chip size="small" label={`+${rest}`} />}
-    </Stack>
+    <>
+      <Autocomplete
+        multiple
+        disableCloseOnSelect
+        options={PROVINCES}
+        value={provinces}
+        onChange={(_e, v) => onChange({ provinces: v })}
+        noOptionsText="Không có tỉnh phù hợp"
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            size="small"
+            label="Tỉnh được chấm"
+            placeholder={provinces.length ? "" : "Nhập tên tỉnh"}
+          />
+        )}
+      />
+      <Autocomplete
+        multiple
+        disableCloseOnSelect
+        options={SPORTS}
+        value={sports}
+        onChange={(_e, v) => onChange({ sports: v })}
+        getOptionLabel={sportName}
+        noOptionsText="Không còn môn nào"
+        renderInput={(params) => <TextField {...params} size="small" label="Môn" />}
+      />
+    </>
+  );
+}
+
+function ScopeDialog({ user, onSave, onClose }) {
+  const [form, setForm] = useState({
+    provinces: user.gradingScopes?.provinces || [],
+    sports: user.gradingScopes?.sports || [],
+  });
+  const { busy, error, save } = useSave(onSave, onClose);
+  return (
+    <FormDialog
+      title={`Phạm vi chấm của ${user.name}`}
+      submitText="Lưu phạm vi"
+      onClose={onClose}
+      onSubmit={() => save(form)}
+      busy={busy}
+      error={error}
+    >
+      <ScopeFields
+        provinces={form.provinces}
+        sports={form.sports}
+        onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+      />
+    </FormDialog>
+  );
+}
+
+function InfoDialog({ user, onSave, onClose }) {
+  const [form, setForm] = useState({
+    name: user.name,
+    phone: user.phone,
+    email: user.email,
+    province: user.province,
+  });
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const { busy, error, save } = useSave(onSave, onClose);
+  return (
+    <FormDialog
+      title={`Sửa thông tin của ${user.name}`}
+      submitText="Lưu thông tin"
+      onClose={onClose}
+      onSubmit={() => save(form)}
+      busy={busy}
+      error={error}
+    >
+      <TextField
+        size="small"
+        fullWidth
+        label="Họ và tên"
+        value={form.name || ""}
+        onChange={(e) => set("name")(e.target.value)}
+      />
+      <TextField
+        size="small"
+        fullWidth
+        type="tel"
+        label="Số điện thoại"
+        value={form.phone || ""}
+        onChange={(e) => set("phone")(e.target.value)}
+      />
+      <TextField
+        size="small"
+        fullWidth
+        type="email"
+        label="Email"
+        value={form.email || ""}
+        onChange={(e) => set("email")(e.target.value)}
+      />
+      <Choice
+        label="Tỉnh nơi ở"
+        value={form.province || ""}
+        onChange={set("province")}
+        options={[
+          { value: "", label: "Chưa chọn" },
+          ...PROVINCES.map((p) => ({ value: p, label: p })),
+        ]}
+      />
+    </FormDialog>
+  );
+}
+
+function AddDialog({ onSave, onClose }) {
+  const [user, setUser] = useState(null);
+  const [text, setText] = useState("");
+  const [form, setForm] = useState({ provinces: [], sports: ["pickleball"] });
+  const keyword = useDebounced(text.trim(), 350);
+  const { data, isFetching, error: listError } = useGetUsersQuery({ page: 1, keyword, role: "" });
+  const { busy, error, setError, save } = useSave(onSave, onClose);
+  const submit = () => {
+    if (!user) return setError("Chưa chọn người dùng.");
+    if (!form.provinces.length) return setError("Chọn ít nhất một tỉnh được chấm.");
+    return save({ idOrEmail: user._id, ...form });
+  };
+  return (
+    <FormDialog
+      title="Thêm người chấm trình"
+      submitText="Thêm người chấm"
+      onClose={onClose}
+      onSubmit={submit}
+      busy={busy}
+      error={error || (listError ? errorText(listError, "Chưa tìm được người dùng.") : "")}
+    >
+      <Autocomplete
+        options={data?.users || []}
+        value={user}
+        onChange={(_e, v) => {
+          setError("");
+          setUser(v);
+        }}
+        onInputChange={(_e, v, reason) => setText(reason === "input" ? v : "")}
+        filterOptions={(x) => x}
+        loading={isFetching}
+        loadingText="Đang tìm"
+        noOptionsText="Không có người dùng phù hợp"
+        getOptionLabel={(u) => (u ? [u.name, u.nickname].filter(Boolean).join(" · ") : "")}
+        isOptionEqualToValue={(a, b) => a?._id === b?._id}
+        renderOption={(props, u) => (
+          <li {...props} key={u._id}>
+            <span>
+              <strong>{u.name}</strong>
+              <span className="al-opt">
+                {[u.nickname, u.email, u.phone].filter(Boolean).join(" · ")}
+              </span>
+            </span>
+          </li>
+        )}
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            size="small"
+            label="Người dùng"
+            placeholder="Tìm theo tên hoặc email"
+          />
+        )}
+      />
+      <ScopeFields
+        provinces={form.provinces}
+        sports={form.sports}
+        onChange={(patch) => {
+          setError("");
+          setForm((f) => ({ ...f, ...patch }));
+        }}
+      />
+    </FormDialog>
+  );
+}
+
+function Provinces({ items = [] }) {
+  if (!items.length) return <span className="kit-sub">Chưa chọn tỉnh nào</span>;
+  const rest = items.length - 3;
+  return (
+    <span title={items.join(", ")}>
+      {items.slice(0, 3).join(", ")}
+      {rest > 0 ? <span className="kit-sub"> và {rest} tỉnh khác</span> : null}
+    </span>
   );
 }
 
 export default function AdminEvaluatorManagement() {
-  const theme = useTheme();
-  const isSm = useMediaQuery(theme.breakpoints.down("sm"));
+  const [page, setPage] = useState(1);
+  const [text, setText] = useState("");
+  const keyword = useDebounced(text.trim(), 450);
+  const [province, setProvince] = useState("");
+  const [sport, setSport] = useState("");
+  const [dialog, setDialog] = useState(null); // { type: "add" | "scope" | "info", user }
 
-  // filters
-  const [page, setPage] = useState(0);
-  const [keyword, setKeyword] = useState("");
-  const [provinceFilter, setProvinceFilter] = useState("");
-  const [sportFilter, setSportFilter] = useState("");
-
-  const { data, isFetching, refetch } = useGetEvaluatorsQuery({
-    page: page + 1,
+  const { data, isLoading, isFetching, error, refetch } = useGetEvaluatorsQuery({
+    page,
     keyword,
-    province: provinceFilter || undefined,
-    sport: sportFilter || undefined,
+    province: province || undefined,
+    sport: sport || undefined,
   });
-
-  // mutations
   const [updateScopes] = useUpdateEvaluatorScopesMutation();
   const [promote] = usePromoteToEvaluatorMutation();
   const [demote] = useDemoteEvaluatorMutation();
   const [updateInfo] = useUpdateUserInfoMutation();
 
-  // dialogs
-  const [dlgScope, setDlgScope] = useState(null); // { _id, name, provinces, sports }
-  const [dlgEdit, setDlgEdit] = useState(null); // basic info
-  const [dlgAdd, setDlgAdd] = useState(false); // promote/create
-  const [dlgDemote, setDlgDemote] = useState(null); // user object
+  const users = data?.users || [];
+  const total = data?.total || 0;
+  const pages = data?.pageSize ? Math.ceil(total / data.pageSize) : 0;
+  const filtering = Boolean(text || province || sport);
+  const filter = (set) => (v) => {
+    set(v);
+    setPage(1);
+  };
+  const done = (text) => {
+    toast.success(text);
+    refetch();
+  };
 
-  // ADD dialog state
-  const [addSelectedUser, setAddSelectedUser] = useState(null); // object từ Autocomplete
-  const [addUserSearch, setAddUserSearch] = useState("");
-  const [addProvinces, setAddProvinces] = useState([]);
-  const [addSports, setAddSports] = useState(["pickleball"]);
-
-  // fetch users for Autocomplete (debounce theo addUserSearch)
-  const [kw, setKw] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setKw(addUserSearch.trim()), 350);
-    return () => clearTimeout(t);
-  }, [addUserSearch]);
-
-  const { data: userPickList, isFetching: fetchingUsers } = useGetUsersQuery(
-    { page: 1, keyword: kw, role: "" },
-    { skip: !dlgAdd } // chỉ gọi khi dialog Add mở
-  );
-
-  const userOptions = useMemo(() => userPickList?.users || [], [userPickList]);
-
-  // snackbar
-  const [snack, setSnack] = useState({ open: false, type: "success", msg: "" });
-  const showSnack = (type, msg) => setSnack({ open: true, type, msg });
-
-  // debounce main search (toolbar)
-  const [search, setSearch] = useState(keyword);
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setKeyword(search.trim());
-      setPage(0);
-    }, 450);
-    return () => clearTimeout(t);
-  }, [search]);
-
-  const handle = async (promise, successMsg) => {
+  const turnOff = async (u) => {
+    const ok = await confirmDialog({
+      title: `Tắt quyền chấm của ${u.name}?`,
+      text: "Người này trở về người dùng thường và không chấm trình được nữa. Có thể thêm lại sau.",
+      confirm: "Tắt quyền chấm",
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await promise;
-      showSnack("success", successMsg);
-      refetch();
-    } catch (err) {
-      showSnack("error", err?.data?.message || err?.error || "Đã xảy ra lỗi");
+      await demote({ id: u._id, body: { toRole: "user" } }).unwrap();
+      done("Đã tắt quyền chấm");
+    } catch (e) {
+      toast.error(errorText(e, "Chưa tắt được quyền chấm"));
     }
   };
 
-  const columns = useMemo(
-    () => [
-      { Header: "Tên", accessor: "name", align: "left" },
-      { Header: "Email", accessor: "email", align: "left" },
-      { Header: "Tỉnh được chấm", accessor: "provinces", align: "left", width: "24%" },
-      { Header: "Môn", accessor: "sports", align: "center" },
-      { Header: "Cập nhật", accessor: "updatedAt", align: "center" },
-      { Header: "Thao tác", accessor: "act", align: "center", width: "14%" },
-    ],
-    []
-  );
-
-  const rows = useMemo(
-    () =>
-      data?.users?.map((u) => ({
-        name: (
-          <Stack>
-            <MDTypography variant="button">{u.name}</MDTypography>
-            <MDTypography variant="caption" color="text.secondary">
-              {u.nickname || "—"}
-            </MDTypography>
-          </Stack>
-        ),
-        email: <MDTypography variant="button">{u.email}</MDTypography>,
-        provinces: <ChipsOverflow items={u.gradingScopes?.provinces || []} />,
-        sports: (
-          <Stack direction="row" spacing={0.5} justifyContent="center">
-            {(u.gradingScopes?.sports || []).map((s) => (
-              <Chip key={s} size="small" label={s} />
-            ))}
-          </Stack>
-        ),
-        updatedAt: <MDTypography variant="button">{prettyDate(u.updatedAt)}</MDTypography>,
-        act: (
-          <Stack direction="row" spacing={1} justifyContent="center">
-            <Tooltip title="Sửa phạm vi chấm">
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={() =>
-                  setDlgScope({
-                    _id: u._id,
-                    name: u.name,
-                    provinces: u.gradingScopes?.provinces || [],
-                    sports: u.gradingScopes?.sports || [],
-                  })
-                }
-              >
-                <TuneIcon fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-
-            <Tooltip title="Sửa thông tin">
-              <IconButton size="small" onClick={() => setDlgEdit({ ...u })}>
-                <EditIcon fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-
-            <Tooltip title="Tắt quyền chấm">
-              <IconButton size="small" onClick={() => setDlgDemote(u)}>
-                <ArrowDropDownIcon fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        ),
-      })) || [],
-    [data]
-  );
-
-  const totalPages = data ? Math.ceil(data.total / data.pageSize) : 0;
-
-  // Helpers cho Autocomplete province (checkbox render)
-  const renderProvinceOption = (props, option, { selected }) => (
-    <li {...props}>
-      <Checkbox style={{ marginRight: 8 }} checked={selected} />
-      <ListItemText primary={option} />
-    </li>
-  );
+  let body;
+  if (error) {
+    body = (
+      <div className="kit-card-body">
+        <Alert
+          severity="error"
+          action={
+            <Button size="small" onClick={refetch}>
+              Tải lại
+            </Button>
+          }
+        >
+          Chưa tải được danh sách người chấm trình. {errorText(error, "")}
+        </Alert>
+      </div>
+    );
+  } else if (isLoading) {
+    body = (
+      <div className="kit-card-body" aria-busy="true">
+        <Skeleton height={48} />
+        <Skeleton height={48} />
+        <Skeleton height={48} />
+      </div>
+    );
+  } else if (!users.length) {
+    body = filtering ? (
+      <Empty
+        icon="search_off"
+        title="Không có người chấm phù hợp"
+        text="Thử từ khoá hoặc bộ lọc khác."
+      />
+    ) : (
+      <Empty
+        icon="how_to_reg"
+        title="Chưa có người chấm trình"
+        text="Bấm Thêm người chấm, chọn một tài khoản và các tỉnh người đó được chấm."
+      />
+    );
+  } else {
+    body = (
+      <table className="kit-table" aria-busy={isFetching}>
+        <thead>
+          <tr>
+            <th>Người chấm</th>
+            <th>Tỉnh được chấm</th>
+            <th>Môn</th>
+            <th>Cập nhật</th>
+            <th aria-label="Thao tác" />
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <tr key={u._id}>
+              <td style={{ minWidth: 200 }}>
+                <strong>{u.name || u.nickname || "Chưa có tên"}</strong>
+                <div className="kit-sub">
+                  {[u.nickname, u.email].filter(Boolean).join(" · ") || "Chưa có email"}
+                </div>
+              </td>
+              <td style={{ minWidth: 180 }}>
+                <Provinces items={u.gradingScopes?.provinces} />
+              </td>
+              <td>{(u.gradingScopes?.sports || []).map(sportName).join(", ") || "Chưa chọn"}</td>
+              <td className="kit-num">{fmtDate(u.updatedAt)}</td>
+              <td className="kit-end">
+                <div className="kit-row" style={{ flexWrap: "nowrap", justifyContent: "flex-end" }}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => setDialog({ type: "scope", user: u })}
+                  >
+                    Sửa phạm vi
+                  </Button>
+                  <MoreMenu
+                    items={[
+                      {
+                        label: "Sửa thông tin",
+                        icon: "edit",
+                        onClick: () => setDialog({ type: "info", user: u }),
+                      },
+                      "-",
+                      {
+                        label: "Tắt quyền chấm",
+                        icon: "person_off",
+                        danger: true,
+                        onClick: () => turnOff(u),
+                      },
+                    ]}
+                  />
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-
-      {/* Toolbar */}
-      <MDBox px={3} pt={4} pb={1.5}>
-        <Grid container spacing={2} alignItems="center">
-          <Grid item xs={12} sm="auto">
-            <TextField
-              size="small"
-              label="Tìm tên / email"
-              placeholder="Nhập từ khóa..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              InputProps={{ startAdornment: <SearchIcon fontSize="small" sx={{ mr: 1 }} /> }}
-              sx={{ width: { xs: "100%", sm: 320 } }}
-            />
-          </Grid>
-
-          <Grid item xs={12} sm="auto" sx={{ minWidth: 260 }}>
-            <Autocomplete
-              options={["", ...PROVINCES]}
-              value={provinceFilter}
-              onChange={(_, v) => {
-                setProvinceFilter(v || "");
-                setPage(0);
-              }}
-              getOptionLabel={(opt) => (opt ? opt : "Tất cả")}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label="Lọc theo tỉnh"
-                  placeholder="Gõ để tìm tỉnh"
-                  size="small"
-                />
-              )}
-              clearOnEscape
-            />
-          </Grid>
-
-          <Grid item xs={12} sm="auto">
-            <FormControl size="small" sx={{ minWidth: 180 }}>
-              <InputLabel id="sport-filter">Môn</InputLabel>
-              <Select
-                labelId="sport-filter"
-                label="Môn"
-                value={sportFilter}
-                onChange={(e) => {
-                  setSportFilter(e.target.value);
-                  setPage(0);
-                }}
-                displayEmpty
-              >
-                <MenuItem value="">
-                  <em>Tất cả</em>
-                </MenuItem>
-                {SPORTS.map((s) => (
-                  <MenuItem key={s} value={s}>
-                    {s}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </Grid>
-
-          <Grid item xs />
-          <Grid item xs={12} sm="auto">
-            <Button
-              variant="contained"
-              startIcon={<PersonAddAltIcon />}
-              onClick={() => setDlgAdd(true)}
-            >
-              Thêm người chấm trình
-            </Button>
-          </Grid>
-        </Grid>
-      </MDBox>
-
-      {/* Table */}
-      <MDBox pt={2} pb={3} px={3}>
-        <Grid container spacing={6}>
-          <Grid item xs={12}>
-            <Card>
-              {isFetching ? (
-                <MDBox py={6} textAlign="center">
-                  <CircularProgress />
-                </MDBox>
-              ) : (
-                <>
-                  <DataTable
-                    table={{ columns, rows }}
-                    isSorted={false}
-                    entriesPerPage={false}
-                    showTotalEntries={false}
-                    noEndBorder
-                    canSearch={false}
-                  />
-                  <MDBox py={2} display="flex" justifyContent="center">
-                    <Pagination
-                      page={page + 1}
-                      count={totalPages}
-                      color="primary"
-                      onChange={(_, v) => setPage(v - 1)}
-                    />
-                  </MDBox>
-                </>
-              )}
-            </Card>
-          </Grid>
-        </Grid>
-      </MDBox>
-
-      <Footer />
-
-      {/* Snackbar */}
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={3000}
-        onClose={() => setSnack((s) => ({ ...s, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert severity={snack.type} variant="filled">
-          {snack.msg}
-        </Alert>
-      </Snackbar>
-
-      {/* Dialog: Edit scopes (provinces bằng Autocomplete multiple + checkbox) */}
-      <Dialog open={!!dlgScope} onClose={() => setDlgScope(null)} maxWidth="sm" fullWidth>
-        {dlgScope && (
-          <>
-            <DialogTitle>Phạm vi chấm – {dlgScope.name}</DialogTitle>
-            <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <Autocomplete
-                multiple
-                options={PROVINCES}
-                value={dlgScope.provinces}
-                onChange={(_, val) => setDlgScope((s) => ({ ...s, provinces: val }))}
-                disableCloseOnSelect
-                renderOption={renderProvinceOption}
-                renderInput={(params) => (
-                  <TextField {...params} label="Tỉnh được chấm" placeholder="Chọn tỉnh" />
-                )}
-              />
-
-              <FormControl fullWidth>
-                <InputLabel id="sports-label">Môn</InputLabel>
-                <Select
-                  labelId="sports-label"
-                  label="Môn"
-                  multiple
-                  value={dlgScope.sports}
-                  onChange={(e) => setDlgScope((s) => ({ ...s, sports: e.target.value }))}
-                  input={<OutlinedInput label="Môn" />}
-                  renderValue={(selected) => (
-                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                      {selected.map((v) => (
-                        <Chip key={v} label={v} size="small" />
-                      ))}
-                    </Box>
-                  )}
-                >
-                  {SPORTS.map((s) => (
-                    <MenuItem key={s} value={s}>
-                      {s}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setDlgScope(null)}>Huỷ</Button>
-              <Button
-                variant="contained"
-                onClick={() =>
-                  handle(
-                    updateScopes({
-                      id: dlgScope._id,
-                      body: { provinces: dlgScope.provinces, sports: dlgScope.sports },
-                    }).unwrap(),
-                    "Đã cập nhật phạm vi chấm"
-                  ).then(() => setDlgScope(null))
-                }
-              >
-                Lưu
-              </Button>
-            </DialogActions>
-          </>
-        )}
-      </Dialog>
-
-      {/* Dialog: Add evaluator – chọn User bằng Autocomplete, tỉnh bằng Autocomplete multiple */}
-      <Dialog open={dlgAdd} onClose={() => setDlgAdd(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Thêm người chấm trình</DialogTitle>
-        <DialogContent dividers sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <Autocomplete
-            options={userOptions}
-            value={addSelectedUser}
-            onChange={(_, val) => setAddSelectedUser(val)}
-            onInputChange={(_, v) => setAddUserSearch(v)}
-            loading={fetchingUsers}
-            getOptionLabel={(u) =>
-              u ? `${u.name} (${u.email})${u.nickname ? ` • ${u.nickname}` : ""}` : ""
-            }
-            isOptionEqualToValue={(opt, val) => opt?._id === val?._id}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label="Chọn người dùng"
-                placeholder="Gõ tên hoặc email để tìm"
-                InputProps={{
-                  ...params.InputProps,
-                }}
-              />
-            )}
-          />
-
-          <Autocomplete
-            multiple
-            options={PROVINCES}
-            value={addProvinces}
-            onChange={(_, val) => setAddProvinces(val)}
-            disableCloseOnSelect
-            renderOption={renderProvinceOption}
-            renderInput={(params) => (
-              <TextField {...params} label="Tỉnh được chấm" placeholder="Chọn tỉnh" />
-            )}
-          />
-
-          <FormControl fullWidth>
-            <InputLabel id="add-sports">Môn</InputLabel>
-            <Select
-              labelId="add-sports"
-              label="Môn"
-              multiple
-              value={addSports}
-              onChange={(e) => setAddSports(e.target.value)}
-              input={<OutlinedInput label="Môn" />}
-              renderValue={(selected) => (
-                <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                  {selected.map((v) => (
-                    <Chip key={v} label={v} size="small" />
-                  ))}
-                </Box>
-              )}
-            >
-              {SPORTS.map((s) => (
-                <MenuItem key={s} value={s}>
-                  {s}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDlgAdd(false)}>Huỷ</Button>
+      <PageTop
+        desc="Những người được chấm điểm trình cho vận động viên, theo từng tỉnh và từng môn."
+        actions={
           <Button
             variant="contained"
-            startIcon={<PersonAddAltIcon />}
-            onClick={() =>
-              handle(
-                promote({
-                  idOrEmail: addSelectedUser?._id, // FE truyền _id
-                  provinces: addProvinces,
-                  sports: addSports,
-                }).unwrap(),
-                "Đã thêm người chấm trình"
-              ).then(() => {
-                setDlgAdd(false);
-                setAddSelectedUser(null);
-                setAddUserSearch("");
-                setAddProvinces([]);
-                setAddSports(["pickleball"]);
-              })
-            }
-            disabled={!addSelectedUser || addProvinces.length === 0}
+            startIcon={<Icon>person_add</Icon>}
+            onClick={() => setDialog({ type: "add" })}
           >
-            Thêm
+            Thêm người chấm
           </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Dialog: Edit basic info */}
-      <Dialog open={!!dlgEdit} onClose={() => setDlgEdit(null)} maxWidth="sm" fullWidth>
-        {dlgEdit && (
-          <>
-            <DialogTitle>Sửa thông tin – {dlgEdit.name}</DialogTitle>
-            <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: 2 }}>
-              <TextField
-                label="Tên"
-                value={dlgEdit.name}
-                onChange={(e) => setDlgEdit({ ...dlgEdit, name: e.target.value })}
-              />
-              <TextField
-                label="Phone"
-                value={dlgEdit.phone || ""}
-                onChange={(e) => setDlgEdit({ ...dlgEdit, phone: e.target.value })}
-              />
-              <TextField
-                label="Email"
-                value={dlgEdit.email}
-                onChange={(e) => setDlgEdit({ ...dlgEdit, email: e.target.value })}
-              />
-              <FormControl fullWidth size="small" sx={{ ".MuiInputBase-root": { height: 40 } }}>
-                <InputLabel id="prov-lbl">Tỉnh / Thành (nơi ở)</InputLabel>
-                <Select
-                  labelId="prov-lbl"
-                  label="Tỉnh / Thành (nơi ở)"
-                  value={dlgEdit.province || ""}
-                  onChange={(e) => setDlgEdit({ ...dlgEdit, province: e.target.value })}
-                >
-                  <MenuItem value="">
-                    <em>-- Chọn --</em>
-                  </MenuItem>
-                  {PROVINCES.map((p) => (
-                    <MenuItem key={p} value={p}>
-                      {p}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setDlgEdit(null)}>Huỷ</Button>
-              <Button
-                variant="contained"
-                onClick={() =>
-                  handle(
-                    updateInfo({
-                      id: dlgEdit._id,
-                      body: {
-                        name: dlgEdit.name,
-                        phone: dlgEdit.phone,
-                        email: dlgEdit.email,
-                        province: dlgEdit.province,
-                      },
-                    }).unwrap(),
-                    "Đã cập nhật người dùng"
-                  ).then(() => setDlgEdit(null))
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar
+          onClear={
+            filtering
+              ? () => {
+                  setText("");
+                  setProvince("");
+                  setSport("");
+                  setPage(1);
                 }
-              >
-                Lưu
-              </Button>
-            </DialogActions>
-          </>
-        )}
-      </Dialog>
+              : undefined
+          }
+        >
+          <SearchBox
+            value={text}
+            onChange={filter(setText)}
+            placeholder="Tìm theo tên hoặc email"
+          />
+          <Pick
+            label="Tỉnh"
+            value={province}
+            onChange={filter(setProvince)}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...PROVINCES.map((p) => ({ value: p, label: p })),
+            ]}
+          />
+          <Pick
+            label="Môn"
+            value={sport}
+            onChange={filter(setSport)}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...SPORTS.map((s) => ({ value: s, label: sportName(s) })),
+            ]}
+          />
+        </FilterBar>
+        <Section flush title={total ? `${fmtNumber(total)} người chấm trình` : "Người chấm trình"}>
+          {body}
+          {pages > 1 ? (
+            <div className="kit-pager">
+              <span>
+                Trang {page} trên {pages}
+              </span>
+              <Pagination page={page} count={pages} onChange={(_e, v) => setPage(v)} />
+            </div>
+          ) : null}
+        </Section>
+      </div>
+      <Footer />
 
-      {/* Dialog: Demote */}
-      <Dialog open={!!dlgDemote} onClose={() => setDlgDemote(null)}>
-        {dlgDemote && (
-          <>
-            <DialogTitle>Tắt quyền chấm của {dlgDemote.name}</DialogTitle>
-            <DialogContent>
-              Sau khi tắt, người này sẽ không thể chấm trình cho đến khi được bật lại. Bạn có chắc
-              chắn?
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setDlgDemote(null)}>Huỷ</Button>
-              <Button
-                color="warning"
-                variant="contained"
-                onClick={() =>
-                  handle(
-                    demote({ id: dlgDemote._id, body: { toRole: "user" } }).unwrap(),
-                    "Đã tắt quyền chấm"
-                  ).then(() => setDlgDemote(null))
-                }
-              >
-                Hạ cấp
-              </Button>
-            </DialogActions>
-          </>
-        )}
-      </Dialog>
+      {dialog?.type === "add" ? (
+        <AddDialog
+          onClose={() => setDialog(null)}
+          onSave={async (b) => {
+            await promote(b).unwrap();
+            done("Đã thêm người chấm trình");
+          }}
+        />
+      ) : null}
+      {dialog?.type === "scope" ? (
+        <ScopeDialog
+          user={dialog.user}
+          onClose={() => setDialog(null)}
+          onSave={async (b) => {
+            await updateScopes({ id: dialog.user._id, body: b }).unwrap();
+            done("Đã lưu phạm vi chấm");
+          }}
+        />
+      ) : null}
+      {dialog?.type === "info" ? (
+        <InfoDialog
+          user={dialog.user}
+          onClose={() => setDialog(null)}
+          onSave={async (b) => {
+            await updateInfo({ id: dialog.user._id, body: b }).unwrap();
+            done("Đã lưu thông tin");
+          }}
+        />
+      ) : null}
     </DashboardLayout>
   );
 }

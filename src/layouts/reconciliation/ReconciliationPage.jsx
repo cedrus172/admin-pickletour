@@ -1,108 +1,182 @@
-/* eslint-disable react/prop-types */
-// layouts/reconciliation/ReconciliationPage.jsx — Đối soát hoa hồng nền tảng
+// src/layouts/reconciliation/ReconciliationPage.jsx — Đối soát hoa hồng: thu bao nhiêu, giữ bao nhiêu, trả chủ sân bao nhiêu
 import { useState } from "react";
+import Icon from "@mui/material/Icon";
 import {
-  Box, Card, Grid, TextField, Typography, Table, TableBody, TableCell, TableHead, TableRow,
-  Chip, LinearProgress, Alert, Stack, IconButton, Tooltip,
+  Button,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
 } from "dreamspos/ui";
-import EditIcon from "@mui/icons-material/Edit";
-
+import { toast } from "react-toastify";
+import { Empty, FilterBar, PageTop, Section, Stats, fmtMoney, promptDialog } from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
+import {
+  useGetReconciliationQuery,
+  useSetVenueCommissionMutation,
+} from "slices/reconciliationApiSlice";
+import { DatePick, LoadError, LoadRows, addDays, errorText, todayStr } from "../noidung/parts";
 
-import { useGetReconciliationQuery, useSetVenueCommissionMutation } from "slices/reconciliationApiSlice";
-
-const fmtVND = (n) => `${(Number(n) || 0).toLocaleString("vi-VN")}đ`;
-const todayStr = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-const addDays = (s, n) => { const [y, m, d] = s.split("-").map(Number); const dt = new Date(Date.UTC(y, m - 1, d) + n * 86400000); return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`; };
+const checkPercent = (text) => {
+  const n = Number(String(text).replace(",", "."));
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? "" : "Nhập số từ 0 đến 100";
+};
 
 export default function ReconciliationPage() {
-  const [to, setTo] = useState(todayStr());
-  const [from, setFrom] = useState(addDays(todayStr(), -29));
-  const { data, isFetching } = useGetReconciliationQuery({ from, to });
+  const today = todayStr();
+  const [from, setFrom] = useState(addDays(today, -29));
+  const [to, setTo] = useState(today);
+  const { data, isFetching, error, refetch } = useGetReconciliationQuery({ from, to });
   const [setCommission] = useSetVenueCommissionMutation();
 
   const rows = data?.rows || [];
-  const totals = data?.totals || { gross: 0, commission: 0, net: 0 };
+  const totals = data?.totals || {};
+  const isDefault = from === addDays(today, -29) && to === today;
 
   const editCommission = async (r) => {
-    // eslint-disable-next-line no-alert
-    const v = window.prompt(`Hoa hồng (%) cho ${r.venueName}:`, String(r.commissionPercent || 0));
-    if (v === null) return;
-    const pct = Math.max(0, Math.min(100, Number(v) || 0));
-    try { await setCommission({ id: r.venueId, commissionPercent: pct }).unwrap(); } catch (e) { alert(e?.data?.message || "Lỗi"); }
+    const value = await promptDialog({
+      title: "Đổi tỉ lệ hoa hồng",
+      text: `Phần PickleTour giữ lại trên doanh thu của ${r.venueName}.`,
+      label: "Hoa hồng (%)",
+      value: String(r.commissionPercent || 0),
+      required: true,
+      validate: checkPercent,
+      confirm: "Lưu tỉ lệ",
+    });
+    if (value === null) return;
+    const commissionPercent = Math.max(
+      0,
+      Math.min(100, Number(String(value).replace(",", ".")) || 0)
+    );
+    try {
+      await setCommission({ id: r.venueId, commissionPercent }).unwrap();
+      toast.success(`Đã đổi hoa hồng của ${r.venueName} thành ${commissionPercent}%`);
+    } catch (e) {
+      toast.error(errorText(e, "Chưa đổi được tỉ lệ hoa hồng"));
+    }
   };
 
+  let body;
+  if (error && !data) body = <LoadError what="bảng đối soát" error={error} onRetry={refetch} />;
+  else if (!data) body = <LoadRows />;
+  else if (!rows.length) {
+    body = (
+      <Empty
+        icon="receipt_long"
+        title="Không có khoản thu nào trong những ngày này"
+        text="Chọn khoảng ngày rộng hơn để xem thêm."
+      />
+    );
+  } else {
+    body = (
+      <div className="ct-scroll">
+        <Table size="small" className="ct-table" aria-busy={isFetching}>
+          <TableHead>
+            <TableRow>
+              <TableCell>Cụm sân</TableCell>
+              <TableCell align="right">Tiền sân</TableCell>
+              <TableCell align="right">Bán hàng</TableCell>
+              <TableCell align="right">Tổng thu</TableCell>
+              <TableCell align="right">Hoa hồng</TableCell>
+              <TableCell align="right">Trả chủ sân</TableCell>
+              <TableCell>Tài khoản nhận</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((r) => {
+              const owner = r.owner?.name || r.owner?.nickname;
+              return (
+                <TableRow key={r.venueId}>
+                  <TableCell>
+                    <div className="ct-strong ct-name">{r.venueName}</div>
+                    <div className="kit-sub">{[owner, r.province].filter(Boolean).join(", ")}</div>
+                  </TableCell>
+                  <TableCell align="right">{fmtMoney(r.bookingsPaid)}</TableCell>
+                  <TableCell align="right">{fmtMoney(r.salesRevenue)}</TableCell>
+                  <TableCell align="right">{fmtMoney(r.grossRevenue)}</TableCell>
+                  <TableCell align="right" className="ct-nowrap">
+                    <div>{fmtMoney(r.commission)}</div>
+                    <button
+                      type="button"
+                      className="kit-link"
+                      title="Đổi tỉ lệ hoa hồng"
+                      onClick={() => editCommission(r)}
+                    >
+                      {r.commissionPercent || 0}% <Icon className="ct-pen">edit</Icon>
+                    </button>
+                  </TableCell>
+                  <TableCell align="right" className="ct-strong">
+                    {fmtMoney(r.netPayout)}
+                  </TableCell>
+                  <TableCell>
+                    {r.bank?.bankAccountNumber ? (
+                      <>
+                        <div>
+                          {[r.bank.bankShortName, r.bank.bankAccountNumber]
+                            .filter(Boolean)
+                            .join(" ")}
+                        </div>
+                        <div className="kit-sub">{r.bank.bankAccountName}</div>
+                      </>
+                    ) : (
+                      <span className="kit-sub">Chủ sân chưa khai báo</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
+    );
+  }
+
+  const money = (v) => (data ? fmtMoney(v) : undefined);
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Card sx={{ p: 2.5 }}>
-          <Typography variant="h5" fontWeight={800} gutterBottom>Đối soát hoa hồng</Typography>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            Doanh thu đã thu (tiền sân + bán hàng), hoa hồng nền tảng và số tiền phải trả cho từng chủ sân.
-          </Typography>
-
-          <Grid container spacing={1.5} sx={{ mb: 2 }}>
-            <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="date" label="Từ" InputLabelProps={{ shrink: true }} value={from} onChange={(e) => setFrom(e.target.value)} /></Grid>
-            <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="date" label="Đến" InputLabelProps={{ shrink: true }} value={to} onChange={(e) => setTo(e.target.value)} /></Grid>
-            <Grid item xs={12} sm={6}>
-              <Stack direction="row" spacing={2} justifyContent={{ sm: "flex-end" }} alignItems="center" height="100%">
-                <Box textAlign="right"><Typography variant="caption" color="text.secondary">Tổng thu</Typography><Typography fontWeight={800}>{fmtVND(totals.gross)}</Typography></Box>
-                <Box textAlign="right"><Typography variant="caption" color="text.secondary">Hoa hồng</Typography><Typography fontWeight={800} color="warning.main">{fmtVND(totals.commission)}</Typography></Box>
-                <Box textAlign="right"><Typography variant="caption" color="text.secondary">Trả chủ sân</Typography><Typography fontWeight={800} color="success.main">{fmtVND(totals.net)}</Typography></Box>
-              </Stack>
-            </Grid>
-          </Grid>
-
-          {isFetching && <LinearProgress sx={{ mb: 1 }} />}
-          {rows.length === 0 ? (
-            <Alert severity="info">Không có dữ liệu trong khoảng thời gian này.</Alert>
-          ) : (
-            <Box sx={{ overflowX: "auto" }}>
-              <Table size="small">
-                <TableHead sx={{ display: "table-header-group" }}>
-                  <TableRow>
-                    <TableCell>Cụm sân</TableCell>
-                    <TableCell align="right">Tiền sân</TableCell>
-                    <TableCell align="right">Bán hàng</TableCell>
-                    <TableCell align="right">Tổng thu</TableCell>
-                    <TableCell align="center">HH %</TableCell>
-                    <TableCell align="right">Hoa hồng</TableCell>
-                    <TableCell align="right">Trả chủ sân</TableCell>
-                    <TableCell>Tài khoản nhận</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rows.map((r) => (
-                    <TableRow key={r.venueId}>
-                      <TableCell>
-                        <Typography variant="body2" fontWeight={600}>{r.venueName}</Typography>
-                        <Typography variant="caption" color="text.secondary">{r.owner?.name || r.owner?.nickname || ""}{r.province ? ` · ${r.province}` : ""}</Typography>
-                      </TableCell>
-                      <TableCell align="right">{fmtVND(r.bookingsPaid)}</TableCell>
-                      <TableCell align="right">{fmtVND(r.salesRevenue)}</TableCell>
-                      <TableCell align="right"><b>{fmtVND(r.grossRevenue)}</b></TableCell>
-                      <TableCell align="center">
-                        <Chip size="small" label={`${r.commissionPercent}%`} />
-                        <Tooltip title="Đổi %"><IconButton size="small" onClick={() => editCommission(r)}><EditIcon fontSize="inherit" /></IconButton></Tooltip>
-                      </TableCell>
-                      <TableCell align="right" style={{ color: "#ed6c02" }}>{fmtVND(r.commission)}</TableCell>
-                      <TableCell align="right" style={{ color: "#2e7d32", fontWeight: 700 }}>{fmtVND(r.netPayout)}</TableCell>
-                      <TableCell>
-                        <Typography variant="caption">{r.bank?.bankShortName} {r.bank?.bankAccountNumber}</Typography>
-                        {r.bank?.bankAccountName ? <Typography variant="caption" display="block" color="text.secondary">{r.bank.bankAccountName}</Typography> : null}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-          )}
-        </Card>
-      </MDBox>
+      <PageTop
+        desc="Tiền đã thu của từng cụm sân, phần hoa hồng PickleTour giữ lại và số phải trả chủ sân."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            disabled={isFetching}
+            onClick={refetch}
+          >
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar
+          onClear={
+            isDefault
+              ? undefined
+              : () => {
+                  setFrom(addDays(today, -29));
+                  setTo(today);
+                }
+          }
+        >
+          <DatePick label="Từ" value={from} max={to} onChange={(v) => v && setFrom(v)} />
+          <DatePick label="Đến" value={to} min={from} onChange={(v) => v && setTo(v)} />
+        </FilterBar>
+        <Stats
+          items={[
+            { label: "Tổng thu", value: money(totals.gross), note: "tiền sân và bán hàng" },
+            { label: "Hoa hồng PickleTour", value: money(totals.commission) },
+            { label: "Phải trả chủ sân", value: money(totals.net) },
+          ]}
+        />
+        <Section flush className="ct-flat">
+          {body}
+        </Section>
+      </div>
       <Footer />
     </DashboardLayout>
   );

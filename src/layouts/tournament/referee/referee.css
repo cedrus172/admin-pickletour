@@ -1,0 +1,437 @@
+/* Trang trọng tài: danh sách trận và bàn chấm điểm. Tiền tố rf- */
+.rf-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.rf-teams {
+  display: block;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--dp-text);
+  overflow-wrap: anywhere;
+}
+.rf-teams i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--dp-sub);
+  margin: 0 6px;
+}
+.rf-teams .rf-wait {
+  font-weight: 500;
+  color: var(--dp-sub);
+}
+.rf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-bottom: 4px;
+}
+.rf-code {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--dp-text);
+}
+.rf-note {
+  display: block;
+  color: var(--dp-sub);
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .rf-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Bàn chấm điểm ── */
+.rf-desk {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 340px minmax(0, 1fr);
+  align-items: start;
+}
+.rf-desk > * {
+  min-width: 0;
+}
+.rf-side .kit-card-head {
+  padding: 14px 16px 0;
+}
+.rf-side .kit-card-body {
+  padding: 12px 16px 16px;
+}
+.rf-side .kit-stack {
+  gap: 10px;
+}
+.rf-side .kit-search {
+  max-width: none;
+  flex: 1 1 100%;
+}
+.rf-tour {
+  border-top: 1px solid var(--dp-line);
+}
+.rf-tour > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--dp-text);
+  cursor: pointer;
+}
+.rf-tour > button:hover {
+  background: var(--dp-hover);
+}
+.rf-tour > button strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.rf-tour > button .MuiIcon-root {
+  color: var(--dp-sub);
+  transition: transform 0.15s;
+}
+.rf-tour > button[aria-expanded="true"] .MuiIcon-root {
+  transform: rotate(180deg);
+}
+.rf-tour-body {
+  padding: 0 16px 12px;
+}
+.rf-picks {
+  display: grid;
+  gap: 6px;
+  max-height: 420px;
+  overflow-y: auto;
+  margin: 10px 0 0;
+  padding: 2px;
+}
+.rf-pickone {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--dp-line);
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  color: var(--dp-text);
+  cursor: pointer;
+}
+.rf-pickone:hover {
+  border-color: var(--dp-primary);
+}
+.rf-pickone[aria-pressed="true"] {
+  border-color: var(--dp-primary);
+  box-shadow: inset 0 0 0 1px var(--dp-primary);
+  background: var(--dp-hover);
+}
+.rf-pickone .rf-teams {
+  display: block;
+  font-size: 14px;
+}
+:is(.rf-pickone, .rf-tour > button, .rf-plus, .rf-minus):focus-visible {
+  outline: 2px solid var(--dp-primary);
+  outline-offset: 1px;
+}
+
+.rf-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--dp-muted-bg);
+  color: var(--dp-text);
+  font-weight: 600;
+}
+.rf-next[data-tone] {
+  background: color-mix(in srgb, var(--kt) 12%, transparent);
+}
+.rf-next p {
+  margin: 0;
+  flex: 1 1 220px;
+}
+.rf-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+  margin-top: 16px;
+}
+.rf-team {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 14px;
+  border: 2px solid var(--dp-line);
+  border-radius: 12px;
+  text-align: center;
+  transition: border-color 0.2s, background-color 0.3s;
+}
+.rf-team[data-serve] {
+  border-color: var(--dp-primary);
+}
+.rf-team[data-flash] {
+  background: color-mix(in srgb, var(--dp-primary) 18%, transparent);
+}
+.rf-team h6 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 700;
+  color: var(--dp-text);
+  overflow-wrap: anywhere;
+}
+.rf-serve {
+  min-height: 28px;
+  margin-top: 6px;
+}
+.rf-score {
+  font-size: clamp(76px, 9vw, 132px);
+  line-height: 1.1;
+  font-weight: 800;
+  color: var(--dp-text);
+  font-variant-numeric: tabular-nums;
+  margin: auto 0 0;
+}
+.rf-plus,
+.rf-minus {
+  width: 100%;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rf-plus {
+  min-height: 76px;
+  margin-top: 8px;
+  border: 0;
+  font-size: 22px;
+  background: var(--dp-primary);
+  color: #1b2850;
+}
+.rf-plus:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.rf-plus:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.rf-minus {
+  min-height: 48px;
+  margin-top: 8px;
+  border: 1px solid var(--dp-field-line);
+  background: none;
+  color: var(--dp-text);
+  font-size: 15px;
+}
+.rf-minus:hover:not(:disabled) {
+  border-color: var(--dp-primary);
+}
+:is(.rf-plus, .rf-minus):disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.rf-plus:disabled {
+  background: var(--dp-muted-bg);
+  color: var(--dp-text);
+}
+.rf-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  color: var(--dp-sub);
+  font-size: 13px;
+}
+.rf-mid strong {
+  font-size: 18px;
+  color: var(--dp-text);
+}
+.rf-call {
+  font-size: 26px !important;
+  font-variant-numeric: tabular-nums;
+}
+.rf-games {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.rf-games li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--dp-line);
+  border-radius: 8px;
+  color: var(--dp-sub);
+  font-size: 13px;
+}
+.rf-games b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dp-text);
+  font-variant-numeric: tabular-nums;
+}
+.rf-games b[data-win] {
+  font-weight: 800;
+  color: var(--kit-good);
+}
+.rf-games li[data-now] {
+  border-color: var(--dp-primary);
+}
+.rf-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--dp-line);
+}
+.rf-line:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.rf-line > div:first-child {
+  flex: 1 1 200px;
+}
+.rf-line strong {
+  display: block;
+  font-weight: 600;
+  color: var(--dp-text);
+}
+.rf-line + .kit-switch {
+  border-top: 1px solid var(--dp-line);
+}
+.rf-busy {
+  height: 2px;
+  background: var(--dp-primary);
+  opacity: 0;
+  transition: opacity 0.2s 0.3s;
+  border-radius: 2px;
+}
+.rf-busy[data-on] {
+  opacity: 0.8;
+}
+.rf-keys {
+  display: grid;
+  gap: 6px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  margin: 0;
+  padding: 0;
+  color: var(--dp-sub);
+}
+.rf-keys kbd {
+  display: inline-block;
+  min-width: 26px;
+  padding: 1px 7px;
+  margin-right: 6px;
+  text-align: center;
+  border: 1px solid var(--dp-field-line);
+  border-radius: 5px;
+  background: var(--dp-muted-bg);
+  color: var(--dp-text);
+  font: inherit;
+  font-weight: 700;
+}
+
+.rf-toss {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rf-toss > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 96px;
+  border: 2px solid var(--dp-line);
+  border-radius: 10px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--kt);
+  transition: background-color 0.15s;
+}
+.rf-toss > div[data-on] {
+  border-color: var(--kt);
+  background: color-mix(in srgb, var(--kt) 16%, transparent);
+}
+
+@media (max-width: 1240px) {
+  .rf-desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rf-desk[data-picked] .rf-side {
+    order: 2;
+  }
+}
+@media (max-width: 760px) {
+  .rf-board {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+  }
+  .rf-mid {
+    grid-column: 1 / -1;
+    order: -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  .rf-team {
+    padding: 12px 10px;
+  }
+  .rf-team h6 {
+    font-size: 15px;
+  }
+  .rf-serve .kit-tag {
+    white-space: normal;
+    line-height: 18px;
+    padding: 2px 8px;
+  }
+  .rf-score {
+    font-size: 84px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rf-team,
+  .rf-busy,
+  .rf-tour > button .MuiIcon-root {
+    transition: none;
+  }
+}
+
+/* ── Chi tiết trận trong hộp thoại ── */
+.rf-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin: 14px 0;
+}
+.rf-result > div {
+  padding: 12px 14px;
+  border: 1px solid var(--dp-line);
+  border-radius: 8px;
+}
+.rf-result > div[data-win] {
+  border-color: var(--kit-good);
+}
+.rf-result strong {
+  display: block;
+  color: var(--dp-text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .rf-result {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

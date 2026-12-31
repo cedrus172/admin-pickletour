@@ -201,7 +201,7 @@ export default function useInfinitePagedQuery({
       nextPage: 1,
       limit: pageSize,
       mode: "replace",
-    });
+    }).catch(() => {}); // lỗi đã nằm trong `error` để trang hiện ra
   }, [argsKey, enabled, pageSize, loadPage]);
 
   useEffect(() => {
@@ -210,7 +210,7 @@ export default function useInfinitePagedQuery({
     }
 
     const timer = setInterval(() => {
-      void refresh();
+      refresh().catch(() => {});
     }, pollingInterval);
 
     return () => clearInterval(timer);

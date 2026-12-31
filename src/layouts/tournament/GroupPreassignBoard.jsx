@@ -1,1005 +1,614 @@
-// layouts/tournament/GroupPreassignBoard.jsx
-import PropTypes from "prop-types";
+// src/layouts/tournament/GroupPreassignBoard.jsx
+// Xếp sẵn đội trước khi bốc thăm: vòng bảng xếp vào từng vị trí, loại trực tiếp xếp vào từng cặp.
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import Icon from "@mui/material/Icon";
+import PropTypes from "prop-types";
+import { toast } from "react-toastify";
+
 import {
   Alert,
   Autocomplete,
   Avatar,
-  Box,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
-  Chip,
-  CircularProgress,
-  Container,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Grid,
   IconButton,
-  Snackbar,
-  Stack,
-  Switch,
+  Skeleton,
   TextField,
   Tooltip,
-  Typography,
-  Checkbox,
 } from "dreamspos/ui";
-import LockIcon from "@mui/icons-material/Lock";
-import LockOpenIcon from "@mui/icons-material/LockOpen";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import SaveIcon from "@mui/icons-material/Save";
-import PlayArrowIcon from "@mui/icons-material/PlayArrow";
-
-// RTK Query
-import {
-  useGetOnlyBracketQuery,
-  useGetDrawStatusQuery,
-  useBulkAssignSlotPlanMutation,
-  useBulkAssignPoPlanMutation, // theo bracket
-  useStartGroupDrawMutation,
-  useStartPoDrawMutation,
-} from "slices/bracketsApiSlice";
-import {
-  useGetRegistrationsQuery,
-  useGetTournamentQuery,
-} from "slices/tournamentsApiSlice";
-
+import { Empty, PageTop, Section, SwitchRow, Tag, confirmDialog, fmtRating } from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import {
+  useBulkAssignPoPlanMutation,
+  useBulkAssignSlotPlanMutation,
+  useGetDrawStatusQuery,
+  useGetOnlyBracketQuery,
+  useStartGroupDrawMutation,
+} from "slices/bracketsApiSlice";
+import { useGetRegistrationsQuery, useGetTournamentQuery } from "slices/tournamentsApiSlice";
+import { idOf, teamName } from "../match/matchText";
+import TournamentTabs from "./TournamentTabs";
+import "../match/match.css";
 
-const keyOf = (poolKey, slotIndex) => `${poolKey}:${slotIndex}`;
-const safe = (s) => (s && String(s).trim()) || "";
-// Tên hiển thị theo chế độ của giải: "fullName" = Họ và tên, ngược lại = Nickname.
-const pName = (p, mode) => {
-  const full = safe(p?.fullName);
-  const nick = safe(p?.nickName);
-  return mode === "fullName" ? full || nick : nick || full;
-};
-const pScore = (p) => (typeof p?.score === "number" ? p.score : null);
-const pAvatar = (p) => safe(p?.avatar);
+const errText = (e) => e?.data?.message || "";
+const slotKey = (poolKey, slotIndex) => `${poolKey}:${slotIndex}`;
 
-function makeRegView(reg, nameMode = "nickname") {
-  const p1 = reg?.player1 || null;
-  const p2 = reg?.player2 || null;
-  const isDouble = !!p2;
-
-  const nick1 = pName(p1, nameMode);
-  const nick2 = p2 ? pName(p2, nameMode) : "";
-  const label = isDouble
-    ? [nick1 || "?", nick2 || "?"].join(" & ")
-    : nick1 || "(chưa có tên)";
-
-  const s1 = pScore(p1);
-  const s2 = pScore(p2);
-  let rating = null;
-  if (!isDouble) rating = s1 ?? null;
-  else {
-    const valid = [s1, s2].filter((n) => typeof n === "number");
-    rating = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
-  }
-
+function toTeam(reg, tour) {
+  const players = [reg?.player1, reg?.player2].filter(Boolean);
+  const scores = players.map((p) => p.score).filter((n) => typeof n === "number");
   return {
-    id: String(reg?._id),
-    type: isDouble ? "double" : "single",
-    label,
-    rating,
-    avatars: isDouble ? [pAvatar(p1) || null, pAvatar(p2) || null] : [pAvatar(p1) || null],
+    id: idOf(reg),
+    label: teamName({ pairA: reg }, "A", tour) || "Đội chưa có tên",
+    full: players.map((p) => p.fullName).filter(Boolean).join(" & "),
+    rating: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null,
+    avatars: players.map((p) => p.avatar || ""),
   };
 }
 
-// xác định group / po
-const detectBracketKind = (br = {}) => {
-  const t = (br.type || "").toLowerCase();
+const kindOf = (br = {}) => {
+  const t = String(br.type || "").toLowerCase();
   if (["group", "round_robin", "gsl", "swiss"].includes(t)) return "group";
   if (["knockout", "roundelim", "double_elim"].includes(t)) return "po";
-  if (Array.isArray(br.groups) && br.groups.length > 0) return "group";
-  if (Array.isArray(br.slotPlan) && br.slotPlan.length > 0) return "group";
-  if (Array.isArray(br.prefill?.seeds) && br.prefill.seeds.length > 0) return "po";
-  if (br.config?.roundElim) return "po";
-  if (
-    typeof br.meta?.expectedFirstRoundMatches === "number" &&
-    br.meta.expectedFirstRoundMatches > 0
-  )
-    return "po";
-  return "group";
+  if (br.groups?.length || br.slotPlan?.length) return "group";
+  if (br.prefill?.seeds?.length || br.config?.roundElim) return "po";
+  return Number(br.meta?.expectedFirstRoundMatches) > 0 ? "po" : "group";
 };
 
-/**
- * Build toàn bộ cặp PO từ:
- * - bracket.poPreplan (fixed + pools)
- * - drawStatus (reveal/session)
- * - meta.expectedFirstRoundMatches
- */
-// chỉ sửa HÀM NÀY thôi
-const buildPoPlanAll = (bracket, drawStatus) => {
-  const poPreplan = bracket?.poPreplan || {};
-  const fixed = Array.isArray(poPreplan.fixed) ? poPreplan.fixed : [];
-  const pools = Array.isArray(poPreplan.pools) ? poPreplan.pools : [];
+const planFrom = (bracket) =>
+  new Map(
+    (bracket?.slotPlan || []).map((a) => [
+      slotKey(a.poolKey, a.slotIndex),
+      {
+        poolKey: a.poolKey,
+        slotIndex: a.slotIndex,
+        regId: idOf(a.registration),
+        locked: a.locked !== false,
+      },
+    ])
+  );
+const planText = (plan) =>
+  JSON.stringify(
+    [...plan.entries()].map(([k, v]) => [k, v.regId, v.locked]).sort((a, b) => (a[0] < b[0] ? -1 : 1))
+  );
 
-  const to1Based = (v) => {
-    const n = Number(v);
-    return Number.isFinite(n) && n >= 1 ? n : null;
+// Số cặp lấy từ sơ đồ đã lưu, rồi mới tới số trận dự kiến. Kết quả bốc thăm chỉ thêm tên, không thêm cặp.
+function pairsFrom(bracket, drawStatus) {
+  const fixed = bracket?.poPreplan?.fixed || [];
+  const pools = bracket?.poPreplan?.pools || [];
+  const at = (x) => {
+    const n = Number(x.pairIndex);
+    return Number.isFinite(n) && n >= 1 ? n : Number(x.pair) || 0;
   };
+  const count =
+    Math.max(0, ...[...fixed, ...pools].map(at), bracket?.prefill?.seeds?.length || 0) ||
+    Number(bracket?.meta?.expectedFirstRoundMatches) ||
+    8;
+  const drawn = [
+    drawStatus?.mode === "po" ? drawStatus.reveals : null,
+    (drawStatus?.session || drawStatus?.draw)?.board?.pairs,
+  ].filter(Array.isArray);
 
-  let pairCount = 0;
-
-  // 1) từ fixed FE gửi
-  for (const f of fixed) {
-    const idx = to1Based(f.pairIndex) ?? to1Based(f.pair);
-    if (idx) pairCount = Math.max(pairCount, idx);
-  }
-
-  // 2) từ pools FE gửi
-  for (const p of pools) {
-    const idx = to1Based(p.pairIndex) ?? to1Based(p.pair);
-    if (idx) pairCount = Math.max(pairCount, idx);
-  }
-
-  // 3) từ prefill.seeds (nếu có) → cũng là của bracket chứ không phải draw runtime
-  if (Array.isArray(bracket?.prefill?.seeds) && bracket.prefill.seeds.length > 0) {
-    pairCount = Math.max(pairCount, bracket.prefill.seeds.length);
-  }
-
-  // 4) chỉ dùng meta.expectedFirstRoundMatches LÀM FALLBACK khi không có gì khác
-  const metaPairs = Number(bracket?.meta?.expectedFirstRoundMatches || 0);
-  if (!pairCount && metaPairs > 0) {
-    pairCount = metaPairs;
-  }
-
-  // 5) fallback cuối cùng
-  if (!pairCount) pairCount = 8;
-
-  const rows = [];
-
-  for (let i = 0; i < pairCount; i += 1) {
-    const pairIndex = i + 1; // 1-based đúng ý bạn
-    const row = {
-      pairIndex,
-      A: { displayName: null, fixed: null, fromBracket: false, candidates: [] },
-      B: { displayName: null, fixed: null, fromBracket: false, candidates: [] },
+  return Array.from({ length: count }, (_, i) => {
+    const pairIndex = i + 1;
+    const side = (s) => {
+      const here = (x) => x.side === s && (x.pairIndex === pairIndex || x.pair === pairIndex);
+      const one = fixed.find(here);
+      const many = pools.find(here);
+      let ids = one?.reg ? [idOf(one.reg)] : [];
+      if (Array.isArray(many?.candidates)) ids = many.candidates.map(idOf);
+      const revealed = drawn.map((list) => list[i]?.[`${s}Name`]).find(Boolean);
+      return { ids, name: one?.label || revealed || "" };
     };
+    return { pairIndex, A: side("A"), B: side("B") };
+  });
+}
+const pairsText = (pairs) => JSON.stringify(pairs.map((p) => [p.A.ids, p.B.ids]));
 
-    // gán từ fixed
-    const fxA =
-      fixed.find((f) => (f.pairIndex === pairIndex || f.pair === pairIndex) && f.side === "A") ||
-      null;
-    const fxB =
-      fixed.find((f) => (f.pairIndex === pairIndex || f.pair === pairIndex) && f.side === "B") ||
-      null;
+function Faces({ team }) {
+  return (
+    <span className="md-faces" aria-hidden="true">
+      {team.avatars.map((src, i) => (
+        <Avatar key={i} src={src || undefined} sx={{ width: 26, height: 26 }} />
+      ))}
+    </span>
+  );
+}
+Faces.propTypes = { team: PropTypes.object.isRequired };
 
-    if (fxA) {
-      if (fxA.reg) {
-        row.A.fixed = String(fxA.reg);
-        row.A.candidates = [String(fxA.reg)];
-      }
-      if (fxA.label && !row.A.displayName) row.A.displayName = fxA.label;
-      row.A.fromBracket = true;
-    }
-    if (fxB) {
-      if (fxB.reg) {
-        row.B.fixed = String(fxB.reg);
-        row.B.candidates = [String(fxB.reg)];
-      }
-      if (fxB.label && !row.B.displayName) row.B.displayName = fxB.label;
-      row.B.fromBracket = true;
-    }
-
-    // gán từ pools
-    const poolA =
-      pools.find((p) => (p.pairIndex === pairIndex || p.pair === pairIndex) && p.side === "A") ||
-      null;
-    const poolB =
-      pools.find((p) => (p.pairIndex === pairIndex || p.pair === pairIndex) && p.side === "B") ||
-      null;
-
-    if (poolA && Array.isArray(poolA.candidates)) {
-      row.A.candidates = poolA.candidates.map(String);
-      row.A.fixed = row.A.candidates.length === 1 ? row.A.candidates[0] : null;
-    }
-    if (poolB && Array.isArray(poolB.candidates)) {
-      row.B.candidates = poolB.candidates.map(String);
-      row.B.fixed = row.B.candidates.length === 1 ? row.B.candidates[0] : null;
-    }
-
-    rows.push(row);
-  }
-
-  // 6) PATCH từ drawStatus (nếu có) NHƯNG KHÔNG ĐƯỢC PHÉP TĂNG SỐ CẶP
-  if (drawStatus?.mode === "po" && Array.isArray(drawStatus.reveals)) {
-    drawStatus.reveals.forEach((rv, idx) => {
-      if (!rows[idx]) return; // 👈 nếu reveal nhiều hơn thì bỏ qua
-      if (rv.AName && !rows[idx].A.displayName) rows[idx].A.displayName = rv.AName;
-      if (rv.BName && !rows[idx].B.displayName) rows[idx].B.displayName = rv.BName;
-    });
-  }
-
-  // nếu session.board.pairs cũng vậy, chỉ patch thôi
-  const sess = drawStatus?.session || drawStatus?.draw || null;
-  if (sess?.board?.pairs && Array.isArray(sess.board.pairs)) {
-    sess.board.pairs.forEach((p, idx) => {
-      if (!rows[idx]) return;
-      if (p.AName && !rows[idx].A.displayName) rows[idx].A.displayName = p.AName;
-      if (p.BName && !rows[idx].B.displayName) rows[idx].B.displayName = p.BName;
-    });
-  }
-
-  return rows;
+const matchTeam = (list, s) => {
+  const q = String(s?.inputValue || "").trim().toLowerCase();
+  return q ? list.filter((t) => `${t.label} ${t.full}`.toLowerCase().includes(q)) : list;
 };
+const teamNote = (t, where) =>
+  [
+    t.full !== t.label && t.full,
+    t.rating !== null && `trình ${fmtRating(t.rating)}`,
+    where,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
 export default function GroupPreassignBoard({ bid: bidProp }) {
-  const { bracketId: bidFromParams } = useParams();
+  const { bracketId } = useParams();
   const [search] = useSearchParams();
-  const bid = bidProp ?? bidFromParams;
-  const tid = search.get("t");
+  const bid = bidProp ?? bracketId;
 
   const {
     data: bracket,
-    isLoading: loadingBracket,
+    error: bracketError,
     refetch: refetchBracket,
   } = useGetOnlyBracketQuery(bid, { skip: !bid });
-
+  // Giải lấy từ chính giai đoạn, đường dẫn cũ có ?t= vẫn dùng được
+  const tid = idOf(bracket?.tournament) || search.get("t") || "";
   const {
     data: drawStatus,
-    refetch: refetchDrawStatus,
-    isLoading: loadingDrawStatus,
+    isLoading: loadingDraw,
+    refetch: refetchDraw,
   } = useGetDrawStatusQuery(bid, { skip: !bid });
-
   const {
-    data: registrations = [],
-    isLoading: loadingRegs,
+    data: regs,
+    error: regsError,
     refetch: refetchRegs,
   } = useGetRegistrationsQuery(tid, { skip: !tid });
+  const { data: tour } = useGetTournamentQuery(tid, { skip: !tid });
 
-  const { data: tournament } = useGetTournamentQuery(tid, { skip: !tid });
-  const nameMode =
-    tournament?.nameDisplayMode === "fullName" ? "fullName" : "nickname";
+  const [saveGroup, { isLoading: savingGroup }] = useBulkAssignSlotPlanMutation();
+  const [savePairs, { isLoading: savingPairs }] = useBulkAssignPoPlanMutation();
+  const [startDraw, { isLoading: starting }] = useStartGroupDrawMutation();
 
-  const [bulkAssign, { isLoading: savingGroup }] = useBulkAssignSlotPlanMutation();
-  const [startGroupDraw, { isLoading: startingGroup }] = useStartGroupDrawMutation();
-  const [startPoDraw, { isLoading: startingPo }] = useStartPoDrawMutation();
-  const [bulkAssignPo, { isLoading: savingPo }] = useBulkAssignPoPlanMutation();
-
-  // GROUP
-  const [plan, setPlan] = useState(new Map());
-  const [defaultLock, setDefaultLock] = useState(true);
-  const [notice, setNotice] = useState("");
-
-  // PO
-  const [poPlan, setPoPlan] = useState([]);
-
-  const regOptions = useMemo(
-    () => registrations.map((r) => makeRegView(r, nameMode)),
-    [registrations, nameMode],
+  const teams = useMemo(
+    () => (Array.isArray(regs) ? regs : []).map((r) => toTeam(r, tour)),
+    [regs, tour]
   );
-  const optById = useMemo(() => {
-    const m = new Map();
-    regOptions.forEach((o) => m.set(String(o.id), o));
-    return m;
-  }, [regOptions]);
+  const teamById = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams]);
+  const nameOf = (id) => teamById.get(id)?.label || "Đội không còn đăng ký";
 
-  // init group
-  useEffect(() => {
-    if (!bracket) return;
-    const m = new Map();
-    (bracket?.slotPlan || []).forEach((a) => {
-      m.set(keyOf(a.poolKey, a.slotIndex), {
-        poolKey: a.poolKey,
-        slotIndex: a.slotIndex,
-        regId: String(a.registration?._id || a.registration),
-        locked: a.locked !== false,
-      });
-    });
-    setPlan(m);
-  }, [bracket]);
+  const isGroup = kindOf(bracket) === "group";
+  const savedPlan = useMemo(() => planFrom(bracket), [bracket]);
+  const savedPairs = useMemo(() => pairsFrom(bracket, drawStatus), [bracket, drawStatus]);
+  const [plan, setPlan] = useState(savedPlan);
+  const [pairs, setPairs] = useState(savedPairs);
+  useEffect(() => setPlan(savedPlan), [savedPlan]);
+  useEffect(() => setPairs(savedPairs), [savedPairs]);
 
-  // init PO
-  useEffect(() => {
-    if (!bracket && !drawStatus) return;
-    const rows = buildPoPlanAll(bracket || {}, drawStatus || {});
-    setPoPlan(rows);
-  }, [bracket, drawStatus]);
+  const [lockNew, setLockNew] = useState(true);
+  const [dlg, setDlg] = useState(null); // { poolKey, slotIndex }
+  const [picked, setPicked] = useState(null);
 
-  // group helpers
-  const getSlot = (k, i) => plan.get(keyOf(k, i));
-  const setSlot = (k, i, entry) =>
-    setPlan((prev) => {
-      const m = new Map(prev);
-      const key = keyOf(k, i);
-      if (!entry) m.delete(key);
-      else m.set(key, entry);
-      return m;
-    });
-  const findSlotByReg = (regId) => {
-    for (const v of plan.values()) if (String(v.regId) === String(regId)) return v;
-    return null;
+  const dirty = isGroup
+    ? planText(plan) !== planText(savedPlan)
+    : pairsText(pairs) !== pairsText(savedPairs);
+  // Máy chủ chỉ ghi đè vị trí được gửi lên, vị trí bỏ trống không được xoá
+  const stuck = [...savedPlan.entries()].filter(([k]) => !plan.has(k)).map(([, v]) => v);
+  const drawn = ["drawn", "in_progress", "done"].includes(bracket?.drawStatus);
+
+  const slotOf = (regId) => [...plan.values()].find((v) => v.regId === regId) || null;
+  const putSlot = (next, poolKey, slotIndex, regId, locked) =>
+    next.set(slotKey(poolKey, slotIndex), { poolKey, slotIndex, regId, locked });
+
+  const openSlot = (poolKey, slotIndex) => {
+    setPicked(teamById.get(plan.get(slotKey(poolKey, slotIndex))?.regId) || null);
+    setDlg({ poolKey, slotIndex });
   };
-
-  const [dlg, setDlg] = useState({ open: false, poolKey: "", slotIndex: 0, current: null });
-  const [pick, setPick] = useState(null);
-
-  const openAssign = (poolKey, slotIndex) => {
-    const cur = getSlot(poolKey, slotIndex) || null;
-    setPick(cur?.regId ? optById.get(String(cur.regId)) || null : null);
-    setDlg({ open: true, poolKey, slotIndex, current: cur });
-  };
-  const closeAssign = () => setDlg((s) => ({ ...s, open: false }));
-
-  const applyAssign = () => {
-    if (!pick) return closeAssign();
+  const applySlot = () => {
     const { poolKey, slotIndex } = dlg;
-    const cur = getSlot(poolKey, slotIndex);
-    const lock = cur?.locked ?? defaultLock;
-
-    const exist = findSlotByReg(pick.id);
-    if (exist && (exist.poolKey !== poolKey || exist.slotIndex !== slotIndex)) {
-      if (cur?.regId) {
-        setSlot(exist.poolKey, exist.slotIndex, {
-          poolKey: exist.poolKey,
-          slotIndex: exist.slotIndex,
-          regId: cur.regId,
-          locked: exist.locked,
-        });
-        setSlot(poolKey, slotIndex, { poolKey, slotIndex, regId: pick.id, locked: lock });
-        setNotice("Đã hoán đổi 2 đội.");
-      } else {
-        setSlot(exist.poolKey, exist.slotIndex, null);
-        setSlot(poolKey, slotIndex, { poolKey, slotIndex, regId: pick.id, locked: lock });
-        setNotice("Đã chuyển đội vào slot mới.");
-      }
-    } else {
-      setSlot(poolKey, slotIndex, { poolKey, slotIndex, regId: pick.id, locked: lock });
+    const here = plan.get(slotKey(poolKey, slotIndex));
+    const from = slotOf(picked.id);
+    const next = new Map(plan);
+    if (from && (from.poolKey !== poolKey || from.slotIndex !== slotIndex)) {
+      if (here) putSlot(next, from.poolKey, from.slotIndex, here.regId, from.locked);
+      else next.delete(slotKey(from.poolKey, from.slotIndex));
     }
-    closeAssign();
+    putSlot(next, poolKey, slotIndex, picked.id, here?.locked ?? lockNew);
+    setPlan(next);
+    setDlg(null);
   };
-
-  const toggleLock = (poolKey, slotIndex) => {
-    const cur = getSlot(poolKey, slotIndex);
-    if (!cur) return;
-    setSlot(poolKey, slotIndex, { ...cur, locked: !cur.locked });
+  const changeSlot = (key, patch) => {
+    const next = new Map(plan);
+    if (patch) next.set(key, { ...next.get(key), ...patch });
+    else next.delete(key);
+    setPlan(next);
   };
+  const setSide = (pairIndex, side, ids) =>
+    setPairs((list) =>
+      list.map((p) => (p.pairIndex === pairIndex ? { ...p, [side]: { ...p[side], ids } } : p))
+    );
 
-  const clearSlot = (poolKey, slotIndex) => {
-    setSlot(poolKey, slotIndex, null);
-  };
-
-  const toGroupAssignments = (mapPlan) =>
-    Array.from(mapPlan.values()).map((v) => ({
+  const handleSaveGroup = async () => {
+    const assignments = [...plan.values()].map((v) => ({
       poolKey: v.poolKey,
       slotIndex: v.slotIndex,
       regId: v.regId,
       locked: !!v.locked,
     }));
-
-  const handleSaveGroup = async () => {
-    if (!bid || !tid) {
-      setNotice("Thiếu bracketId hoặc tournamentId.");
-      return;
-    }
-    const assignments = toGroupAssignments(plan);
-
-    const seen = new Set();
-    for (const a of assignments) {
-      if (seen.has(a.regId)) {
-        setNotice("Một đội đang ở nhiều slot. Kiểm tra lại ạ.");
-        return;
-      }
-      seen.add(a.regId);
-    }
-
-    try {
-      await bulkAssign({ bid, body: { assignments, conflictPolicy: "replace" } }).unwrap();
-      setNotice("Đã lưu cơ cấu vòng bảng.");
-      await Promise.all([refetchBracket(), refetchRegs()]);
-    } catch (e) {
-      setNotice(e?.data?.message || "Lỗi lưu cơ cấu vòng bảng");
-    }
-  };
-
-  const handleStartGroupDraw = async () => {
-    if (!bid) {
-      setNotice("Thiếu bracketId.");
+    if (new Set(assignments.map((a) => a.regId)).size !== assignments.length) {
+      toast.error("Có đội đang nằm ở nhiều vị trí. Bỏ bớt rồi lưu lại.");
       return;
     }
     try {
-      await startGroupDraw({ bid, body: {} }).unwrap();
-      setNotice("Đã bắt đầu bốc thăm vòng bảng.");
-      await refetchDrawStatus();
+      await saveGroup({ bid, body: { assignments, conflictPolicy: "replace" } }).unwrap();
+      toast.success("Đã lưu cách xếp đội vào bảng");
+      refetchBracket();
+      refetchRegs();
     } catch (e) {
-      setNotice(e?.data?.message || "Lỗi start draw");
+      toast.error(`Chưa lưu được. ${errText(e)}`);
     }
   };
 
-  // ===== PO =====
-  const handleStartPo = async () => {
-    if (!bid) {
-      setNotice("Thiếu bracketId.");
-      return;
-    }
-    try {
-      await startPoDraw({ bid, body: {} }).unwrap();
-      setNotice("Đã bắt đầu bốc thăm PO.");
-      await refetchDrawStatus();
-    } catch (e) {
-      setNotice(e?.data?.message || "Lỗi start PO draw");
-    }
-  };
-
-  const handleSavePo = async () => {
-    if (!bid) {
-      setNotice("Thiếu bracketId.");
-      return;
-    }
-
+  const handleSavePairs = async () => {
     const fixed = [];
     const pools = [];
-
-    (poPlan || []).forEach((row) => {
-      // A
-      const aIds = Array.isArray(row.A?.candidates)
-        ? row.A.candidates
-        : row.A?.fixed
-        ? [row.A.fixed]
-        : [];
-      if (aIds.length === 1) {
-        fixed.push({
-          pairIndex: row.pairIndex,
-          side: "A",
-          reg: aIds[0],
-        });
-      } else if (aIds.length > 1) {
-        pools.push({
-          pairIndex: row.pairIndex,
-          side: "A",
-          candidates: aIds,
-        });
-      }
-
-      // B
-      const bIds = Array.isArray(row.B?.candidates)
-        ? row.B.candidates
-        : row.B?.fixed
-        ? [row.B.fixed]
-        : [];
-      if (bIds.length === 1) {
-        fixed.push({
-          pairIndex: row.pairIndex,
-          side: "B",
-          reg: bIds[0],
-        });
-      } else if (bIds.length > 1) {
-        pools.push({
-          pairIndex: row.pairIndex,
-          side: "B",
-          candidates: bIds,
-        });
-      }
-    });
-
+    pairs.forEach((p) =>
+      ["A", "B"].forEach((side) => {
+        const { ids } = p[side];
+        if (ids.length === 1) fixed.push({ pairIndex: p.pairIndex, side, reg: ids[0] });
+        else if (ids.length > 1) pools.push({ pairIndex: p.pairIndex, side, candidates: ids });
+      })
+    );
     try {
-      await bulkAssignPo({
-        bid,
-        body: {
-          fixed,
-          pools,
-          avoidPairs: [],
-          mustPairs: [],
-        },
-      }).unwrap();
-      setNotice("Đã lưu cơ cấu PO.");
-      await Promise.all([refetchBracket(), refetchDrawStatus()]);
+      await savePairs({ bid, body: { fixed, pools, avoidPairs: [], mustPairs: [] } }).unwrap();
+      toast.success("Đã lưu cách xếp đội vào cặp");
+      refetchBracket();
+      refetchDraw();
     } catch (e) {
-      setNotice(e?.data?.message || "Lỗi lưu cơ cấu PO");
+      toast.error(`Chưa lưu được. ${errText(e)}`);
     }
   };
 
-  const clearPoSlot = (pairIndex, side) => {
-    setPoPlan((prev) =>
-      prev.map((row) => {
-        if (row.pairIndex !== pairIndex) return row;
-        if (side === "A") {
-          return {
-            ...row,
-            A: {
-              ...row.A,
-              candidates: [],
-              fixed: null,
-              fromBracket: false,
-            },
-          };
-        }
-        return {
-          ...row,
-          B: {
-            ...row.B,
-            candidates: [],
-            fixed: null,
-            fromBracket: false,
-          },
-        };
-      })
-    );
+  const handleStart = async () => {
+    const yes = await confirmDialog({
+      title: "Bắt đầu bốc thăm vòng bảng?",
+      text: "Đội đã khoá vào đúng vị trí của mình, các đội còn lại được bốc ngẫu nhiên.",
+      items: [
+        `${[...savedPlan.values()].filter((v) => v.locked).length} vị trí đã lưu và khoá`,
+        dirty && "Thay đổi chưa lưu sẽ không được dùng",
+      ].filter(Boolean),
+      confirm: "Bắt đầu bốc thăm",
+    });
+    if (!yes) return;
+    try {
+      await startDraw({ bid, body: {} }).unwrap();
+      toast.success("Đã bắt đầu bốc thăm vòng bảng");
+      refetchDraw();
+    } catch (e) {
+      toast.error(`Chưa bắt đầu được. ${errText(e)}`);
+    }
   };
 
-  // ===== guards =====
-  if (!bid) {
-    return (
-      <DashboardLayout>
-        <DashboardNavbar />
-        <Container maxWidth="lg" sx={{ py: 3 }}>
-          <Alert severity="error">Thiếu :bracketId.</Alert>
-        </Container>
-      </DashboardLayout>
+  const reload = () => {
+    refetchBracket();
+    refetchDraw();
+    if (tid) refetchRegs();
+  };
+
+  const toStages = tid ? `/admin/tournaments/${tid}/brackets` : "/admin/tournaments";
+  const ready = bracket && regs && !loadingDraw;
+  const groups = bracket?.groups || [];
+
+  let body;
+  if (bracketError || regsError) {
+    body = (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" onClick={reload}>
+            Tải lại
+          </Button>
+        }
+      >
+        {bracketError?.status === 404
+          ? "Không tìm thấy giai đoạn này, có thể đã bị xoá."
+          : `Chưa tải được ${bracketError ? "giai đoạn" : "danh sách đội"}. ${errText(bracketError || regsError)}`}
+      </Alert>
     );
-  }
-  if (!tid) {
-    return (
-      <DashboardLayout>
-        <DashboardNavbar />
-        <Container maxWidth="lg" sx={{ py: 3 }}>
-          <Alert severity="error">Thiếu ?t=&lt;tournamentId&gt; trên URL.</Alert>
-        </Container>
-      </DashboardLayout>
+  } else if (bracket && !tid) {
+    body = (
+      <Section>
+        <Empty
+          icon="emoji_events"
+          title="Giai đoạn này chưa gắn với giải nào"
+          text="Mở lại trang từ danh sách giai đoạn của giải."
+          action={
+            <Button variant="outlined" color="inherit" component={Link} to="/admin/tournaments">
+              Về danh sách giải
+            </Button>
+          }
+        />
+      </Section>
     );
-  }
-  if (loadingBracket || loadingRegs || loadingDrawStatus) {
-    return (
-      <DashboardLayout>
-        <DashboardNavbar />
-        <Container maxWidth="lg" sx={{ py: 6 }}>
-          <Stack alignItems="center" justifyContent="center">
-            <CircularProgress />
-          </Stack>
-        </Container>
-      </DashboardLayout>
+  } else if (!ready) {
+    body = (
+      <Section>
+        <div aria-busy="true">
+          <Skeleton height={44} />
+          <Skeleton height={44} />
+          <Skeleton height={44} />
+        </div>
+      </Section>
     );
-  }
-  if (!bracket) {
-    return (
-      <DashboardLayout>
-        <DashboardNavbar />
-        <Container maxWidth="lg" sx={{ py: 3 }}>
-          <Alert severity="error">Không tải được Bracket.</Alert>
-        </Container>
-      </DashboardLayout>
+  } else if (isGroup && !groups.length) {
+    body = (
+      <Section>
+        <Empty
+          icon="groups"
+          title="Giai đoạn chưa chia bảng"
+          text="Dựng bảng cho giai đoạn trước, rồi quay lại xếp đội."
+          action={
+            <Button variant="outlined" color="inherit" component={Link} to={toStages}>
+              Xem các giai đoạn
+            </Button>
+          }
+        />
+      </Section>
+    );
+  } else if (isGroup) {
+    body = (
+      <>
+        {drawn ? (
+          <Alert severity="info">Giai đoạn đã bốc thăm nên không lưu thêm cách xếp được nữa.</Alert>
+        ) : null}
+        {stuck.length ? (
+          <Alert
+            severity="warning"
+            action={
+              <Button size="small" onClick={() => setPlan(savedPlan)}>
+                Hoàn lại
+              </Button>
+            }
+          >
+            Hệ thống chưa hỗ trợ bỏ trống vị trí đã lưu:{" "}
+            {stuck.map((v) => `bảng ${v.poolKey} vị trí ${v.slotIndex}`).join(", ")}. Hãy xếp đội
+            khác vào hoặc bấm Hoàn lại.
+          </Alert>
+        ) : null}
+        <Section>
+          <SwitchRow
+            label="Khoá đội mới xếp"
+            hint="Đội đã khoá chắc chắn vào đúng vị trí khi bốc thăm. Đội không khoá vẫn được bốc ngẫu nhiên."
+            checked={lockNew}
+            onChange={setLockNew}
+          />
+        </Section>
+        <div className="md-pools">
+          {groups.map((g, gi) => {
+            const poolKey = g.key || g.name || String.fromCharCode(65 + gi);
+            const size = Number(g.size ?? g.expectedSize ?? g.regIds?.length) || 0;
+            const slots = Array.from({ length: size }, (_, i) => i + 1);
+            const used = slots.filter((i) => plan.has(slotKey(poolKey, i))).length;
+            return (
+              <Section
+                key={poolKey}
+                title={`Bảng ${poolKey}`}
+                desc={size ? `Đã xếp ${used} trên ${size} vị trí` : "Bảng chưa có vị trí nào"}
+                flush
+              >
+                <ul className="kit-list">
+                  {slots.map((i) => {
+                    const key = slotKey(poolKey, i);
+                    const cur = plan.get(key);
+                    const team = teamById.get(cur?.regId);
+                    const place = `vị trí ${i} bảng ${poolKey}`;
+                    return (
+                      <li className="kit-item md-slot" key={key}>
+                        <span className="kit-sub">{i}</span>
+                        <button
+                          type="button"
+                          className="md-put"
+                          onClick={() => openSlot(poolKey, i)}
+                          aria-label={cur ? `Đổi đội ở ${place}` : `Xếp đội vào ${place}`}
+                        >
+                          {team ? <Faces team={team} /> : null}
+                          <span className={cur ? "md-name" : "kit-sub"}>
+                            {cur ? nameOf(cur.regId) : "Chọn đội"}
+                          </span>
+                        </button>
+                        {cur ? (
+                          <span className="md-slotDo">
+                            <Tooltip title={cur.locked ? "Đang khoá, bấm để mở" : "Đang mở, bấm để khoá"}>
+                              <IconButton
+                                size="small"
+                                aria-label={`${cur.locked ? "Mở khoá" : "Khoá"} ${place}`}
+                                onClick={() => changeSlot(key, { locked: !cur.locked })}
+                              >
+                                <Icon>{cur.locked ? "lock" : "lock_open"}</Icon>
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Bỏ đội khỏi vị trí">
+                              <IconButton
+                                size="small"
+                                aria-label={`Bỏ đội khỏi ${place}`}
+                                onClick={() => changeSlot(key, null)}
+                              >
+                                <Icon>close</Icon>
+                              </IconButton>
+                            </Tooltip>
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Section>
+            );
+          })}
+        </div>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <p className="kit-sub" style={{ margin: 0 }}>
+          Chọn một đội để xếp cố định. Chọn nhiều đội thì khi bốc thăm, hệ thống lấy ngẫu nhiên một
+          đội trong số đó.
+        </p>
+        <div className="md-pools">
+          {pairs.map((p) => (
+            <Section key={p.pairIndex} title={`Cặp ${p.pairIndex}`}>
+              <div className="kit-stack">
+                {["A", "B"].map((side) => {
+                  const { ids, name } = p[side];
+                  return (
+                    <div key={side}>
+                      <Autocomplete
+                        multiple
+                        disableCloseOnSelect
+                        options={teams}
+                        value={ids.map((id) => teamById.get(id)).filter(Boolean)}
+                        onChange={(_, list) => setSide(p.pairIndex, side, list.map((t) => t.id))}
+                        filterOptions={matchTeam}
+                        noOptionsText="Không có đội nào khớp"
+                        getOptionLabel={(t) => t.label}
+                        isOptionEqualToValue={(a, b) => a.id === b.id}
+                        renderOption={(props, t, { selected }) => (
+                          <li {...props} key={t.id}>
+                            <Checkbox checked={selected} tabIndex={-1} />
+                            <span>
+                              {t.label}
+                              <span className="md-under">{teamNote(t)}</span>
+                            </span>
+                          </li>
+                        )}
+                        renderInput={(props) => (
+                          <TextField
+                            {...props}
+                            label={side === "A" ? "Đội thứ nhất" : "Đội thứ hai"}
+                            placeholder={ids.length ? "" : "Để trống thì bốc ngẫu nhiên"}
+                          />
+                        )}
+                      />
+                      <div className="md-sideNote">
+                        {ids.length > 1 ? <Tag tone="info">Bốc trong {ids.length} đội</Tag> : null}
+                        {ids.length === 1 ? <Tag tone="good">Xếp cố định</Tag> : null}
+                        {name ? <span className="kit-sub">Đã ghi nhận: {name}</span> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Section>
+          ))}
+        </div>
+      </>
     );
   }
 
-  const kind = detectBracketKind(bracket);
-  const isGroup = kind === "group";
-  const isPo = kind === "po";
-
-  const totalGroups = (bracket.groups || []).length;
-  const totalSlots =
-    (bracket.groups || []).reduce((s, g) => s + (g.size ?? g.expectedSize ?? 0), 0) || 0;
-  const usedRegIds = new Set(Array.from(plan.values()).map((v) => String(v.regId)));
-  const assignedCount = usedRegIds.size;
-  const regsCount = registrations.length;
+  const usedIds = new Set([...plan.values()].map((v) => v.regId));
+  const current = dlg ? plan.get(slotKey(dlg.poolKey, dlg.slotIndex)) : null;
+  const elsewhere = dlg && picked ? slotOf(picked.id) : null;
+  const moving =
+    elsewhere && (elsewhere.poolKey !== dlg.poolKey || elsewhere.slotIndex !== dlg.slotIndex);
+  const canSave =
+    ready && tid && dirty && (!isGroup || (plan.size > 0 && !stuck.length && !drawn && groups.length));
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Container maxWidth="lg" sx={{ py: 3 }}>
-        {/* GROUP */}
-        {isGroup && (
-          <Stack spacing={2}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
-              <Typography variant="h6">
-                {bracket?.name ? `Cơ cấu vòng bảng • ${bracket.name}` : "Cơ cấu vòng bảng"} •{" "}
-                {totalGroups} bảng • {totalSlots} slot
-              </Typography>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Chip label={`Đã gán: ${assignedCount}/${regsCount}`} size="small" />
-                <Typography variant="body2">Lock mặc định</Typography>
-                <Switch checked={defaultLock} onChange={(e) => setDefaultLock(e.target.checked)} />
-                <Button
-                  variant="contained"
-                  startIcon={<SaveIcon />}
-                  onClick={handleSaveGroup}
-                  disabled={savingGroup}
-                >
-                  Lưu cơ cấu
-                </Button>
-                <Button
-                  variant="outlined"
-                  startIcon={<PlayArrowIcon />}
-                  onClick={handleStartGroupDraw}
-                  disabled={startingGroup}
-                >
-                  Bắt đầu bốc thăm
-                </Button>
-              </Stack>
-            </Stack>
-
-            <Grid container spacing={2}>
-              {(bracket.groups || []).map((g, gi) => {
-                const poolKey = g.key || g.name || String.fromCharCode(65 + gi);
-                const size = Number(g.size ?? g.expectedSize ?? (g.regIds?.length || 0)) || 0;
-
-                return (
-                  <Grid item xs={12} md={6} lg={4} key={poolKey}>
-                    <Card>
-                      <CardHeader title={`Bảng ${poolKey}`} subheader={`Slots: ${size}`} />
-                      <CardContent>
-                        <Stack spacing={1}>
-                          {Array.from({ length: size }, (_, i) => i + 1).map((idx) => {
-                            const cur = getSlot(poolKey, idx);
-                            const opt = cur ? optById.get(String(cur.regId)) : null;
-
-                            return (
-                              <Box
-                                key={`${poolKey}-${idx}`}
-                                sx={{
-                                  display: "grid",
-                                  gridTemplateColumns: "max-content 1fr max-content max-content",
-                                  gap: 1,
-                                  alignItems: "center",
-                                  border: cur
-                                    ? "1px dashed rgba(0,0,0,0.12)"
-                                    : "1px solid transparent",
-                                  borderRadius: 1,
-                                  p: 1,
-                                  "&:hover": { backgroundColor: "action.hover" },
-                                }}
-                              >
-                                <Chip label={`#${idx}`} size="small" sx={{ mr: 0.5 }} />
-                                <Button
-                                  variant={cur ? "contained" : "outlined"}
-                                  onClick={() => openAssign(poolKey, idx)}
-                                  sx={{ textTransform: "none" }}
-                                >
-                                  <Stack direction="row" spacing={1} alignItems="center">
-                                    {opt ? (
-                                      opt.type === "double" ? (
-                                        <Stack direction="row" spacing={-0.5}>
-                                          <Avatar
-                                            src={opt.avatars?.[0] || undefined}
-                                            sx={{ width: 24, height: 24 }}
-                                          />
-                                          <Avatar
-                                            src={opt.avatars?.[1] || undefined}
-                                            sx={{
-                                              width: 24,
-                                              height: 24,
-                                              ml: "-8px",
-                                              border: "2px solid #fff",
-                                            }}
-                                          />
-                                        </Stack>
-                                      ) : (
-                                        <Avatar
-                                          src={opt.avatars?.[0] || undefined}
-                                          sx={{ width: 24, height: 24 }}
-                                        />
-                                      )
-                                    ) : null}
-                                    <Typography variant="body2" noWrap maxWidth={180}>
-                                      {opt ? opt.label : "— trống —"}
-                                    </Typography>
-                                  </Stack>
-                                </Button>
-
-                                <Tooltip title={cur?.locked ? "Khoá slot" : "Mở khoá slot"}>
-                                  <span>
-                                    <IconButton
-                                      size="small"
-                                      onClick={() => toggleLock(poolKey, idx)}
-                                      disabled={!cur}
-                                    >
-                                      {cur?.locked ? (
-                                        <LockIcon fontSize="small" />
-                                      ) : (
-                                        <LockOpenIcon fontSize="small" />
-                                      )}
-                                    </IconButton>
-                                  </span>
-                                </Tooltip>
-
-                                <Tooltip title="Xoá đội khỏi slot">
-                                  <span>
-                                    <IconButton
-                                      size="small"
-                                      onClick={() => clearSlot(poolKey, idx)}
-                                      disabled={!cur}
-                                      color="error"
-                                    >
-                                      <DeleteOutlineIcon fontSize="small" />
-                                    </IconButton>
-                                  </span>
-                                </Tooltip>
-                              </Box>
-                            );
-                          })}
-                        </Stack>
-                      </CardContent>
-                    </Card>
-                  </Grid>
-                );
-              })}
-            </Grid>
-          </Stack>
-        )}
-
-        {/* PO */}
-        {isPo && (
-          <Stack spacing={2} sx={{ mt: 4 }}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2}>
-              <Typography variant="h6">
-                {bracket?.name ? `Cơ cấu vòng PO • ${bracket.name}` : "Cơ cấu vòng PO"}
-              </Typography>
-              <Stack direction="row" spacing={1}>
-                {/* <Button
-                  variant="outlined"
-                  startIcon={<PlayArrowIcon />}
-                  onClick={handleStartPo}
-                  disabled={startingPo}
-                >
-                  Bắt đầu bốc thăm PO
-                </Button> */}
-                <Button
-                  variant="contained"
-                  startIcon={<SaveIcon />}
-                  onClick={handleSavePo}
-                  disabled={savingPo}
-                >
-                  Lưu cơ cấu PO
-                </Button>
-              </Stack>
-            </Stack>
-
-            <Grid container spacing={2}>
-              {poPlan.map((row) => {
-                const valueA = (
-                  row.A?.candidates?.length ? row.A.candidates : row.A?.fixed ? [row.A.fixed] : []
-                )
-                  .map((id) => optById.get(String(id)))
-                  .filter(Boolean);
-
-                const valueB = (
-                  row.B?.candidates?.length ? row.B.candidates : row.B?.fixed ? [row.B.fixed] : []
-                )
-                  .map((id) => optById.get(String(id)))
-                  .filter(Boolean);
-
-                return (
-                  <Grid item xs={12} md={6} lg={4} key={row.pairIndex}>
-                    <Card>
-                      <CardHeader
-                        title={`Cặp #${row.pairIndex}`}
-                        subheader={`pairIndex = ${row.pairIndex}`}
-                      />
-                      <CardContent>
-                        <Stack spacing={2}>
-                          {/* SLOT A */}
-                          <Box>
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              justifyContent="space-between"
-                            >
-                              <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                                Slot A ({valueA.length} đội)
-                              </Typography>
-                              {valueA.length ? (
-                                <Tooltip title="Bỏ cơ cấu slot A">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() => clearPoSlot(row.pairIndex, "A")}
-                                  >
-                                    <DeleteOutlineIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              ) : null}
-                            </Stack>
-
-                            {row.A.displayName ? (
-                              <Alert severity="info" sx={{ my: 1 }}>
-                                BE: {row.A.displayName}
-                              </Alert>
-                            ) : null}
-                            {row.A.fromBracket ? (
-                              <Chip
-                                label="Đã cơ cấu từ bracket"
-                                size="small"
-                                color="success"
-                                sx={{ mb: 1 }}
-                              />
-                            ) : null}
-
-                            <Autocomplete
-                              multiple
-                              disableCloseOnSelect
-                              options={regOptions}
-                              value={valueA}
-                              onChange={(e, v) => {
-                                const ids = v.map((x) => String(x.id));
-                                setPoPlan((prev) =>
-                                  prev.map((p) =>
-                                    p.pairIndex === row.pairIndex
-                                      ? {
-                                          ...p,
-                                          A: {
-                                            ...p.A,
-                                            candidates: ids,
-                                            fixed: ids.length === 1 ? ids[0] : null,
-                                            fromBracket: false,
-                                          },
-                                        }
-                                      : p
-                                  )
-                                );
-                              }}
-                              getOptionLabel={(o) => o.label}
-                              isOptionEqualToValue={(o, v) => o?.id === v?.id}
-                              renderOption={(props, option, { selected }) => (
-                                <li {...props}>
-                                  <Checkbox style={{ marginRight: 8 }} checked={selected} />
-                                  {option.label}
-                                </li>
-                              )}
-                              renderInput={(params) => (
-                                <TextField
-                                  {...params}
-                                  label="(FE) Chọn nhiều đội cho A"
-                                  size="small"
-                                />
-                              )}
-                            />
-                          </Box>
-
-                          {/* SLOT B */}
-                          <Box>
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              justifyContent="space-between"
-                            >
-                              <Typography variant="caption" sx={{ fontWeight: 600 }}>
-                                Slot B ({valueB.length} đội)
-                              </Typography>
-                              {valueB.length ? (
-                                <Tooltip title="Bỏ cơ cấu slot B">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    onClick={() => clearPoSlot(row.pairIndex, "B")}
-                                  >
-                                    <DeleteOutlineIcon fontSize="small" />
-                                  </IconButton>
-                                </Tooltip>
-                              ) : null}
-                            </Stack>
-
-                            {row.B.displayName ? (
-                              <Alert severity="info" sx={{ my: 1 }}>
-                                BE: {row.B.displayName}
-                              </Alert>
-                            ) : null}
-                            {row.B.fromBracket ? (
-                              <Chip
-                                label="Đã cơ cấu từ bracket"
-                                size="small"
-                                color="success"
-                                sx={{ mb: 1 }}
-                              />
-                            ) : null}
-
-                            <Autocomplete
-                              multiple
-                              disableCloseOnSelect
-                              options={regOptions}
-                              value={valueB}
-                              onChange={(e, v) => {
-                                const ids = v.map((x) => String(x.id));
-                                setPoPlan((prev) =>
-                                  prev.map((p) =>
-                                    p.pairIndex === row.pairIndex
-                                      ? {
-                                          ...p,
-                                          B: {
-                                            ...p.B,
-                                            candidates: ids,
-                                            fixed: ids.length === 1 ? ids[0] : null,
-                                            fromBracket: false,
-                                          },
-                                        }
-                                      : p
-                                  )
-                                );
-                              }}
-                              getOptionLabel={(o) => o.label}
-                              isOptionEqualToValue={(o, v) => o?.id === v?.id}
-                              renderOption={(props, option, { selected }) => (
-                                <li {...props}>
-                                  <Checkbox style={{ marginRight: 8 }} checked={selected} />
-                                  {option.label}
-                                </li>
-                              )}
-                              renderInput={(params) => (
-                                <TextField
-                                  {...params}
-                                  label="(FE) Chọn nhiều đội cho B"
-                                  size="small"
-                                />
-                              )}
-                            />
-                          </Box>
-                        </Stack>
-                      </CardContent>
-                    </Card>
-                  </Grid>
-                );
-              })}
-            </Grid>
-          </Stack>
-        )}
-
-        <Snackbar
-          open={!!notice}
-          autoHideDuration={2600}
-          onClose={() => setNotice("")}
-          message={notice}
-        />
-
-        {/* dialog group */}
-        <Dialog open={dlg.open} onClose={closeAssign} fullWidth maxWidth="sm">
-          <DialogTitle>
-            Gán đội • Bảng {dlg.poolKey} • Slot #{dlg.slotIndex}
-          </DialogTitle>
-          <DialogContent dividers>
-            <Stack spacing={2}>
-              {dlg.current ? (
-                <Alert severity="info">
-                  Slot hiện tại:{" "}
-                  <strong>
-                    {optById.get(String(dlg.current?.regId))?.label || dlg.current?.regId}
-                  </strong>{" "}
-                  {dlg.current.locked ? "🔒" : "🔓"}
-                </Alert>
-              ) : (
-                <Alert severity="info">Slot đang trống</Alert>
-              )}
-
-              <Autocomplete
-                options={regOptions}
-                value={pick}
-                onChange={(e, v) => setPick(v)}
-                getOptionLabel={(o) => o.label}
-                isOptionEqualToValue={(o, v) => o?.id === v?.id}
-                renderInput={(p) => <TextField {...p} label="Chọn đội để gán" autoFocus />}
-              />
-
-              {pick &&
-                (() => {
-                  const ex = findSlotByReg(pick.id);
-                  if (ex && (ex.poolKey !== dlg.poolKey || ex.slotIndex !== dlg.slotIndex)) {
-                    return (
-                      <Alert severity="warning">
-                        Đội đã ở Bảng {ex.poolKey} Slot #{ex.slotIndex}. Gán vào đây sẽ move/swap.
-                      </Alert>
-                    );
-                  }
-                  return null;
-                })()}
-            </Stack>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={closeAssign}>Huỷ</Button>
-            <Button variant="contained" onClick={applyAssign} disabled={!pick}>
-              Gán đội
+      <PageTop
+        title={bracket && !isGroup ? "Xếp đội vào cặp" : undefined}
+        desc={
+          ready
+            ? [
+                `Giai đoạn ${bracket.name || "chưa có tên"}`,
+                isGroup
+                  ? `đã xếp ${usedIds.size} trên ${teams.length} đội`
+                  : `${pairs.length} cặp, ${teams.length} đội`,
+                dirty && "có thay đổi chưa lưu",
+              ]
+                .filter(Boolean)
+                .join(", ")
+            : undefined
+        }
+        back={{ to: toStages, label: tid ? "Các giai đoạn" : "Danh sách giải" }}
+        actions={
+          <>
+            {isGroup ? (
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={handleStart}
+                disabled={!ready || !groups.length || starting}
+              >
+                Bắt đầu bốc thăm
+              </Button>
+            ) : null}
+            <Button
+              variant="contained"
+              onClick={isGroup ? handleSaveGroup : handleSavePairs}
+              disabled={!canSave || savingGroup || savingPairs}
+            >
+              {savingGroup || savingPairs ? "Đang lưu" : "Lưu cách xếp"}
             </Button>
-          </DialogActions>
-        </Dialog>
-      </Container>
+          </>
+        }
+      />
+      {tid ? <TournamentTabs id={tid} active="brackets" /> : null}
+      <div className="kit-stack">{body}</div>
+
+      <Dialog open={!!dlg} onClose={() => setDlg(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{dlg ? `Bảng ${dlg.poolKey}, vị trí ${dlg.slotIndex}` : ""}</DialogTitle>
+        <DialogContent dividers>
+          <div className="kit-stack">
+            <Autocomplete
+              options={teams}
+              value={picked}
+              onChange={(_, t) => setPicked(t)}
+              filterOptions={(list, s) =>
+                picked && s?.inputValue === picked.label ? list : matchTeam(list, s)
+              }
+              noOptionsText="Không có đội nào khớp"
+              getOptionLabel={(t) => t.label}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              renderOption={(props, t) => {
+                const at = slotOf(t.id);
+                return (
+                  <li {...props} key={t.id}>
+                    <span>
+                      {t.label}
+                      <span className="md-under">
+                        {teamNote(t, at && `đang ở bảng ${at.poolKey} vị trí ${at.slotIndex}`)}
+                      </span>
+                    </span>
+                  </li>
+                );
+              }}
+              renderInput={(props) => (
+                <TextField
+                  {...props}
+                  label="Đội"
+                  placeholder="Tìm theo tên hoặc biệt danh"
+                  helperText={current ? `Đang xếp: ${nameOf(current.regId)}` : "Vị trí đang trống"}
+                  autoFocus
+                />
+              )}
+            />
+            {moving ? (
+              <Alert severity="warning">
+                {current
+                  ? `Hai đội đổi chỗ: ${nameOf(current.regId)} sang bảng ${elsewhere.poolKey} vị trí ${elsewhere.slotIndex}.`
+                  : `Đội này rời bảng ${elsewhere.poolKey} vị trí ${elsewhere.slotIndex}, vị trí đó thành trống.`}
+              </Alert>
+            ) : null}
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" color="inherit" onClick={() => setDlg(null)}>
+            Huỷ
+          </Button>
+          <Button variant="outlined" onClick={applySlot} disabled={!picked}>
+            {moving && current ? "Đổi chỗ" : "Xếp vào đây"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Footer />
     </DashboardLayout>
   );
 }
 
-GroupPreassignBoard.propTypes = {
-  bid: PropTypes.string,
-  key: PropTypes.any,
-};
+GroupPreassignBoard.propTypes = { bid: PropTypes.string };

@@ -1,39 +1,32 @@
-// src/pages/admin/parts/FbTokensPage.jsx
 /* eslint-disable react/prop-types */
-import React, { useMemo, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { toast } from "react-toastify";
 import {
-  Box,
-  Paper,
-  Stack,
-  Typography,
-  TextField,
-  IconButton,
-  Button,
-  Chip,
-  Tooltip,
-  Divider,
   Alert,
+  Button,
   Dialog,
-  DialogTitle,
-  DialogContent,
   DialogActions,
+  DialogContent,
+  DialogTitle,
+  LinearProgress,
+  Pagination,
 } from "dreamspos/ui";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import LiveTvIcon from "@mui/icons-material/LiveTv";
-import ErrorIcon from "@mui/icons-material/Error";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import WarningIcon from "@mui/icons-material/Warning";
-import LinkIcon from "@mui/icons-material/Link";
-import ToggleOnIcon from "@mui/icons-material/ToggleOn";
-import ToggleOffIcon from "@mui/icons-material/ToggleOff";
-import { DataGrid, GridToolbar } from "dreamspos/ui/DataGrid";
-
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-dayjs.extend(relativeTime);
-
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Stats,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtRelative,
+} from "dreamspos/kit";
 import {
   useListFbTokensQuery,
   useCheckOneFbTokenMutation,
@@ -43,39 +36,208 @@ import {
   useDisableFbTokenMutation,
   useEnableFbTokenMutation,
 } from "slices/fbTokensApiSlice";
-
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import Footer from "examples/Footer";
+import {
+  FB_LINK_STATUS,
+  fbLink,
+  Health,
+  LoadError,
+  LoadingRows,
+  copyText,
+  errText,
+  viFb,
+} from "./liveShared";
 
-function StatusChip({ code }) {
-  const map = {
-    OK: { color: "success", label: "OK" },
-    UNKNOWN: { color: "default", label: "Chưa rõ" },
-    USER_EXPIRED: { color: "warning", label: "User token hết hạn" },
-    EXPIRED: { color: "warning", label: "Hết hạn" },
-    INVALID: { color: "error", label: "Token lỗi" },
-    CHECKPOINT: { color: "error", label: "Checkpoint" },
-    MISSING_SCOPES: { color: "warning", label: "Thiếu quyền" },
-    NEEDS_REAUTH: { color: "error", label: "Cần reauth" },
-    MISSING_PAGE_TOKEN: { color: "error", label: "Thiếu page token" },
-    ISSUE: { color: "warning", label: "Có vấn đề" },
-    DISABLED: { color: "default", label: "Disabled" }, // ➕ NEW
-  };
-  const m = map[code] || map.UNKNOWN;
-  return <Chip size="small" color={m.color} label={m.label} />;
+const PAGE_SIZE = 25;
+const NONE = { busy: "", status: "", enabled: "" };
+const codeOf = (row) => row?.computed?.code || "UNKNOWN";
+const isNever = (row) => Boolean(row?.computed?.hasNever ?? row?.pageTokenIsNever);
+const isBroken = (row) => ["bad", "warn"].includes(fbLink(codeOf(row)).tone);
+// Trang hỏng lên trước, trang đang tắt xuống cuối
+const rank = (row) => {
+  if (row.disabled) return 3;
+  const { tone } = fbLink(codeOf(row));
+  return { bad: 0, warn: 1 }[tone] ?? 2;
+};
+
+function expireText(row) {
+  if (isNever(row)) return "Không hết hạn";
+  const at = row.pageTokenExpiresAt;
+  if (!at) return "Chưa rõ hạn";
+  return new Date(at) < new Date() ? `Hết hạn ${fmtRelative(at)}` : `Hết hạn ${fmtDateTime(at)}`;
 }
 
-export default function FbTokensPage() {
-  const [q, setQ] = useState("");
-  const [filters, setFilters] = useState({ busy: "", status: "", enabled: "" });
-  const [liveDlg, setLiveDlg] = useState({
-    open: false,
-    row: null,
-    res: null,
-    loading: false,
-  });
+function Row({ row, busy, onCheck, actions }) {
+  const code = codeOf(row);
+  const st = fbLink(code);
+  const name = row.pageName || "Trang chưa có tên";
+  return (
+    <li className="kit-item lv-row4" style={row.disabled ? { opacity: 0.7 } : undefined}>
+      <div>
+        <a
+          className="kit-item-name"
+          href={`https://facebook.com/${row.pageId}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {name}
+        </a>
+        {row.category ? <div className="kit-sub">{row.category}</div> : null}
+      </div>
+      <div>
+        <div className="lv-tags">
+          <Tag tone={st.tone}>{st.label}</Tag>
+          {row.disabled && code !== "DISABLED" ? <Tag>Đang tắt</Tag> : null}
+          {row.isBusy ? <Tag tone="info">Đang bận phát</Tag> : null}
+        </div>
+        {row.lastError ? <div className="lv-err">{viFb(row.lastError)}</div> : null}
+        {st.fix ? <div className="kit-sub">{st.fix}</div> : null}
+      </div>
+      <div className="kit-sub">
+        <div>{expireText(row)}</div>
+        <div>
+          {row.lastCheckedAt ? `Kiểm tra ${fmtRelative(row.lastCheckedAt)}` : "Chưa kiểm tra lần nào"}
+        </div>
+      </div>
+      <div className="lv-do">
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          disabled={busy}
+          onClick={() => onCheck(row)}
+        >
+          Kiểm tra
+        </Button>
+        <MoreMenu label={`Thao tác khác với ${name}`} items={actions(row)} />
+      </div>
+    </li>
+  );
+}
 
-  const { data, isFetching, refetch } = useListFbTokensQuery({ q, ...filters });
+function CheckResult({ dlg, onClose, onAgain }) {
+  const { row, res, loading } = dlg;
+  const st = fbLink(res?.status?.code || "UNKNOWN");
+  const problems = res?.status?.problems || [];
+  const hints = res?.status?.hints || [];
+  const can = (r) => (r?.ok ? <Tag tone="good">Được</Tag> : <Tag tone="bad">Không được</Tag>);
+  let body;
+  if (loading) {
+    body = (
+      <>
+        <p>Đang hỏi Facebook…</p>
+        <LinearProgress />
+      </>
+    );
+  } else if (!res) {
+    body = <Alert severity="warning">Chưa có kết quả.</Alert>;
+  } else if (res.error) {
+    body = <Alert severity="error">Chưa kiểm tra được. {viFb(res.error)}</Alert>;
+  } else {
+    body = (
+      <div className="kit-stack">
+        <Health
+          tone={st.tone === "default" ? "info" : st.tone}
+          title={st.label}
+          text={st.fix || (res.ok ? "Trang sẵn sàng phát trực tiếp." : "")}
+        />
+        <Facts
+          rows={[
+            ["Đọc thông tin trang", can(res.canRead)],
+            ["Phát trực tiếp", can(res.canLive)],
+            res.dbgPage
+              ? ["Mã kết nối", res.dbgPage.is_valid ? "Còn dùng được" : "Không còn dùng được"]
+              : null,
+            res.dbgPage
+              ? [
+                  "Hết hạn",
+                  res.dbgPage.expires_at
+                    ? fmtDateTime(res.dbgPage.expires_at * 1000)
+                    : "Không hết hạn hoặc chưa rõ",
+                ]
+              : null,
+          ]}
+        />
+        {problems.length || hints.length ? (
+          <ul className="lv-notes">
+            {[...new Set([...problems, ...hints].map(viFb))].map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <Dialog open={dlg.open} onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Kiểm tra kết nối: {row?.pageName || row?.pageId}</DialogTitle>
+      <DialogContent>{body}</DialogContent>
+      <DialogActions>
+        {row?._id ? (
+          <Button variant="outlined" color="inherit" disabled={loading} onClick={() => onAgain(row)}>
+            Kiểm tra lại
+          </Button>
+        ) : null}
+        <Button variant="contained" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function PageDetail({ row, onClose }) {
+  return (
+    <Dialog open={Boolean(row)} onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>{row?.pageName || "Trang chưa có tên"}</DialogTitle>
+      <DialogContent>
+        {row ? (
+          <Facts
+            rows={[
+              ["Mã trang", row.pageId],
+              ["Mã trạng thái", codeOf(row)],
+              ["Nhóm nội dung", row.category || "Chưa rõ"],
+              ["Mã kết nối của trang", expireText(row)],
+              ["Tài khoản quản lý hết hạn", fmtDateTime(row.longUserExpiresAt, "Chưa rõ")],
+              ["Kiểm tra lần cuối", fmtDateTime(row.lastCheckedAt, "Chưa kiểm tra")],
+              ["Lỗi gần nhất", viFb(row.lastError) || "Không có"],
+              ["Việc tài khoản được làm trên trang", (row.tasks || []).join(", ") || "Chưa rõ"],
+            ]}
+          />
+        ) : null}
+      </DialogContent>
+      <DialogActions>
+        <Button variant="outlined" color="inherit" onClick={() => copyText(row?.pageId)}>
+          Chép mã trang
+        </Button>
+        <Button variant="contained" onClick={onClose}>
+          Đóng
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+const CLOSED = { open: false, row: null, res: null, loading: false };
+
+export default function FbTokensPage() {
+  const [input, setInput] = useState("");
+  const [q, setQ] = useState("");
+  const [filters, setFilters] = useState(NONE);
+  const [onlyBroken, setOnlyBroken] = useState(false);
+  const [page, setPage] = useState(1);
+  const [dlg, setDlg] = useState(CLOSED);
+  const [detail, setDetail] = useState(null);
+
+  useEffect(() => {
+    const id = setTimeout(() => setQ(input.trim()), 300);
+    return () => clearTimeout(id);
+  }, [input]);
+  useEffect(() => setPage(1), [q, filters, onlyBroken]);
+
+  const { data, isFetching, error, refetch } = useListFbTokensQuery({ q, ...filters });
   const [checkOne, { isLoading: checkingOne }] = useCheckOneFbTokenMutation();
   const [checkAll, { isLoading: checkingAll }] = useCheckAllFbTokensMutation();
   const [markReauth] = useMarkNeedsReauthMutation();
@@ -84,534 +246,284 @@ export default function FbTokensPage() {
   const [enablePage, { isLoading: enabling }] = useEnableFbTokenMutation();
 
   const rows = data?.rows || [];
-  const loading = isFetching || checkingOne || checkingAll || disabling || enabling;
+  const busy = checkingOne || checkingAll || disabling || enabling;
+  const filtering = Boolean(input || onlyBroken || filters.busy || filters.status || filters.enabled);
+  const broken = rows.filter((r) => !r.disabled && isBroken(r));
+  const shown = [...(onlyBroken ? broken : rows)].sort((a, b) => rank(a) - rank(b));
+  const totalPages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const at = Math.min(page, totalPages);
+  const view = shown.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE);
+  const clear = () => {
+    setInput("");
+    setFilters(NONE);
+    setOnlyBroken(false);
+  };
 
-  const copy = useCallback((text) => navigator.clipboard?.writeText(String(text)), []);
+  const run = async (call, done, fail) => {
+    try {
+      await call().unwrap();
+      toast.success(done);
+      refetch();
+    } catch (e) {
+      toast.error(viFb(errText(e, fail)));
+    }
+  };
 
-  const isNever = useCallback((row) => {
-    // ưu tiên computed.hasNever, fallback pageTokenIsNever cho an toàn
-    return Boolean(row?.computed?.hasNever ?? row?.pageTokenIsNever);
-  }, []);
+  const handleCheck = async (row) => {
+    setDlg({ open: true, row, res: null, loading: true });
+    try {
+      const res = await checkOne(row._id).unwrap();
+      setDlg((s) => ({ ...s, res, loading: false }));
+      refetch();
+    } catch (e) {
+      setDlg((s) => ({ ...s, res: { ok: false, error: errText(e, String(e)) }, loading: false }));
+    }
+  };
 
-  const formatPageExpire = useCallback(
-    (row) => {
-      if (isNever(row)) return "Never";
-      const ts = row?.pageTokenExpiresAt;
-      if (!ts) return "—";
-      return dayjs(ts).fromNow();
+  const handleCheckAll = async () => {
+    try {
+      const res = await checkAll().unwrap();
+      const bad = Number(res?.bad) || 0;
+      const say = `Đã kiểm tra ${res?.resultsCount ?? 0} trang: ${res?.ok ?? 0} trang tốt, ${bad} trang có vấn đề`;
+      if (bad) toast.warning(say);
+      else toast.success(say);
+      refetch();
+    } catch (e) {
+      toast.error(errText(e, "Chưa kiểm tra được"));
+    }
+  };
+
+  const handleDisable = async (row) => {
+    const ok = await confirmDialog({
+      title: "Tắt trang này?",
+      text: `Hệ thống sẽ không tự chọn "${row.pageName || row.pageId}" để phát trận nữa. Bật lại được bất cứ lúc nào.`,
+      confirm: "Tắt trang",
+    });
+    if (ok) run(() => disablePage(row._id), "Đã tắt trang", "Chưa tắt được trang");
+  };
+  const handleMark = async (row) => {
+    const ok = await confirmDialog({
+      title: "Đánh dấu cần đăng nhập lại?",
+      text: `"${row.pageName || row.pageId}" sẽ bị coi là hỏng kết nối và không được chọn để phát cho tới khi kết nối lại.`,
+      confirm: "Đánh dấu",
+      danger: true,
+    });
+    if (ok) run(() => markReauth(row._id), "Đã đánh dấu cần đăng nhập lại", "Chưa đánh dấu được");
+  };
+  const handleClearBusy = async (row) => {
+    const ok = await confirmDialog({
+      title: "Bỏ trạng thái bận?",
+      text: "Chỉ làm khi chắc chắn trang không còn phát. Nếu đang phát thật, trận khác có thể chen vào cùng trang.",
+      confirm: "Bỏ trạng thái bận",
+      danger: true,
+    });
+    if (ok) run(() => clearBusy(row._id), "Trang đã rảnh trở lại", "Chưa bỏ được trạng thái bận");
+  };
+
+  const actions = (row) => [
+    { label: "Xem chi tiết", icon: "info", onClick: () => setDetail(row) },
+    {
+      label: "Mở trang trên Facebook",
+      icon: "open_in_new",
+      onClick: () => window.open(`https://facebook.com/${row.pageId}`, "_blank", "noopener"),
     },
-    [isNever]
-  );
-
-  // ước lượng chiều cao theo số chip tasks để DataGrid đỡ giật khi ảo hoá
-  const getEstimatedRowHeight = useCallback((params) => {
-    const t = params?.model?.tasks?.length || 0;
-    if (t <= 4) return 56;
-    if (t <= 8) return 84;
-    if (t <= 12) return 112;
-    return 140;
-  }, []);
-
-  const handleTestLive = useCallback(
-    (row) => {
-      setLiveDlg({ open: true, row, res: null, loading: true });
-      checkOne(row._id)
-        .unwrap()
-        .then((res) => setLiveDlg((s) => ({ ...s, res, loading: false })))
-        .catch((e) =>
-          setLiveDlg((s) => ({
-            ...s,
-            res: { ok: false, error: String(e?.data?.message || e?.message || e) },
-            loading: false,
-          }))
-        );
-    },
-    [checkOne]
-  );
-
-  const columns = useMemo(
-    () => [
-      {
-        field: "pageName",
-        headerName: "Page",
-        flex: 1.2,
-        minWidth: 220,
-        renderCell: ({ row }) => (
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ overflow: "visible" }}>
-            <Typography
-              fontWeight={700}
-              sx={{
-                whiteSpace: "normal",
-                lineHeight: 1.2,
-                textDecoration: row.disabled ? "line-through" : "none",
-                opacity: row.disabled ? 0.8 : 1,
-              }}
-            >
-              {row.pageName || "(no name)"}
-            </Typography>
-            <IconButton size="small" onClick={() => copy(row.pageName || "")}>
-              <ContentCopyIcon fontSize="inherit" />
-            </IconButton>
-            <Tooltip title="Mở Page">
-              <IconButton
-                size="small"
-                onClick={() => window.open(`https://facebook.com/${row.pageId}`, "_blank")}
-              >
-                <LinkIcon fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-          </Stack>
-        ),
-      },
-      {
-        field: "pageId",
-        headerName: "Page ID",
-        flex: 0.9,
-        minWidth: 160,
-        renderCell: ({ row }) => (
-          <Stack direction="row" spacing={1} alignItems="center">
-            <code style={{ fontSize: 12, wordBreak: "break-all" }}>{row.pageId}</code>
-            <IconButton size="small" onClick={() => copy(row.pageId)}>
-              <ContentCopyIcon fontSize="inherit" />
-            </IconButton>
-          </Stack>
-        ),
-      },
-      {
-        field: "category",
-        headerName: "Category",
-        flex: 0.8,
-        minWidth: 140,
-        valueGetter: ({ row }) => row.category || "—",
-      },
-      // Tasks: wrap nhiều dòng, không che
-      {
-        field: "tasks",
-        headerName: "Tasks",
-        flex: 1.5,
-        minWidth: 300,
-        sortable: false,
-        renderCell: ({ row }) => (
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, py: 0.5 }}>
-            {(row.tasks || []).map((t) => (
-              <Chip key={t} size="small" label={t} />
-            ))}
-          </Box>
-        ),
-      },
-      // Status: dùng computed.code + tooltip lastError/lastCheckedAt
-      {
-        field: "status",
-        headerName: "Status",
-        flex: 0.9,
-        minWidth: 170,
-        valueGetter: ({ row }) => row?.computed?.code || "UNKNOWN",
-        renderCell: ({ row }) => {
-          const code = row?.computed?.code;
-          const last = row?.lastCheckedAt ? dayjs(row.lastCheckedAt).fromNow() : null;
-          const err = row?.lastError;
-          const tip = [
-            code ? `Status: ${code}` : "",
-            last ? `Last check: ${last}` : "",
-            err ? `Error: ${err}` : "",
-          ]
-            .filter(Boolean)
-            .join(" • ");
-          return (
-            <Stack direction="row" spacing={0.5} alignItems="center">
-              <StatusChip code={code} />
-              {(row?.lastError || row?.lastCheckedAt) && (
-                <Tooltip title={tip}>
-                  <ErrorOutlineIcon fontSize="small" sx={{ opacity: 0.7 }} />
-                </Tooltip>
-              )}
-            </Stack>
-          );
+    { label: "Chép mã trang", icon: "tag", onClick: () => copyText(row.pageId) },
+    { label: "Chép tên trang", icon: "content_copy", onClick: () => copyText(row.pageName || "") },
+    "-",
+    row.isBusy
+      ? {
+          label: "Bỏ trạng thái bận",
+          hint: "Khi trang bị kẹt dù không còn phát",
+          icon: "link_off",
+          onClick: () => handleClearBusy(row),
+        }
+      : null,
+    row.disabled
+      ? {
+          label: "Bật trang",
+          hint: "Cho hệ thống dùng trang này để phát",
+          icon: "toggle_on",
+          disabled: busy,
+          onClick: () => run(() => enablePage(row._id), "Đã bật trang", "Chưa bật được trang"),
+        }
+      : {
+          label: "Tắt trang",
+          hint: "Hệ thống không tự chọn trang này nữa",
+          icon: "toggle_off",
+          disabled: busy,
+          onClick: () => handleDisable(row),
         },
-        sortComparator: (a, b) => String(a).localeCompare(String(b)),
-      },
-      // Page token (Expire / Never)
-      {
-        field: "pageTokenExpiresAt",
-        headerName: "Page token",
-        flex: 1.0,
-        minWidth: 160,
-        renderCell: ({ row }) => (
-          <Stack spacing={0.5} direction="row" alignItems="center" sx={{ flexWrap: "wrap" }}>
-            <Typography variant="body2">Expire: {formatPageExpire(row)}</Typography>
-            {isNever(row) && <Chip size="small" color="success" label="Never" />}
-          </Stack>
-        ),
-        valueGetter: ({ row }) => formatPageExpire(row),
-      },
-      {
-        field: "longUserExpiresAt",
-        headerName: "User token",
-        flex: 0.9,
-        minWidth: 140,
-        valueGetter: ({ row }) =>
-          row.longUserExpiresAt ? dayjs(row.longUserExpiresAt).fromNow() : "—",
-      },
-      // ➕ NEW: trạng thái Enabled/Disabled
-      {
-        field: "disabled",
-        headerName: "Enabled",
-        flex: 0.7,
-        minWidth: 130,
-        renderCell: ({ row }) =>
-          row.disabled ? (
-            <Chip size="small" label="Disabled" color="default" />
-          ) : (
-            <Chip size="small" label="Enabled" color="success" />
-          ),
-        sortable: false,
-      },
-      {
-        field: "busy",
-        headerName: "Busy",
-        flex: 0.7,
-        minWidth: 120,
-        renderCell: ({ row }) =>
-          row.isBusy ? (
-            <Stack direction="row" spacing={0.5} alignItems="center">
-              <WarningIcon color="warning" fontSize="small" />
-              <Typography variant="body2">Busy</Typography>
-            </Stack>
-          ) : (
-            "—"
-          ),
-        sortable: false,
-      },
-      {
-        field: "actions",
-        headerName: "Actions",
-        minWidth: 260,
-        flex: 1.0,
-        sortable: false,
-        filterable: false,
-        renderCell: ({ row }) => (
-          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
-            {/* toggle enable/disable */}
-            <Tooltip title={row.disabled ? "Enable page" : "Disable page"}>
-              <span>
-                <IconButton
-                  size="small"
-                  disabled={loading}
-                  onClick={() => {
-                    const fn = row.disabled ? enablePage : disablePage;
-                    fn(row._id)
-                      .unwrap()
-                      .then(() => refetch());
-                  }}
-                >
-                  {row.disabled ? (
-                    // ❌ đang disable → switch off
-                    <ToggleOffIcon fontSize="inherit" sx={{ opacity: 0.8 }} />
-                  ) : (
-                    // ✅ đang enable → switch on (màu xanh)
-                    <ToggleOnIcon fontSize="inherit" color="success" />
-                  )}
-                </IconButton>
-              </span>
-            </Tooltip>
+    {
+      label: "Đánh dấu cần đăng nhập lại",
+      icon: "report",
+      danger: true,
+      onClick: () => handleMark(row),
+    },
+  ];
 
-            {/* phần còn lại giữ nguyên */}
-            <Tooltip title="Check now">
-              <span>
-                <IconButton
-                  size="small"
-                  disabled={loading}
-                  onClick={() =>
-                    checkOne(row._id)
-                      .unwrap()
-                      .then(() => refetch())
-                  }
-                >
-                  <RefreshIcon fontSize="inherit" />
-                </IconButton>
-              </span>
-            </Tooltip>
-            <Tooltip title="Đặt cần reauth">
-              <IconButton
-                size="small"
-                onClick={() =>
-                  markReauth(row._id)
-                    .unwrap()
-                    .then(() => refetch())
-                }
-              >
-                <ErrorIcon fontSize="inherit" color="error" />
-              </IconButton>
-            </Tooltip>
-            {row.isBusy && (
-              <Tooltip title="Clear busy">
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    clearBusy(row._id)
-                      .unwrap()
-                      .then(() => refetch())
-                  }
-                >
-                  <CheckCircleIcon fontSize="inherit" color="success" />
-                </IconButton>
-              </Tooltip>
-            )}
-            <Tooltip title="Test live (không tạo live thật)">
-              <span>
-                <IconButton size="small" disabled={loading} onClick={() => handleTestLive(row)}>
-                  <LiveTvIcon fontSize="inherit" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Stack>
-        ),
-      },
-    ],
-    [
-      copy,
-      formatPageExpire,
-      isNever,
-      loading,
-      checkOne,
-      markReauth,
-      clearBusy,
-      refetch,
-      handleTestLive,
-      disablePage,
-      enablePage,
-    ]
-  );
+  let health = null;
+  if (data && !error && !input && !filters.busy && !filters.status && !filters.enabled) {
+    const unchecked = rows.filter((r) => codeOf(r) === "UNKNOWN").length;
+    if (broken.length) {
+      health = (
+        <Health
+          tone="bad"
+          title={`${broken.length} trang không phát được hoặc sắp hỏng`}
+          text="Phần lớn sửa bằng cách thêm lại mã của tài khoản quản lý trang."
+          action={
+            <Button component={Link} to="/admin/fb-boot-tokens" variant="outlined" color="inherit">
+              Mở Tài khoản Facebook gốc
+            </Button>
+          }
+        />
+      );
+    } else if (unchecked) {
+      health = (
+        <Health
+          tone="warn"
+          title={`${unchecked} trang chưa được kiểm tra`}
+          text="Bấm Kiểm tra tất cả để biết trang nào còn phát được."
+        />
+      );
+    } else if (rows.length) {
+      health = <Health tone="good" title="Mọi trang đang bật đều kết nối tốt" />;
+    }
+  }
+
+  let body;
+  if (error) {
+    body = (
+      <div className="kit-card-body">
+        <LoadError error={error} what="danh sách trang Facebook" onRetry={refetch} />
+      </div>
+    );
+  } else if (!data) {
+    body = <LoadingRows />;
+  } else if (!shown.length) {
+    body = filtering ? (
+      <Empty
+        icon="search_off"
+        title="Không có trang nào khớp"
+        text="Thử gõ ngắn hơn hoặc bỏ bớt điều kiện lọc."
+        action={
+          <Button variant="outlined" onClick={clear}>
+            Xoá lọc
+          </Button>
+        }
+      />
+    ) : (
+      <Empty
+        icon="link_off"
+        title="Chưa có trang Facebook nào"
+        text="Thêm tài khoản quản lý trang, hệ thống sẽ tự lấy danh sách trang."
+        action={
+          <Button component={Link} to="/admin/fb-boot-tokens" variant="outlined">
+            Thêm tài khoản Facebook
+          </Button>
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" aria-busy={isFetching} style={{ opacity: isFetching ? 0.6 : 1 }}>
+          {view.map((row) => (
+            <Row key={row._id} row={row} busy={busy} onCheck={handleCheck} actions={actions} />
+          ))}
+        </ul>
+        <div className="kit-pager">
+          <span>
+            {(at - 1) * PAGE_SIZE + 1} đến {(at - 1) * PAGE_SIZE + view.length} trong {shown.length} trang
+            Facebook
+          </span>
+          {totalPages > 1 ? (
+            <Pagination color="primary" count={totalPages} page={at} onChange={(_, v) => setPage(v)} />
+          ) : null}
+        </div>
+      </>
+    );
+  }
 
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <Box sx={{ p: { xs: 1, md: 2 } }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Typography variant="h6" sx={{ flex: 1 }}>
-            Facebook Pages / Tokens
-          </Typography>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => refetch()}
-            startIcon={<RefreshIcon />}
-          >
-            Tải lại
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            onClick={() =>
-              checkAll()
-                .unwrap()
-                .then(() => refetch())
-            }
-            disabled={checkingAll}
-            startIcon={<RefreshIcon />}
-          >
-            Check all
-          </Button>
-        </Stack>
-
-        <Paper variant="outlined">
-          <Stack direction={{ xs: "column", md: "row" }} spacing={1} sx={{ p: 1 }}>
-            <TextField
-              size="small"
-              label="Tìm theo pageId / tên"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              fullWidth
-            />
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-              <Chip
-                label="Busy"
-                color={filters.busy === "1" ? "primary" : "default"}
-                onClick={() => setFilters((s) => ({ ...s, busy: s.busy === "1" ? "" : "1" }))}
-                variant={filters.busy === "1" ? "filled" : "outlined"}
-                size="small"
-              />
-              <Chip
-                label="Not busy"
-                color={filters.busy === "0" ? "primary" : "default"}
-                onClick={() => setFilters((s) => ({ ...s, busy: s.busy === "0" ? "" : "0" }))}
-                variant={filters.busy === "0" ? "filled" : "outlined"}
-                size="small"
-              />
-              <Chip
-                label="Status: NEEDS_REAUTH"
-                onClick={() =>
-                  setFilters((s) => ({
-                    ...s,
-                    status: s.status === "NEEDS_REAUTH" ? "" : "NEEDS_REAUTH",
-                  }))
-                }
-                color={filters.status === "NEEDS_REAUTH" ? "warning" : "default"}
-                variant={filters.status === "NEEDS_REAUTH" ? "filled" : "outlined"}
-                size="small"
-              />
-              {/* ➕ NEW: filter theo enabled/disabled */}
-              <Chip
-                label="Enabled only"
-                color={filters.enabled === "1" ? "primary" : "default"}
-                onClick={() =>
-                  setFilters((s) => ({
-                    ...s,
-                    enabled: s.enabled === "1" ? "" : "1",
-                  }))
-                }
-                variant={filters.enabled === "1" ? "filled" : "outlined"}
-                size="small"
-              />
-              <Chip
-                label="Disabled only"
-                color={filters.enabled === "0" ? "primary" : "default"}
-                onClick={() =>
-                  setFilters((s) => ({
-                    ...s,
-                    enabled: s.enabled === "0" ? "" : "0",
-                  }))
-                }
-                variant={filters.enabled === "0" ? "filled" : "outlined"}
-                size="small"
-              />
-            </Stack>
-          </Stack>
-          <Divider />
-
-          {isFetching && rows.length === 0 ? (
-            <Box sx={{ p: 2 }}>
-              <Alert severity="info">Đang tải...</Alert>
-            </Box>
-          ) : (
-            <Box sx={{ width: "100%" }}>
-              <DataGrid
-                rows={rows}
-                columns={columns}
-                getRowId={(r) => r._id}
-                loading={loading}
-                autoHeight
-                // Hàng tự co giãn theo nội dung
-                getRowHeight={() => "auto"}
-                getEstimatedRowHeight={getEstimatedRowHeight}
-                disableRowSelectionOnClick
-                density="compact"
-                pageSizeOptions={[10, 25, 50, 100]}
-                initialState={{
-                  pagination: { paginationModel: { pageSize: 25, page: 0 } },
-                }}
-                getRowClassName={(params) =>
-                  params?.row?.disabled ? "fb-token-row--disabled" : ""
-                }
-                slots={{ toolbar: GridToolbar }}
-                slotProps={{
-                  toolbar: { showQuickFilter: true, quickFilterProps: { debounceMs: 300 } },
-                }}
-                sx={{
-                  "& .MuiDataGrid-cell": { alignItems: "flex-start", py: 1 },
-                  "& .MuiDataGrid-row": { maxHeight: "fit-content !important" },
-                  "& .MuiDataGrid-cellContent": {
-                    overflow: "visible",
-                    whiteSpace: "normal",
-                  },
-                  "& .MuiDataGrid-columnHeaders": { fontWeight: 700 },
-                  "& .fb-token-row--disabled": {
-                    opacity: 0.6,
-                  },
-                }}
-              />
-            </Box>
-          )}
-        </Paper>
-      </Box>
-
-      {/* Dialog kết quả Test Live */}
-      <Dialog
-        open={liveDlg.open}
-        onClose={() => setLiveDlg({ open: false, row: null, res: null, loading: false })}
-        fullWidth
-        maxWidth="sm"
-      >
-        <DialogTitle>
-          Kết quả Test Live — {liveDlg.row?.pageName || liveDlg.row?.pageId}
-        </DialogTitle>
-        <DialogContent dividers>
-          {liveDlg.loading ? (
-            <Alert severity="info">Đang kiểm tra…</Alert>
-          ) : !liveDlg.res ? (
-            <Alert severity="warning">Không có dữ liệu.</Alert>
-          ) : liveDlg.res.error ? (
-            <Alert severity="error">{liveDlg.res.error}</Alert>
-          ) : (
-            <Stack spacing={1}>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Typography fontWeight={700}>Status:</Typography>
-                <Chip size="small" label={liveDlg.res.status?.code || "UNKNOWN"} />
-              </Stack>
-
-              {Array.isArray(liveDlg.res.status?.problems) &&
-                liveDlg.res.status.problems.length > 0 && (
-                  <Alert severity="warning" sx={{ whiteSpace: "pre-wrap" }}>
-                    {liveDlg.res.status.problems.join(" · ")}
-                  </Alert>
-                )}
-
-              {Array.isArray(liveDlg.res.status?.hints) && liveDlg.res.status.hints.length > 0 && (
-                <Alert severity="info" sx={{ whiteSpace: "pre-wrap" }}>
-                  {liveDlg.res.status.hints.join(" · ")}
-                </Alert>
-              )}
-
-              <Divider />
-
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Typography fontWeight={700}>Read page:</Typography>
-                {liveDlg.res.canRead?.ok ? (
-                  <Chip size="small" color="success" label="OK" />
-                ) : (
-                  <Chip
-                    size="small"
-                    color="error"
-                    label={liveDlg.res.canRead?.reason || "DENIED"}
-                  />
-                )}
-              </Stack>
-
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Typography fontWeight={700}>Live capability:</Typography>
-                {liveDlg.res.canLive?.ok ? (
-                  <Chip size="small" color="success" label="OK" />
-                ) : (
-                  <Chip
-                    size="small"
-                    color="error"
-                    label={liveDlg.res.canLive?.reason || "DENIED"}
-                  />
-                )}
-              </Stack>
-
-              {!!liveDlg.res.dbgPage && (
-                <Typography variant="body2" sx={{ opacity: 0.8 }}>
-                  Token valid: {String(liveDlg.res.dbgPage?.is_valid)} · Expires at:{" "}
-                  {liveDlg.res.dbgPage?.expires_at
-                    ? new Date(liveDlg.res.dbgPage.expires_at * 1000).toLocaleString()
-                    : "—"}
-                </Typography>
-              )}
-            </Stack>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setLiveDlg({ open: false, row: null, res: null, loading: false })}>
-            Đóng
-          </Button>
-          {liveDlg.row?._id && (
-            <Button variant="outlined" onClick={() => handleTestLive(liveDlg.row)}>
-              Test lại
+      <PageTop
+        desc="Trang Facebook nào còn phát trực tiếp được, trang nào cần kết nối lại."
+        actions={
+          <>
+            <Button variant="outlined" color="inherit" onClick={() => refetch()} disabled={isFetching}>
+              Tải lại
             </Button>
-          )}
-        </DialogActions>
-      </Dialog>
+            <Button variant="contained" onClick={handleCheckAll} disabled={busy}>
+              {checkingAll ? "Đang kiểm tra…" : "Kiểm tra tất cả"}
+            </Button>
+          </>
+        }
+      />
+      <div className="kit-stack">
+        {health}
+        {data && rows.length ? (
+          <Stats
+            items={[
+              {
+                label: "Tất cả trang",
+                value: rows.length,
+                active: !onlyBroken,
+                onClick: () => setOnlyBroken(false),
+              },
+              {
+                label: "Cần xử lý",
+                value: broken.length,
+                tone: broken.length ? "bad" : undefined,
+                active: onlyBroken,
+                onClick: () => setOnlyBroken((v) => !v),
+              },
+              { label: "Đang bận phát", value: rows.filter((r) => r.isBusy).length },
+              { label: "Đang tắt", value: rows.filter((r) => r.disabled).length },
+            ]}
+          />
+        ) : null}
+        <FilterBar onClear={filtering ? clear : undefined}>
+          <SearchBox value={input} onChange={setInput} placeholder="Tìm tên hoặc mã trang" />
+          <Pick
+            label="Kết nối"
+            value={filters.status}
+            onChange={(status) => setFilters((s) => ({ ...s, status }))}
+            options={[
+              { value: "", label: "Tất cả" },
+              ...Object.entries(FB_LINK_STATUS)
+                .filter(([k]) => k !== "DISABLED")
+                .map(([value, { label }]) => ({ value, label })),
+            ]}
+          />
+          <Pick
+            label="Đang phát"
+            value={filters.busy}
+            onChange={(v) => setFilters((s) => ({ ...s, busy: v }))}
+            options={[
+              { value: "", label: "Tất cả" },
+              { value: "1", label: "Đang bận" },
+              { value: "0", label: "Đang rảnh" },
+            ]}
+          />
+          <Pick
+            label="Bật tắt"
+            value={filters.enabled}
+            onChange={(enabled) => setFilters((s) => ({ ...s, enabled }))}
+            options={[
+              { value: "", label: "Tất cả" },
+              { value: "1", label: "Đang bật" },
+              { value: "0", label: "Đang tắt" },
+            ]}
+          />
+        </FilterBar>
+        <Section flush className="tl-card">
+          {body}
+        </Section>
+      </div>
+      <PageDetail row={detail} onClose={() => setDetail(null)} />
+      <CheckResult dlg={dlg} onClose={() => setDlg(CLOSED)} onAgain={handleCheck} />
+      <Footer />
     </DashboardLayout>
   );
 }

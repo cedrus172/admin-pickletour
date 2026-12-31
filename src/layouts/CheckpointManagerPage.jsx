@@ -2,53 +2,45 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { toast } from "react-toastify";
+import Icon from "@mui/material/Icon";
 import {
   Alert,
   Autocomplete,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
-  FormControlLabel,
-  Grid,
-  IconButton,
   LinearProgress,
   MenuItem,
   Pagination,
-  Paper,
-  Select,
-  Stack,
-  Switch,
-  Tab,
-  Tabs,
+  Skeleton,
   TextField,
-  Tooltip,
-  Typography,
 } from "dreamspos/ui";
-import CancelIcon from "@mui/icons-material/Cancel";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
-import FactCheckIcon from "@mui/icons-material/FactCheck";
-import GavelIcon from "@mui/icons-material/Gavel";
-import ManageSearchIcon from "@mui/icons-material/ManageSearch";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import RuleIcon from "@mui/icons-material/Rule";
-import SaveIcon from "@mui/icons-material/Save";
-import ScienceIcon from "@mui/icons-material/Science";
-import SecurityIcon from "@mui/icons-material/Security";
-import TimelineIcon from "@mui/icons-material/Timeline";
-import VisibilityIcon from "@mui/icons-material/Visibility";
+import {
+  Empty,
+  Facts,
+  FilterBar,
+  Fold,
+  MoreMenu,
+  PageTop,
+  Pick,
+  SearchBox,
+  Section,
+  Segments,
+  Stats,
+  StatusTag,
+  SwitchRow,
+  Tag,
+  confirmDialog,
+  fmtDateTime,
+  fmtNumber,
+  fmtRelative,
+  statusOf,
+} from "dreamspos/kit";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
 import Footer from "examples/Footer";
-import MDBox from "components/MDBox";
 import { useVerifyQuery } from "slices/authApiSlice";
 import {
   useGetCheckpointAdminEventsQuery,
@@ -68,158 +60,214 @@ import {
   useUpdateCheckpointAdminSettingsMutation,
 } from "slices/checkpointAdminApiSlice";
 import { isStrictSuperAdminUser } from "utils/authz";
+import { Verdict } from "./giamsat/parts";
+import "./checkpoint.css";
 
-const STATUS_OPTIONS = [
-  ["", "Tất cả trạng thái"],
-  ["pending", "Đang chờ"],
-  ["review_required", "Cần review"],
-  ["passed", "Đã qua"],
-  ["failed", "Thất bại"],
-  ["expired", "Hết hạn"],
-  ["cancelled", "Đã huỷ"],
+const T = (label, tone = "default") => ({ label, tone });
+const STATUS = {
+  pending: T("Chờ người dùng xác minh", "warn"),
+  review_required: T("Cần duyệt", "bad"),
+  passed: T("Đã qua", "good"),
+  failed: T("Không qua", "bad"),
+  expired: T("Hết hạn"),
+  cancelled: T("Đã huỷ"),
+};
+const CATEGORY = {
+  auth: T("Đăng nhập"),
+  admin_route: T("Vào trang quản trị"),
+  spam: T("Thao tác dồn dập"),
+  abuse: T("Lạm dụng"),
+  checkpoint: T("Xác minh"),
+  client_signal: T("Thiết bị bất thường"),
+  rate_limit: T("Vượt giới hạn gửi"),
+  system: T("Hệ thống"),
+  critical: T("Rủi ro cao"),
+};
+const OUTCOME = {
+  success: T("Thành công", "good"),
+  failed: T("Thất bại", "warn"),
+  denied: T("Bị từ chối", "warn"),
+  blocked: T("Đã chặn", "warn"),
+  rate_limited: T("Bị giới hạn", "warn"),
+  suspicious: T("Đáng ngờ", "bad"),
+  observed: T("Đã ghi nhận"),
+};
+const SEVERITY = {
+  info: T("Thông tin", "info"),
+  low: T("Thấp"),
+  medium: T("Vừa", "warn"),
+  high: T("Cao", "bad"),
+  critical: T("Rất cao", "bad"),
+};
+const MANDATE_STATUS = {
+  active: T("Đang áp dụng", "warn"),
+  consumed: T("Đã xác minh xong", "good"),
+  cancelled: T("Đã huỷ"),
+  expired: T("Hết hạn"),
+};
+const EVENT_TYPE = {
+  action_checkpoint_required: "Thao tác cần xác minh trước",
+  admin_route_denied: "Bị từ chối vào trang quản trị",
+  checkpoint_admin_unlock_user: "Quản trị mở khoá cho người dùng",
+  checkpoint_code_failed: "Nhập sai mã xác minh",
+  checkpoint_code_resend: "Gửi lại mã xác minh",
+  checkpoint_manual_mandate_cancelled: "Quản trị huỷ yêu cầu xác minh",
+  checkpoint_manual_mandate_created: "Quản trị đặt yêu cầu xác minh",
+  checkpoint_passed: "Xác minh thành công",
+  checkpoint_required: "Bị yêu cầu xác minh",
+  checkpoint_review_required: "Chờ quản trị duyệt xác minh",
+  checkpoint_session_reused: "Dùng lại lượt xác minh đang mở",
+  checkpoint_settings_updated: "Thay đổi cài đặt xác minh",
+  impactful_write: "Thao tác thay đổi dữ liệu",
+  login_failed_bad_password: "Đăng nhập sai mật khẩu",
+  login_failed_unknown_account: "Đăng nhập tài khoản không tồn tại",
+  login_success: "Đăng nhập thành công",
+  rate_limited: "Gửi yêu cầu quá nhanh",
+};
+const FACTOR = {
+  email_otp: "Mã gửi qua email",
+  phone_otp: "Mã gửi qua điện thoại",
+  email_otp_or_phone_otp: "Mã gửi qua email hoặc điện thoại",
+  cccd_upload: "Ảnh căn cước",
+  face_video: "Video khuôn mặt",
+};
+const FACTOR_STATUS = {
+  pending: T("chưa làm"),
+  sent: T("đã gửi mã"),
+  submitted: T("đã gửi, chờ duyệt", "warn"),
+  passed: T("đã qua", "good"),
+  failed: T("không đạt", "bad"),
+};
+const METHOD = { email_otp: "Email", zalo_otp: "Điện thoại (Zalo)" };
+const DECISION = { approved: "duyệt", rejected: "từ chối", cancelled: "huỷ" };
+const LEVEL_NOTE = {
+  1: "Mức 1: nhập mã",
+  2: "Mức 2: mã và căn cước",
+  3: "Mức 3: mã, căn cước và khuôn mặt",
+};
+const CONFIDENCE = {
+  low: "Thấp",
+  medium: "Vừa",
+  high: "Cao",
+  allowlisted: "Được miễn",
+  role_bypass: "Miễn theo vai trò",
+  trusted_device: "Thiết bị đã tin cậy",
+  manual_admin: "Do quản trị đặt",
+  no_manual_mandate: "Không có yêu cầu nào",
+  missing_factor: "Tài khoản thiếu email và điện thoại",
+  system_disabled: "Hệ thống đang tắt",
+};
+const WINDOW = {
+  "1h": "trong 1 giờ",
+  "24h": "trong 24 giờ",
+  "7d": "trong 7 ngày",
+  "30d": "trong 30 ngày",
+};
+
+const options = (map, all) => [
+  { value: "", label: all },
+  ...Object.entries(map).map(([value, s]) => ({ value, label: s.label })),
 ];
-
-const CATEGORY_OPTIONS = [
-  ["", "Tất cả category"],
-  ["auth", "Auth"],
-  ["admin_route", "Admin route"],
-  ["spam", "Spam"],
-  ["abuse", "Abuse"],
-  ["checkpoint", "Checkpoint"],
-  ["client_signal", "Client signal"],
-  ["rate_limit", "Rate limit"],
-  ["system", "System"],
+const STATUS_OPTIONS = options(STATUS, "Tất cả");
+const CATEGORY_OPTIONS = options(
+  Object.fromEntries(Object.entries(CATEGORY).filter(([key]) => key !== "critical")),
+  "Tất cả"
+);
+const OUTCOME_OPTIONS = options(OUTCOME, "Tất cả");
+const SEVERITY_OPTIONS = options(SEVERITY, "Tất cả");
+// Mặc định chỉ xem yêu cầu đang áp dụng nên để lên đầu
+const MANDATE_STATUS_OPTIONS = options(MANDATE_STATUS, "Tất cả").sort(
+  (a, b) => (b.value === "active") - (a.value === "active")
+);
+const LEVEL_OPTIONS = [
+  { value: "", label: "Tất cả" },
+  { value: "1", label: "Mức 1" },
+  { value: "2", label: "Mức 2" },
+  { value: "3", label: "Mức 3" },
 ];
-
-const OUTCOME_OPTIONS = [
-  ["", "Tất cả outcome"],
-  ["success", "Success"],
-  ["failed", "Failed"],
-  ["denied", "Denied"],
-  ["blocked", "Blocked"],
-  ["rate_limited", "Rate limited"],
-  ["suspicious", "Suspicious"],
-  ["observed", "Observed"],
+const pageSizes = (first) =>
+  [first, ...[10, 20, 30, 50, 100].filter((n) => n !== first)].map((n) => ({
+    value: n,
+    label: `${n} dòng`,
+  }));
+const DAY_OPTIONS = [
+  { value: 30, label: "30 ngày" },
+  { value: 1, label: "24 giờ" },
+  { value: 7, label: "7 ngày" },
+  { value: 90, label: "90 ngày" },
 ];
-
-const SEVERITY_OPTIONS = [
-  ["", "Tất cả severity"],
-  ["info", "Info"],
-  ["low", "Low"],
-  ["medium", "Medium"],
-  ["high", "High"],
-  ["critical", "Critical"],
+const TABS = [
+  { value: "overview", label: "Tổng quan" },
+  { value: "sessions", label: "Lượt xác minh" },
+  { value: "events", label: "Nhật ký an ninh" },
+  { value: "manual", label: "Đặt thủ công" },
+  { value: "insight", label: "Tra cứu" },
+  { value: "config", label: "Cài đặt" },
 ];
-
-const MANDATE_STATUS_OPTIONS = [
-  ["", "Tất cả mandate"],
-  ["active", "Đang áp"],
-  ["consumed", "Đã hoàn tất"],
-  ["cancelled", "Đã huỷ"],
-  ["expired", "Hết hạn"],
+const CONFIG_TABS = [
+  { value: "settings", label: "Quy tắc" },
+  { value: "allowlist", label: "Danh sách miễn xác minh" },
+  { value: "simulator", label: "Chạy thử quy tắc" },
+  { value: "policy", label: "Đang áp dụng" },
 ];
-
-const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+const isConfigTab = (tab) => CONFIG_TABS.some((t) => t.value === tab);
 
 const RULE_LABELS = {
   authFailedDay: "Đăng nhập sai trong ngày",
-  authFailedDayBurst: "Burst đăng nhập sai",
+  authFailedDayBurst: "Đăng nhập sai dồn dập trong ngày",
   authFailedWeek: "Đăng nhập sai nhiều ngày",
-  adminDeniedDay: "Admin route bị từ chối/ngày",
-  adminDeniedWeek: "Admin route bị từ chối/tuần",
-  spamHour: "Spam thao tác/giờ",
-  spamDay: "Spam thao tác/ngày",
-  rateLimitedDay: "Rate limit/ngày",
-  checkpointFailedWeek: "Sai checkpoint/tuần",
-  abuseWeek: "Abuse bị chặn/tuần",
-  clientSuspiciousDay: "Client suspicious/ngày",
-  criticalMonth: "High/Critical trong tháng",
+  adminDeniedDay: "Bị từ chối vào trang quản trị trong ngày",
+  adminDeniedWeek: "Bị từ chối vào trang quản trị trong tuần",
+  spamHour: "Thao tác dồn dập trong giờ",
+  spamDay: "Thao tác dồn dập trong ngày",
+  rateLimitedDay: "Gửi yêu cầu quá nhanh trong ngày",
+  checkpointFailedWeek: "Xác minh sai trong tuần",
+  abuseWeek: "Lạm dụng bị chặn trong tuần",
+  clientSuspiciousDay: "Thiết bị bất thường trong ngày",
+  criticalMonth: "Rủi ro cao trong tháng",
 };
 
 const DAMPENER_LABELS = {
   authSuccessWeek: "Đăng nhập thành công gần đây",
-  checkpointPassedMonth: "Đã qua checkpoint gần đây",
-  verifiedIdentity: "Đã xác minh CCCD",
+  checkpointPassedMonth: "Đã qua xác minh gần đây",
+  verifiedIdentity: "Đã xác minh căn cước",
   agedAccount: "Tài khoản lâu năm",
+};
+const DAMPENER_UNIT = {
+  authSuccessWeek: "Từ (lần)",
+  checkpointPassedMonth: "Từ (lần)",
+  verifiedIdentity: "Từ (lần)",
+  agedAccount: "Từ (ngày)",
 };
 
 const COUNTER_FIELDS = [
-  ["authFailedDay", "Auth fail 24h"],
-  ["authFailedWeek", "Auth fail 7d"],
-  ["authSuccessWeek", "Auth success 7d"],
-  ["adminDeniedDay", "Admin denied 24h"],
-  ["adminDeniedWeek", "Admin denied 7d"],
-  ["spamHour", "Spam 1h"],
-  ["spamDay", "Spam 24h"],
-  ["rateLimitedDay", "Rate limit 24h"],
-  ["checkpointFailedWeek", "Checkpoint fail 7d"],
-  ["checkpointPassedMonth", "Checkpoint pass 30d"],
-  ["abuseWeek", "Abuse 7d"],
-  ["clientSuspiciousDay", "Client suspicious 24h"],
-  ["criticalMonth", "High/Critical 30d"],
+  ["authFailedDay", "Đăng nhập sai, 24 giờ"],
+  ["authFailedWeek", "Đăng nhập sai, 7 ngày"],
+  ["authSuccessWeek", "Đăng nhập đúng, 7 ngày"],
+  ["adminDeniedDay", "Bị từ chối vào quản trị, 24 giờ"],
+  ["adminDeniedWeek", "Bị từ chối vào quản trị, 7 ngày"],
+  ["spamHour", "Thao tác dồn dập, 1 giờ"],
+  ["spamDay", "Thao tác dồn dập, 24 giờ"],
+  ["rateLimitedDay", "Gửi quá nhanh, 24 giờ"],
+  ["checkpointFailedWeek", "Xác minh sai, 7 ngày"],
+  ["checkpointPassedMonth", "Đã qua xác minh, 30 ngày"],
+  ["abuseWeek", "Lạm dụng, 7 ngày"],
+  ["clientSuspiciousDay", "Thiết bị bất thường, 24 giờ"],
+  ["criticalMonth", "Rủi ro cao, 30 ngày"],
 ];
 
 const ALLOWLIST_GROUPS = [
-  ["users", "User ID"],
+  ["users", "Mã người dùng"],
   ["emails", "Email"],
   ["phones", "Số điện thoại"],
-  ["deviceIds", "Device ID"],
-  ["ips", "IP"],
+  ["deviceIds", "Mã thiết bị"],
+  ["ips", "Địa chỉ IP"],
 ];
 
-const statusLabel = {
-  pending: "Đang chờ",
-  review_required: "Cần review",
-  passed: "Đã qua",
-  failed: "Thất bại",
-  expired: "Hết hạn",
-  cancelled: "Đã huỷ",
-};
-
-const factorLabel = {
-  email_otp: "Email OTP",
-  phone_otp: "Phone OTP",
-  cccd_upload: "CCCD",
-  face_video: "Face video",
-};
-
-const methodLabel = {
-  email_otp: "Email",
-  zalo_otp: "Phone OTP",
-};
-
-const statusColor = (status) => {
-  if (status === "passed") return "success";
-  if (status === "review_required") return "error";
-  if (status === "pending") return "warning";
-  if (status === "failed") return "error";
-  return "default";
-};
-
-const severityColor = (severity) => {
-  if (severity === "critical" || severity === "high") return "error";
-  if (severity === "medium") return "warning";
-  if (severity === "info") return "info";
-  return "default";
-};
-
-const outcomeColor = (outcome) => {
-  if (outcome === "success") return "success";
-  if (["failed", "denied", "blocked", "rate_limited"].includes(outcome)) return "warning";
-  if (outcome === "suspicious") return "error";
-  return "default";
-};
-
-const fmtDate = (value) => {
-  if (!value) return "Không có";
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "Không có";
-  return date.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-};
-
-const shortId = (value) => {
-  const text = String(value || "");
-  return text.length > 10 ? `${text.slice(0, 6)}...${text.slice(-4)}` : text || "-";
+const OPEN_STATUSES = ["pending", "review_required"];
+const levelTone = (level) => {
+  if (level >= 3) return "bad";
+  return level >= 2 ? "warn" : "default";
 };
 
 const userOptionId = (user) => String(user?._id || user?.id || "").trim();
@@ -242,11 +290,9 @@ const userSearchOptionLabel = (user) => {
   const name = String(user.name || user.fullName || "").trim();
   const email = String(user.email || "").trim();
   const phone = String(user.phone || "").trim();
-  const main = nickname || name || email || phone || shortId(userOptionId(user));
-  const tail = [name && name !== main ? name : "", email, phone]
-    .filter(Boolean)
-    .join(" • ");
-  return tail ? `${main} • ${tail}` : main;
+  const main = nickname || name || email || phone || userOptionId(user);
+  const tail = [name && name !== main ? name : "", email, phone].filter(Boolean).join(", ");
+  return tail ? `${main}, ${tail}` : main;
 };
 
 const jsonPreview = (value) => {
@@ -259,14 +305,10 @@ const jsonPreview = (value) => {
 
 const clone = (value) => JSON.parse(JSON.stringify(value || {}));
 
-const apiErrorMessage = (error, fallback = "Thao tác thất bại.") =>
-  error?.data?.message ||
-  error?.data?.error ||
-  error?.error ||
-  error?.message ||
-  fallback;
+const apiErrorMessage = (error, fallback = "Chưa làm được, thử lại sau.") =>
+  error?.data?.message || error?.data?.error || error?.error || error?.message || fallback;
 
-const apiErrorKey = (error, fallback = "Thao tác thất bại.") =>
+const apiErrorKey = (error, fallback = "Chưa làm được, thử lại sau.") =>
   `${error?.status || error?.originalStatus || "api"}:${apiErrorMessage(error, fallback)}`;
 
 const getPathValue = (target, path, fallback = "") =>
@@ -283,158 +325,130 @@ const setPathValue = (target, path, value) => {
   return target;
 };
 
+const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 const toNumber = (value) => {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
 };
 
-function MetricCard({ label, value, caption, icon, color = "primary" }) {
+/* ── Khối nhỏ dùng lại ── */
+function UserName({ user }) {
+  if (!user) return <span className="kit-sub">Chưa đăng nhập</span>;
+  const name = user.name || user.nickname || user.email || user.phone || "Chưa có tên";
+  const contact = [user.email, user.phone].filter((v) => v && v !== name)[0];
   return (
-    <Card sx={{ height: "100%", borderRadius: 3 }}>
-      <CardContent>
-        <Stack direction="row" spacing={1} alignItems="center">
-          {icon}
-          <Typography variant="body2" color="text.secondary">
-            {label}
-          </Typography>
-        </Stack>
-        <Typography variant="h4" sx={{ mt: 1, fontWeight: 900 }} color={`${color}.main`}>
-          {value}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
-          {caption}
-        </Typography>
-      </CardContent>
-    </Card>
+    <div>
+      <strong className="kit-item-name">{name}</strong>
+      {contact ? <div className="kit-sub ck-wrap">{contact}</div> : null}
+    </div>
   );
 }
 
-function SectionTitle({ icon, title, subtitle }) {
-  return (
-    <Stack direction="row" spacing={1.25} alignItems="flex-start">
-      <Box sx={{ mt: 0.25 }}>{icon}</Box>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="h6" sx={{ fontWeight: 900 }}>
-          {title}
-        </Typography>
-        {subtitle ? (
-          <Typography variant="body2" color="text.secondary">
-            {subtitle}
-          </Typography>
-        ) : null}
-      </Box>
-    </Stack>
-  );
+function LevelTag({ level }) {
+  return <Tag tone={levelTone(level)}>Mức {level ?? 0}</Tag>;
 }
 
-function UserBlock({ user }) {
-  if (!user) return <Typography variant="body2">Không có user</Typography>;
-  return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography variant="body2" sx={{ fontWeight: 800 }} noWrap title={user.name || user.email}>
-        {user.name || user.nickname || user.email || shortId(user._id)}
-      </Typography>
-      <Typography variant="caption" color="text.secondary" noWrap display="block" title={user.email}>
-        {user.email || user.phone || shortId(user._id)}
-      </Typography>
-    </Box>
-  );
-}
-
-function FactorChips({ factors }) {
+function FactorTags({ factors }) {
   const items = Array.isArray(factors) ? factors : [];
-  if (!items.length) return <Chip size="small" label="Không có factor" />;
+  if (!items.length) return null;
   return (
-    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-      {items.map((factor) => (
-        <Chip
-          key={factor.key}
-          size="small"
-          color={factor.status === "passed" ? "success" : factor.status === "failed" ? "error" : "default"}
-          variant={factor.status === "passed" ? "filled" : "outlined"}
-          label={`${factorLabel[factor.key] || factor.key}: ${factor.status}`}
-        />
-      ))}
-    </Stack>
+    <div className="gs-tags">
+      {items.map((factor) => {
+        const st = FACTOR_STATUS[factor.status] || T(factor.status || "chưa rõ");
+        return (
+          <Tag key={factor.key} tone={st.tone}>
+            {FACTOR[factor.key] || factor.key}: {st.label}
+          </Tag>
+        );
+      })}
+    </div>
   );
 }
 
-function RiskChips({ risk }) {
-  const signals = Array.isArray(risk?.signals) ? risk.signals : [];
-  return (
-    <Stack spacing={0.75}>
-      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-        <Chip size="small" color="warning" label={`Score ${risk?.score ?? 0}`} />
-        <Chip size="small" variant="outlined" label={`Raw ${risk?.rawScore ?? risk?.score ?? 0}`} />
-        <Chip size="small" variant="outlined" label={risk?.confidence || "low"} />
-      </Stack>
-      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-        {signals.slice(0, 4).map((signal) => (
-          <Chip
-            key={`${signal.key}-${signal.window}`}
-            size="small"
-            variant="outlined"
-            label={signal.reason || signal.key}
-          />
-        ))}
-        {!signals.length ? <Chip size="small" label="Chưa có signal" /> : null}
-      </Stack>
-    </Stack>
+const riskReasons = (risk) =>
+  (Array.isArray(risk?.signals) ? risk.signals : []).map(
+    (signal) => signal.reason || RULE_LABELS[signal.key] || signal.key
   );
-}
 
 function EvidenceLinks({ evidence }) {
   const items = Array.isArray(evidence) ? evidence : [];
-  if (!items.length) return <Chip size="small" label="Chưa có bằng chứng" />;
+  if (!items.length) return <p className="kit-sub">Người dùng chưa gửi ảnh hay video nào.</p>;
+  const kinds = { front: "mặt trước", back: "mặt sau", video: "video", image: "ảnh" };
   return (
-    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+    <div className="kit-row">
       {items.map((item, index) => (
         <Button
+          // eslint-disable-next-line react/no-array-index-key
           key={`${item.url}-${index}`}
           size="small"
           variant="outlined"
+          color="inherit"
           href={item.url}
           target="_blank"
           rel="noreferrer"
         >
-          {factorLabel[item.factor] || item.factor} {item.kind || index + 1}
+          Xem {(FACTOR[item.factor] || item.factor || "tệp").toLowerCase()}{" "}
+          {kinds[item.kind] || item.kind || index + 1}
         </Button>
       ))}
-    </Stack>
+    </div>
   );
 }
 
-function CountChips({ counts, colorForKey }) {
+function Counts({ counts, map = {}, name }) {
   const rows = Object.entries(counts || {}).filter(([, count]) => Number(count || 0) > 0);
-  if (!rows.length) return <Chip size="small" label="Không có dữ liệu" />;
+  if (!rows.length) return <p className="kit-sub">Chưa có số liệu.</p>;
   return (
-    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+    <ul className="ck-counts">
       {rows.map(([key, count]) => (
-        <Chip
-          key={key}
-          size="small"
-          color={colorForKey ? colorForKey(key) : "default"}
-          variant="outlined"
-          label={`${statusLabel[key] || key}: ${count}`}
-        />
+        <li key={key}>
+          <span>{name ? name(key) : statusOf(map, key).label}</span>
+          <b className="kit-num">{fmtNumber(count)}</b>
+        </li>
       ))}
-    </Stack>
+    </ul>
   );
 }
 
-function FilterSelect({ value, onChange, options, minWidth = 180 }) {
+function EventRows({ events, showUser = false, emptyText = "Chưa ghi nhận sự kiện nào." }) {
+  if (!events?.length) return <p className="kit-sub">{emptyText}</p>;
   return (
-    <Select size="small" value={value} onChange={(event) => onChange(event.target.value)} sx={{ minWidth }}>
-      {options.map(([optionValue, label]) => (
-        <MenuItem key={optionValue || "all"} value={optionValue}>
-          {label}
-        </MenuItem>
-      ))}
-    </Select>
+    <ul className="gs-events">
+      {events.map((event) => {
+        const user = event.subjectUser || event.user;
+        const where = [
+          showUser && user ? user.name || user.nickname || user.email || user.phone : "",
+          event.deviceName,
+          event.ip ? `IP ${event.ip}` : "",
+        ].filter(Boolean);
+        return (
+          <li key={event._id}>
+            <div>
+              <div className="kit-row">
+                <strong>{EVENT_TYPE[event.type] || event.type}</strong>
+                <StatusTag map={OUTCOME} value={event.outcome} />
+                {["high", "critical"].includes(event.severity) ? (
+                  <Tag tone="bad">
+                    Rủi ro {statusOf(SEVERITY, event.severity).label.toLowerCase()}
+                  </Tag>
+                ) : null}
+              </div>
+              <div className="kit-sub">
+                {[statusOf(CATEGORY, event.category).label, ...where].join(", ")}
+              </div>
+            </div>
+            <span className="kit-sub kit-num" title={fmtDateTime(event.createdAt)}>
+              {fmtRelative(event.createdAt)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-function NumberSetting({ label, value, onChange, min = 0, max = 10000, width = 150 }) {
+function NumberSetting({ label, value, onChange, min = 0, max = 10000, hint }) {
   return (
     <TextField
       size="small"
@@ -443,59 +457,117 @@ function NumberSetting({ label, value, onChange, min = 0, max = 10000, width = 1
       value={value ?? 0}
       onChange={(event) => onChange(toNumber(event.target.value))}
       inputProps={{ min, max }}
-      sx={{ minWidth: width }}
+      helperText={hint}
+      fullWidth
     />
   );
 }
 
-function ResolveDialog({ open, session, action, onClose, onConfirm, loading }) {
+function TabLoading() {
+  return (
+    <div className="kit-stack" aria-busy="true">
+      <Skeleton variant="rounded" height={84} />
+      <Skeleton variant="rounded" height={260} />
+    </div>
+  );
+}
+
+function TabError({ error, text, onRetry }) {
+  return (
+    <Alert
+      severity="error"
+      action={
+        <Button size="small" onClick={onRetry}>
+          Tải lại
+        </Button>
+      }
+    >
+      {text} {apiErrorMessage(error, "")}
+    </Alert>
+  );
+}
+
+function Pager({ query, filters, onPage, unit }) {
+  const totalPages = query.data?.totalPages || 1;
+  return (
+    <div className="kit-pager">
+      <span>
+        {fmtNumber(query.data?.total)} {unit}
+      </span>
+      {totalPages > 1 ? (
+        <Pagination
+          color="primary"
+          page={filters.page}
+          count={totalPages}
+          onChange={(_, page) => onPage(page)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/* ── Duyệt, từ chối, huỷ một lượt xác minh ── */
+const RESOLVE = {
+  approve: {
+    title: "Duyệt lượt xác minh này?",
+    text: "Người dùng vào được tài khoản ngay và thiết bị của họ được tin cậy trong thời gian đã cài đặt.",
+    button: "Duyệt",
+    color: "primary",
+  },
+  reject: {
+    title: "Từ chối lượt xác minh này?",
+    text: "Người dùng chưa vào được tài khoản. Hãy ghi rõ lý do để người khác trong đội biết.",
+    button: "Từ chối",
+    color: "error",
+  },
+  cancel: {
+    title: "Huỷ lượt xác minh này?",
+    text: "Lượt này dừng lại và không dùng được nữa. Lần đăng nhập sau hệ thống sẽ xét lại từ đầu.",
+    button: "Huỷ lượt xác minh",
+    color: "error",
+  },
+};
+
+function ResolveDialog({ session, action, noteRequired, onClose, onConfirm, loading }) {
   const [note, setNote] = useState("");
-
-  const title =
-    action === "approve"
-      ? "Mở checkpoint"
-      : action === "reject"
-      ? "Từ chối checkpoint"
-      : "Huỷ checkpoint";
-
+  const copy = RESOLVE[action] || RESOLVE.cancel;
+  const needNote = action === "reject" && noteRequired;
   const handleConfirm = async () => {
     try {
       await onConfirm({ id: session?._id, action, note });
       setNote("");
     } catch {
-      // Toast đã được hiển thị ở handler cha.
+      // Thông báo lỗi đã hiện ở hàm cha.
     }
   };
-
   return (
-    <Dialog open={open} onClose={loading ? undefined : onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{title}</DialogTitle>
+    <Dialog open onClose={loading ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{copy.title}</DialogTitle>
       <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <Alert severity={action === "approve" ? "success" : "warning"}>
-            {session?.user?.email || session?.user?.phone || shortId(session?._id)}
-          </Alert>
+        <div className="gs-gap">
+          <UserName user={session?.user} />
+          <p>{copy.text}</p>
           <TextField
-            label="Ghi chú review"
+            label={needNote ? "Lý do (bắt buộc)" : "Ghi chú"}
             value={note}
             onChange={(event) => setNote(event.target.value)}
             multiline
             minRows={3}
             fullWidth
           />
-        </Stack>
+        </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={loading}>
-          Đóng
+        <Button variant="outlined" color="inherit" onClick={onClose} disabled={loading}>
+          Quay lại
         </Button>
         <Button
           variant="contained"
-          color={action === "approve" ? "success" : action === "reject" ? "warning" : "inherit"}
+          color={copy.color}
           onClick={handleConfirm}
-          disabled={loading || !session?._id}
+          disabled={loading || !session?._id || (needNote && !note.trim())}
         >
-          Xác nhận
+          {loading ? "Đang xử lý…" : copy.button}
         </Button>
       </DialogActions>
     </Dialog>
@@ -504,549 +576,586 @@ function ResolveDialog({ open, session, action, onClose, onConfirm, loading }) {
 
 function SessionDetailDialog({ session, events = [], loadingEvents, open, onClose, onResolve }) {
   if (!session) return null;
-  const canUnlock = ["pending", "review_required"].includes(session.status);
-  const canStop = ["pending", "review_required"].includes(session.status);
+  const isOpen = OPEN_STATUSES.includes(session.status);
+  const reasons = riskReasons(session.risk);
+  const review = session.review || {};
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle>Chi tiết checkpoint {shortId(session._id)}</DialogTitle>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Lượt xác minh</DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2}>
-          <Grid container spacing={2}>
-            <Grid item xs={12} md={4}>
-              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, height: "100%" }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 900, mb: 1 }}>
-                  Người dùng
-                </Typography>
-                <UserBlock user={session.user} />
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-                  <Chip size="small" color={statusColor(session.status)} label={statusLabel[session.status] || session.status} />
-                  <Chip size="small" color={session.level >= 3 ? "error" : session.level >= 2 ? "warning" : "default"} label={`Level ${session.level}`} />
-                  <Chip size="small" variant="outlined" label={methodLabel[session.delivery?.method] || session.delivery?.method || "-"} />
-                </Stack>
-              </Paper>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, height: "100%" }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 900, mb: 1 }}>
-                  Thời gian
-                </Typography>
-                <Typography variant="body2">Tạo: {fmtDate(session.createdAt)}</Typography>
-                <Typography variant="body2">Hết hạn: {fmtDate(session.expiresAt)}</Typography>
-                <Typography variant="body2">Trust tới: {fmtDate(session.trustExpiresAt)}</Typography>
-              </Paper>
-            </Grid>
-            <Grid item xs={12} md={4}>
-              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, height: "100%" }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 900, mb: 1 }}>
-                  Ngữ cảnh request
-                </Typography>
-                <Typography variant="body2">IP: {session.request?.ip || "-"}</Typography>
-                <Typography variant="body2">Device: {session.request?.deviceName || session.request?.deviceId || "-"}</Typography>
-                <Typography variant="body2">Reason: {session.request?.reason || "-"}</Typography>
-              </Paper>
-            </Grid>
-          </Grid>
-
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 900, mb: 1 }}>
-              Factor
-            </Typography>
-            <FactorChips factors={session.factors} />
-          </Paper>
-
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 900, mb: 1 }}>
-              Bằng chứng
-            </Typography>
-            <EvidenceLinks evidence={session.evidence} />
-          </Paper>
-
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 900, mb: 1 }}>
-              Risk engine
-            </Typography>
-            <RiskChips risk={session.risk} />
-            <Grid container spacing={2} sx={{ mt: 0.5 }}>
-              <Grid item xs={12} md={6}>
-                <Typography variant="caption" color="text.secondary">
-                  Counters
-                </Typography>
-                <Box
-                  component="pre"
-                  sx={{ mt: 0.5, p: 1, bgcolor: "action.hover", borderRadius: 1, overflow: "auto" }}
-                >
-                  {jsonPreview(session.risk?.counters)}
-                </Box>
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <Typography variant="caption" color="text.secondary">
-                  Dampeners
-                </Typography>
-                <Box
-                  component="pre"
-                  sx={{ mt: 0.5, p: 1, bgcolor: "action.hover", borderRadius: 1, overflow: "auto" }}
-                >
-                  {jsonPreview(session.risk?.dampeners)}
-                </Box>
-              </Grid>
-            </Grid>
-          </Paper>
-
-          {session.review?.decision ? (
+        <div className="kit-stack gs-facts">
+          <div className="ck-top">
+            <UserName user={session.user} />
+            <div className="gs-tags">
+              <StatusTag map={STATUS} value={session.status} />
+              <LevelTag level={session.level} />
+            </div>
+          </div>
+          {review.decision ? (
             <Alert severity="info">
-              Review: {session.review.decision} bởi{" "}
-              {session.review.reviewedBy?.email || session.review.reviewedBy?.name || "admin"} lúc{" "}
-              {fmtDate(session.review.reviewedAt)}
-              {session.review.note ? ` | ${session.review.note}` : ""}
+              {review.reviewedBy?.name || review.reviewedBy?.email || "Quản trị viên"} đã{" "}
+              {DECISION[review.decision] || review.decision} lúc {fmtDateTime(review.reviewedAt)}
+              {review.note ? `. Ghi chú: ${review.note}` : "."}
             </Alert>
           ) : null}
-
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-            <Stack spacing={1.25}>
-              <SectionTitle icon={<TimelineIcon color="primary" />} title="Timeline liên quan" />
-              {loadingEvents ? <LinearProgress /> : null}
-              {(events || []).slice(0, 30).map((event) => (
-                <Paper key={event._id} variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="space-between">
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography variant="body2" sx={{ fontWeight: 800 }} noWrap>
-                        {event.type}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {fmtDate(event.createdAt)} | {event.path || event.routeGroup || event.ip || "-"}
-                      </Typography>
-                    </Box>
-                    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                      <Chip size="small" label={event.category} />
-                      <Chip size="small" color={outcomeColor(event.outcome)} label={event.outcome} />
-                      <Chip size="small" color={severityColor(event.severity)} label={event.severity} />
-                    </Stack>
-                  </Stack>
-                </Paper>
-              ))}
-              {!events?.length && !loadingEvents ? <Alert severity="info">Chưa có event liên quan.</Alert> : null}
-            </Stack>
-          </Paper>
-        </Stack>
+          <div>
+            <h6 className="gs-h">Vì sao phải xác minh</h6>
+            {reasons.length ? (
+              <ul className="ck-reasons">
+                {reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="kit-sub">Hệ thống không ghi lại dấu hiệu cụ thể.</p>
+            )}
+          </div>
+          <div>
+            <h6 className="gs-h">Các bước xác minh</h6>
+            {session.factors?.length ? (
+              <FactorTags factors={session.factors} />
+            ) : (
+              <p className="kit-sub">Chưa có bước nào.</p>
+            )}
+          </div>
+          <div>
+            <h6 className="gs-h">Ảnh và video đã gửi</h6>
+            <EvidenceLinks evidence={session.evidence} />
+          </div>
+          <Facts
+            rows={[
+              ["Bắt đầu lúc", fmtDateTime(session.createdAt)],
+              ["Hết hạn lúc", fmtDateTime(session.expiresAt)],
+              ["Tin cậy thiết bị tới", fmtDateTime(session.trustExpiresAt)],
+              ["Gửi mã qua", METHOD[session.delivery?.method] || session.delivery?.method],
+              ["Nơi nhận mã", session.delivery?.targetMasked || "—"],
+              ["Thiết bị", session.request?.deviceName || "Chưa rõ tên"],
+              ["Địa chỉ IP", session.request?.ip || "—"],
+              ["Điểm rủi ro", fmtNumber(session.risk?.score)],
+            ]}
+          />
+          <div>
+            <h6 className="gs-h">Diễn biến liên quan</h6>
+            {loadingEvents ? (
+              <LinearProgress />
+            ) : (
+              <EventRows events={(events || []).slice(0, 30)} />
+            )}
+          </div>
+          <Fold>
+            <div className="gs-gap">
+              <Facts
+                rows={[
+                  ["Mã lượt xác minh", session._id],
+                  ["Mã thiết bị", session.request?.deviceId || "—"],
+                  ["Lý do yêu cầu", session.request?.reason || "—"],
+                  ["Điểm trước khi giảm", fmtNumber(session.risk?.rawScore ?? session.risk?.score)],
+                  [
+                    "Độ chắc chắn",
+                    CONFIDENCE[session.risk?.confidence] || session.risk?.confidence || "Thấp",
+                  ],
+                ]}
+              />
+              <h6 className="gs-h">Số lần ghi nhận</h6>
+              <pre className="gs-pre">{jsonPreview(session.risk?.counters)}</pre>
+              <h6 className="gs-h">Điểm được giảm</h6>
+              <pre className="gs-pre">{jsonPreview(session.risk?.dampeners)}</pre>
+            </div>
+          </Fold>
+        </div>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Đóng</Button>
-        {canStop ? (
-          <Button color="inherit" startIcon={<CancelIcon />} onClick={() => onResolve(session, "cancel")}>
-            Huỷ
-          </Button>
-        ) : null}
-        {canStop ? (
-          <Button color="warning" startIcon={<ErrorOutlineIcon />} onClick={() => onResolve(session, "reject")}>
-            Từ chối
-          </Button>
-        ) : null}
-        {canUnlock ? (
-          <Button color="success" variant="contained" startIcon={<CheckCircleIcon />} onClick={() => onResolve(session, "approve")}>
-            Mở checkpoint
-          </Button>
+        <Button variant="outlined" color="inherit" onClick={onClose}>
+          Đóng
+        </Button>
+        {isOpen ? (
+          <>
+            <Button color="error" onClick={() => onResolve(session, "cancel")}>
+              Huỷ lượt này
+            </Button>
+            <Button variant="outlined" color="error" onClick={() => onResolve(session, "reject")}>
+              Từ chối
+            </Button>
+            <Button variant="contained" onClick={() => onResolve(session, "approve")}>
+              Duyệt
+            </Button>
+          </>
         ) : null}
       </DialogActions>
     </Dialog>
   );
 }
 
-function OverviewTab({ overview, loading, error }) {
-  if (loading) {
-    return (
-      <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-        <CircularProgress />
-      </Card>
-    );
-  }
-
-  if (error) {
-    return <Alert severity="error">{error?.data?.message || "Không tải được tổng quan checkpoint."}</Alert>;
-  }
-
-  const summary = overview?.summary || {};
-
+/* ── Một dòng lượt xác minh, dùng ở tổng quan, danh sách và tra cứu ── */
+function SessionRow({ session, onOpenDetail, onResolve, resolving }) {
+  const isOpen = OPEN_STATUSES.includes(session.status);
+  const reasons = riskReasons(session.risk);
   return (
-    <Stack spacing={3}>
-      <Grid container spacing={2}>
-        <Grid item xs={12} sm={6} xl={3}>
-          <MetricCard
-            label="Phiên checkpoint"
-            value={summary.totalSessions || 0}
-            caption={`${summary.passRate || 0}% đã qua trong cửa sổ hiện tại`}
-            icon={<SecurityIcon color="primary" />}
+    <li className="kit-item ck-session">
+      <div>
+        <UserName user={session.user} />
+        <div className="kit-sub" title={fmtDateTime(session.createdAt)}>
+          {session.createdAt ? fmtRelative(session.createdAt) : null}
+        </div>
+      </div>
+      <div className="gs-tags">
+        <StatusTag map={STATUS} value={session.status} />
+        <LevelTag level={session.level} />
+      </div>
+      <div className="ck-why">
+        <div>{reasons[0] || "Không ghi lại dấu hiệu cụ thể"}</div>
+        <div className="kit-sub">
+          Điểm rủi ro {fmtNumber(session.risk?.score)}
+          {reasons.length > 1 ? `, thêm ${reasons.length - 1} dấu hiệu khác` : ""}
+          {session.request?.ip ? `, IP ${session.request.ip}` : ""}
+        </div>
+      </div>
+      <div className="ck-do">
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => onOpenDetail(session)}
+        >
+          {session.status === "review_required" ? "Xem và duyệt" : "Xem"}
+        </Button>
+        {isOpen && onResolve ? (
+          <MoreMenu
+            label="Xử lý nhanh lượt này"
+            items={[
+              {
+                label: "Duyệt",
+                hint: "Cho người dùng vào tài khoản",
+                icon: "check_circle",
+                disabled: resolving,
+                onClick: () => onResolve(session, "approve"),
+              },
+              "-",
+              {
+                label: "Từ chối",
+                icon: "block",
+                danger: true,
+                disabled: resolving,
+                onClick: () => onResolve(session, "reject"),
+              },
+              {
+                label: "Huỷ lượt này",
+                icon: "cancel",
+                danger: true,
+                disabled: resolving,
+                onClick: () => onResolve(session, "cancel"),
+              },
+            ]}
           />
-        </Grid>
-        <Grid item xs={12} sm={6} xl={3}>
-          <MetricCard
-            label="Cần review"
-            value={summary.reviewRequiredSessions || 0}
-            caption={`${summary.pendingSessions || 0} phiên đang chờ user`}
-            icon={<GavelIcon color="warning" />}
-            color="warning"
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} xl={3}>
-          <MetricCard
-            label="Risk score"
-            value={summary.avgRiskScore || 0}
-            caption={`Max score ${summary.maxRiskScore || 0}`}
-            icon={<RuleIcon color="primary" />}
-          />
-        </Grid>
-        <Grid item xs={12} sm={6} xl={3}>
-          <MetricCard
-            label="Risk events"
-            value={summary.totalEvents || 0}
-            caption={`${summary.level3Sessions || 0} phiên level 3`}
-            icon={<TimelineIcon color="primary" />}
-          />
-        </Grid>
-      </Grid>
-
-      <Grid container spacing={2}>
-        <Grid item xs={12} lg={4}>
-          <Card sx={{ height: "100%", borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<FactCheckIcon color="primary" />} title="Trạng thái phiên" />
-                <CountChips counts={overview?.statusCounts} colorForKey={statusColor} />
-                <Divider />
-                <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
-                  Level
-                </Typography>
-                <CountChips counts={overview?.levelCounts} />
-                <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
-                  Delivery
-                </Typography>
-                <CountChips counts={overview?.deliveryCounts} />
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} lg={4}>
-          <Card sx={{ height: "100%", borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<TimelineIcon color="primary" />} title="Event breakdown" />
-                <CountChips counts={overview?.eventCategoryCounts} />
-                <Divider />
-                <CountChips counts={overview?.eventOutcomeCounts} colorForKey={outcomeColor} />
-                <Divider />
-                <CountChips counts={overview?.eventSeverityCounts} colorForKey={severityColor} />
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} lg={4}>
-          <Card sx={{ height: "100%", borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<RuleIcon color="primary" />} title="Signal nổi bật" />
-                {(overview?.topSignals || []).map((signal) => (
-                  <Paper key={signal.key} variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
-                    <Stack direction="row" spacing={1} justifyContent="space-between">
-                      <Typography variant="body2" sx={{ fontWeight: 800 }}>
-                        {signal.reason}
-                      </Typography>
-                      <Chip size="small" label={`x${signal.count}`} />
-                    </Stack>
-                  </Paper>
-                ))}
-                {!overview?.topSignals?.length ? <Alert severity="info">Chưa có signal trong cửa sổ này.</Alert> : null}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-
-      <Grid container spacing={2}>
-        <Grid item xs={12} lg={6}>
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<GavelIcon color="warning" />} title="Hàng đợi review" />
-                {(overview?.latestReviewSessions || []).map((session) => (
-                  <Paper key={session._id} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="space-between">
-                      <UserBlock user={session.user} />
-                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                        <Chip size="small" color={statusColor(session.status)} label={statusLabel[session.status] || session.status} />
-                        <Chip size="small" color={session.level >= 3 ? "error" : "warning"} label={`Level ${session.level}`} />
-                        <Chip size="small" variant="outlined" label={`Score ${session.risk?.score || 0}`} />
-                      </Stack>
-                    </Stack>
-                  </Paper>
-                ))}
-                {!overview?.latestReviewSessions?.length ? <Alert severity="success">Không có phiên cần review.</Alert> : null}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} lg={6}>
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<TimelineIcon color="primary" />} title="Event mới nhất" />
-                {(overview?.recentEvents || []).map((event) => (
-                  <Paper key={event._id} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="space-between">
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 800 }} noWrap>
-                          {event.type}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {event.path || event.routeGroup || event.ip || "-"}
-                        </Typography>
-                      </Box>
-                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                        <Chip size="small" label={event.category} />
-                        <Chip size="small" color={outcomeColor(event.outcome)} label={event.outcome} />
-                      </Stack>
-                    </Stack>
-                  </Paper>
-                ))}
-                {!overview?.recentEvents?.length ? <Alert severity="info">Chưa có event.</Alert> : null}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-    </Stack>
+        ) : null}
+      </div>
+    </li>
   );
 }
 
-function SessionsTab({
-  query,
-  filters,
-  onFilter,
-  onPage,
-  onOpenDetail,
-  onResolve,
-  resolving,
-}) {
-  const sessions = query.data?.sessions || [];
-  const totalPages = query.data?.totalPages || 1;
+function OverviewTab({ query, days, onOpenSessions, onOpenDetail, onResolve, resolving, onTab }) {
+  if (query.isLoading) return <TabLoading />;
+  if (query.error) {
+    return (
+      <TabError
+        error={query.error}
+        text="Chưa tải được phần tổng quan."
+        onRetry={() => query.refetch()}
+      />
+    );
+  }
+  const overview = query.data;
+  const summary = overview?.summary || {};
+  const off = overview?.policy && overview.policy.enabled === false;
+  const review = Number(summary.reviewRequiredSessions || 0);
+  const latest = overview?.latestReviewSessions || [];
+
+  let verdict = (
+    <Verdict
+      tone="good"
+      title="Không có lượt xác minh nào chờ duyệt"
+      text="Hệ thống đang tự yêu cầu xác minh khi thấy đăng nhập bất thường."
+    />
+  );
+  if (off) {
+    verdict = (
+      <Verdict
+        tone="bad"
+        title="Xác minh khi đăng nhập lạ đang tắt"
+        text="Tài khoản bị đăng nhập bất thường sẽ không được hỏi thêm mã hay giấy tờ."
+        end={
+          <Button variant="outlined" color="inherit" onClick={() => onTab("settings")}>
+            Mở cài đặt
+          </Button>
+        }
+      />
+    );
+  } else if (review) {
+    verdict = (
+      <Verdict
+        tone="warn"
+        title={`${fmtNumber(review)} lượt xác minh đang chờ bạn duyệt`}
+        text="Những người này chưa vào được tài khoản cho tới khi được duyệt."
+        end={
+          <Button variant="contained" onClick={() => onOpenSessions({ status: "review_required" })}>
+            Duyệt ngay
+          </Button>
+        }
+      />
+    );
+  }
 
   return (
-    <Stack spacing={2}>
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack direction={{ xs: "column", lg: "row" }} spacing={1.25} alignItems={{ lg: "center" }}>
-            <TextField
-              size="small"
-              label="Tìm user, IP, device"
-              value={filters.q}
-              onChange={(event) => onFilter("q", event.target.value)}
-              sx={{ minWidth: 260 }}
+    <>
+      {verdict}
+      <Stats
+        items={[
+          {
+            label: "Cần duyệt",
+            value: fmtNumber(review),
+            note: "Chờ quản trị viên",
+            tone: review ? "warn" : undefined,
+            onClick: () => onOpenSessions({ status: "review_required" }),
+          },
+          {
+            label: "Chờ người dùng",
+            value: fmtNumber(summary.pendingSessions),
+            note: "Chưa làm xong các bước",
+            onClick: () => onOpenSessions({ status: "pending" }),
+          },
+          {
+            label: "Tổng lượt xác minh",
+            value: fmtNumber(summary.totalSessions),
+            note: `${fmtNumber(summary.passRate)}% đã qua`,
+            onClick: () => onOpenSessions({ status: "" }),
+          },
+          {
+            label: "Dấu hiệu ghi nhận",
+            value: fmtNumber(summary.totalEvents),
+            note: `${fmtNumber(summary.level3Sessions)} lượt ở mức 3`,
+            onClick: () => onTab("events"),
+          },
+        ]}
+      />
+      <Section flush title="Lượt mới cần xử lý">
+        {latest.length ? (
+          <ul className="kit-list">
+            {latest.map((session) => (
+              <SessionRow
+                key={session._id}
+                session={session}
+                onOpenDetail={onOpenDetail}
+                onResolve={onResolve}
+                resolving={resolving}
+              />
+            ))}
+          </ul>
+        ) : (
+          <Empty icon="verified_user" title="Không có lượt nào cần xử lý" />
+        )}
+      </Section>
+      <div className="kit-cols">
+        <Section title="Dấu hiệu gặp nhiều nhất">
+          {overview?.topSignals?.length ? (
+            <ul className="ck-counts">
+              {overview.topSignals.map((signal) => (
+                <li key={signal.key}>
+                  <span>{signal.reason || RULE_LABELS[signal.key] || signal.key}</span>
+                  <b className="kit-num">{fmtNumber(signal.count)}</b>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="kit-sub">Chưa có dấu hiệu nào trong khoảng thời gian này.</p>
+          )}
+        </Section>
+        <Section title="Sự kiện mới nhất">
+          <EventRows events={(overview?.recentEvents || []).slice(0, 6)} showUser />
+          {overview?.recentEvents?.length ? (
+            <button type="button" className="kit-link" onClick={() => onTab("events")}>
+              Xem toàn bộ nhật ký
+            </button>
+          ) : null}
+        </Section>
+      </div>
+      <Section className="gs-foldcard">
+        <Fold title={`Phân loại chi tiết trong ${days === 1 ? "24 giờ" : `${days} ngày`}`}>
+          <div className="kit-cols">
+            <div>
+              <h6 className="gs-h">Kết quả lượt xác minh</h6>
+              <Counts counts={overview?.statusCounts} map={STATUS} />
+            </div>
+            <div>
+              <h6 className="gs-h">Mức xác minh</h6>
+              <Counts
+                counts={overview?.levelCounts}
+                name={(key) => `Mức ${String(key).replace(/\D/g, "")}`}
+              />
+            </div>
+            <div>
+              <h6 className="gs-h">Gửi mã qua</h6>
+              <Counts counts={overview?.deliveryCounts} name={(key) => METHOD[key] || key} />
+            </div>
+            <div>
+              <h6 className="gs-h">Loại sự kiện</h6>
+              <Counts counts={overview?.eventCategoryCounts} map={CATEGORY} />
+            </div>
+            <div>
+              <h6 className="gs-h">Kết quả sự kiện</h6>
+              <Counts counts={overview?.eventOutcomeCounts} map={OUTCOME} />
+            </div>
+            <div>
+              <h6 className="gs-h">Mức rủi ro</h6>
+              <Counts counts={overview?.eventSeverityCounts} map={SEVERITY} />
+            </div>
+            <div>
+              <h6 className="gs-h">Điểm rủi ro</h6>
+              <ul className="ck-counts">
+                <li>
+                  <span>Trung bình</span>
+                  <b className="kit-num">{fmtNumber(summary.avgRiskScore)}</b>
+                </li>
+                <li>
+                  <span>Cao nhất</span>
+                  <b className="kit-num">{fmtNumber(summary.maxRiskScore)}</b>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </Fold>
+      </Section>
+    </>
+  );
+}
+
+function SessionsTab({ query, filters, onFilter, onPage, onOpenDetail, onResolve, resolving }) {
+  const sessions = query.data?.sessions || [];
+  const filtering = Boolean(filters.q || filters.status || filters.level || filters.deliveryMethod);
+  let body;
+  if (query.error) {
+    body = (
+      <div className="kit-card-body">
+        <TabError
+          error={query.error}
+          text="Chưa tải được các lượt xác minh."
+          onRetry={() => query.refetch()}
+        />
+      </div>
+    );
+  } else if (!query.data) {
+    body = (
+      <div className="kit-card-body">
+        <TabLoading />
+      </div>
+    );
+  } else if (!sessions.length) {
+    body = (
+      <Empty
+        icon={filtering ? "search_off" : "verified_user"}
+        title={filtering ? "Không có lượt nào khớp" : "Chưa có lượt xác minh nào"}
+        text={
+          filtering
+            ? "Thử bỏ bớt điều kiện lọc hoặc chọn khoảng thời gian dài hơn."
+            : "Khi có đăng nhập bất thường, lượt xác minh sẽ hiện ở đây."
+        }
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" style={{ opacity: query.isFetching ? 0.6 : 1 }}>
+          {sessions.map((session) => (
+            <SessionRow
+              key={session._id}
+              session={session}
+              onOpenDetail={onOpenDetail}
+              onResolve={onResolve}
+              resolving={resolving}
             />
-            <FilterSelect value={filters.status} onChange={(value) => onFilter("status", value)} options={STATUS_OPTIONS} />
-            <FilterSelect
-              value={filters.level}
-              onChange={(value) => onFilter("level", value)}
-              options={[
-                ["", "Tất cả level"],
-                ["1", "Level 1"],
-                ["2", "Level 2"],
-                ["3", "Level 3"],
+          ))}
+        </ul>
+        <Pager query={query} filters={filters} onPage={onPage} unit="lượt xác minh" />
+      </>
+    );
+  }
+  return (
+    <>
+      <FilterBar
+        onClear={
+          filtering
+            ? () => ["q", "status", "level", "deliveryMethod"].forEach((key) => onFilter(key, ""))
+            : undefined
+        }
+      >
+        <SearchBox
+          value={filters.q}
+          onChange={(value) => onFilter("q", value)}
+          placeholder="Tìm người dùng, IP, thiết bị"
+        />
+        <Pick
+          label="Trạng thái"
+          value={filters.status}
+          onChange={(value) => onFilter("status", value)}
+          options={STATUS_OPTIONS}
+        />
+        <Pick
+          label="Mức"
+          value={filters.level}
+          onChange={(value) => onFilter("level", value)}
+          options={LEVEL_OPTIONS}
+        />
+        <Pick
+          label="Gửi mã qua"
+          value={filters.deliveryMethod}
+          onChange={(value) => onFilter("deliveryMethod", value)}
+          options={[
+            { value: "", label: "Tất cả" },
+            { value: "email_otp", label: "Email" },
+            { value: "zalo_otp", label: "Điện thoại" },
+          ]}
+        />
+        <Pick
+          label="Mỗi trang"
+          value={filters.pageSize}
+          onChange={(value) => onFilter("pageSize", Number(value))}
+          options={pageSizes(20)}
+        />
+      </FilterBar>
+      <Section flush className="tl-card">
+        {body}
+      </Section>
+    </>
+  );
+}
+
+function EventItem({ event }) {
+  const user = event.subjectUser || event.user;
+  return (
+    <li className="kit-item ck-event">
+      <div>
+        <strong className="kit-item-name">{EVENT_TYPE[event.type] || event.type}</strong>
+        <div className="kit-sub">{statusOf(CATEGORY, event.category).label}</div>
+      </div>
+      <div className="gs-tags">
+        <StatusTag map={OUTCOME} value={event.outcome} />
+        <Tag tone={statusOf(SEVERITY, event.severity).tone}>
+          Rủi ro {statusOf(SEVERITY, event.severity).label.toLowerCase()}
+        </Tag>
+      </div>
+      <div>
+        <UserName user={user} />
+        <div className="kit-sub ck-wrap">
+          {[event.deviceName, event.ip ? `IP ${event.ip}` : ""].filter(Boolean).join(", ")}
+        </div>
+      </div>
+      <div className="kit-sub kit-num">{fmtDateTime(event.createdAt)}</div>
+      <div className="ck-fold">
+        <Fold title="Chi tiết kỹ thuật">
+          <div className="gs-gap">
+            <Facts
+              rows={[
+                ["Mã sự kiện", event._id],
+                ["Loại", event.type],
+                [
+                  "Địa chỉ gọi",
+                  [event.method, event.path || event.routeGroup].filter(Boolean).join(" ") || "—",
+                ],
+                ["Mã thiết bị", event.deviceId || "—"],
+                ["Trọng số", fmtNumber(event.weight)],
               ]}
-              minWidth={140}
             />
-            <FilterSelect
-              value={filters.deliveryMethod}
-              onChange={(value) => onFilter("deliveryMethod", value)}
-              options={[
-                ["", "Tất cả kênh"],
-                ["email_otp", "Email"],
-                ["zalo_otp", "Phone OTP"],
-              ]}
-              minWidth={150}
-            />
-            <FilterSelect
-              value={filters.pageSize}
-              onChange={(value) => onFilter("pageSize", Number(value))}
-              options={PAGE_SIZE_OPTIONS.map((value) => [value, `${value}/trang`])}
-              minWidth={130}
-            />
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {query.isFetching ? <LinearProgress /> : null}
-      {query.error ? (
-        <Alert severity="error">{query.error?.data?.message || "Không tải được danh sách checkpoint."}</Alert>
-      ) : null}
-
-      <Stack spacing={1.25}>
-        {sessions.map((session) => {
-          const canUnlock = ["pending", "review_required"].includes(session.status);
-          const canStop = ["pending", "review_required"].includes(session.status);
-          return (
-            <Paper key={session._id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-              <Grid container spacing={1.5} alignItems="center">
-                <Grid item xs={12} md={2}>
-                  <UserBlock user={session.user} />
-                  <Typography variant="caption" color="text.secondary">
-                    {fmtDate(session.createdAt)}
-                  </Typography>
-                </Grid>
-                <Grid item xs={12} md={2}>
-                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                    <Chip size="small" color={statusColor(session.status)} label={statusLabel[session.status] || session.status} />
-                    <Chip size="small" color={session.level >= 3 ? "error" : session.level >= 2 ? "warning" : "default"} label={`Level ${session.level}`} />
-                  </Stack>
-                </Grid>
-                <Grid item xs={12} md={2}>
-                  <FactorChips factors={session.factors} />
-                </Grid>
-                <Grid item xs={12} md={3}>
-                  <RiskChips risk={session.risk} />
-                </Grid>
-                <Grid item xs={12} md={1}>
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    {methodLabel[session.delivery?.method] || session.delivery?.method || "-"}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    {session.delivery?.targetMasked || "-"}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    {session.request?.ip || "-"}
-                  </Typography>
-                </Grid>
-                <Grid item xs={12} md={2}>
-                  <Stack direction="row" spacing={0.5} justifyContent={{ xs: "flex-start", md: "flex-end" }}>
-                    <Tooltip title="Xem chi tiết">
-                      <IconButton onClick={() => onOpenDetail(session)}>
-                        <VisibilityIcon />
-                      </IconButton>
-                    </Tooltip>
-                    {canUnlock ? (
-                      <Tooltip title="Mở checkpoint">
-                        <span>
-                          <IconButton color="success" disabled={resolving} onClick={() => onResolve(session, "approve")}>
-                            <CheckCircleIcon />
-                          </IconButton>
-                        </span>
-                      </Tooltip>
-                    ) : null}
-                    {canStop ? (
-                      <Tooltip title="Từ chối">
-                        <span>
-                          <IconButton color="warning" disabled={resolving} onClick={() => onResolve(session, "reject")}>
-                            <ErrorOutlineIcon />
-                          </IconButton>
-                        </span>
-                      </Tooltip>
-                    ) : null}
-                  </Stack>
-                </Grid>
-              </Grid>
-            </Paper>
-          );
-        })}
-        {!sessions.length && !query.isFetching ? <Alert severity="info">Không có checkpoint phù hợp bộ lọc.</Alert> : null}
-      </Stack>
-
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography variant="body2" color="text.secondary">
-          Tổng: {query.data?.total || 0}
-        </Typography>
-        <Pagination page={filters.page} count={totalPages} onChange={(_, page) => onPage(page)} />
-      </Stack>
-    </Stack>
+            <pre className="gs-pre">{jsonPreview(event.metadata)}</pre>
+          </div>
+        </Fold>
+      </div>
+    </li>
   );
 }
 
 function EventsTab({ query, filters, onFilter, onPage }) {
   const events = query.data?.events || [];
-  const totalPages = query.data?.totalPages || 1;
-
+  const filtering = Boolean(filters.q || filters.category || filters.outcome || filters.severity);
+  let body;
+  if (query.error) {
+    body = (
+      <div className="kit-card-body">
+        <TabError
+          error={query.error}
+          text="Chưa tải được nhật ký an ninh."
+          onRetry={() => query.refetch()}
+        />
+      </div>
+    );
+  } else if (!query.data) {
+    body = (
+      <div className="kit-card-body">
+        <TabLoading />
+      </div>
+    );
+  } else if (!events.length) {
+    body = (
+      <Empty
+        icon={filtering ? "search_off" : "history"}
+        title={filtering ? "Không có sự kiện nào khớp" : "Chưa ghi nhận sự kiện nào"}
+        text="Thử chọn khoảng thời gian dài hơn hoặc bỏ bớt điều kiện lọc."
+      />
+    );
+  } else {
+    body = (
+      <>
+        <ul className="kit-list" style={{ opacity: query.isFetching ? 0.6 : 1 }}>
+          {events.map((event) => (
+            <EventItem key={event._id} event={event} />
+          ))}
+        </ul>
+        <Pager query={query} filters={filters} onPage={onPage} unit="sự kiện" />
+      </>
+    );
+  }
   return (
-    <Stack spacing={2}>
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack direction={{ xs: "column", xl: "row" }} spacing={1.25} alignItems={{ xl: "center" }}>
-            <TextField
-              size="small"
-              label="Tìm type, path, IP, user"
-              value={filters.q}
-              onChange={(event) => onFilter("q", event.target.value)}
-              sx={{ minWidth: 260 }}
-            />
-            <FilterSelect value={filters.category} onChange={(value) => onFilter("category", value)} options={CATEGORY_OPTIONS} />
-            <FilterSelect value={filters.outcome} onChange={(value) => onFilter("outcome", value)} options={OUTCOME_OPTIONS} />
-            <FilterSelect value={filters.severity} onChange={(value) => onFilter("severity", value)} options={SEVERITY_OPTIONS} />
-            <FilterSelect
-              value={filters.pageSize}
-              onChange={(value) => onFilter("pageSize", Number(value))}
-              options={PAGE_SIZE_OPTIONS.map((value) => [value, `${value}/trang`])}
-              minWidth={130}
-            />
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {query.isFetching ? <LinearProgress /> : null}
-      {query.error ? (
-        <Alert severity="error">{query.error?.data?.message || "Không tải được checkpoint events."}</Alert>
-      ) : null}
-
-      <Stack spacing={1.25}>
-        {events.map((event) => (
-          <Paper key={event._id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-            <Grid container spacing={1.5}>
-              <Grid item xs={12} md={2}>
-                <Typography variant="body2" sx={{ fontWeight: 900 }}>
-                  {fmtDate(event.createdAt)}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {shortId(event._id)}
-                </Typography>
-              </Grid>
-              <Grid item xs={12} md={2}>
-                <UserBlock user={event.subjectUser || event.user} />
-              </Grid>
-              <Grid item xs={12} md={2}>
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  <Chip size="small" label={event.category} />
-                  <Chip size="small" color={outcomeColor(event.outcome)} label={event.outcome} />
-                  <Chip size="small" color={severityColor(event.severity)} label={event.severity} />
-                </Stack>
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <Typography variant="body2" sx={{ fontWeight: 800 }} noWrap title={event.type}>
-                  {event.type}
-                </Typography>
-                <Typography variant="caption" color="text.secondary" noWrap display="block" title={event.path}>
-                  {event.method ? `${event.method} ` : ""}
-                  {event.path || event.routeGroup || "-"}
-                </Typography>
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <Typography variant="caption" color="text.secondary" display="block">
-                  IP: {event.ip || "-"}
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block" noWrap title={event.deviceId}>
-                  Device: {event.deviceName || event.deviceId || "-"}
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block" noWrap title={jsonPreview(event.metadata)}>
-                  Weight: {event.weight || 0}
-                </Typography>
-              </Grid>
-            </Grid>
-          </Paper>
-        ))}
-        {!events.length && !query.isFetching ? <Alert severity="info">Không có event phù hợp bộ lọc.</Alert> : null}
-      </Stack>
-
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography variant="body2" color="text.secondary">
-          Tổng: {query.data?.total || 0}
-        </Typography>
-        <Pagination page={filters.page} count={totalPages} onChange={(_, page) => onPage(page)} />
-      </Stack>
-    </Stack>
+    <>
+      <FilterBar
+        onClear={
+          filtering
+            ? () => ["q", "category", "outcome", "severity"].forEach((key) => onFilter(key, ""))
+            : undefined
+        }
+      >
+        <SearchBox
+          value={filters.q}
+          onChange={(value) => onFilter("q", value)}
+          placeholder="Tìm người dùng, IP, địa chỉ"
+        />
+        <Pick
+          label="Loại"
+          value={filters.category}
+          onChange={(value) => onFilter("category", value)}
+          options={CATEGORY_OPTIONS}
+        />
+        <Pick
+          label="Kết quả"
+          value={filters.outcome}
+          onChange={(value) => onFilter("outcome", value)}
+          options={OUTCOME_OPTIONS}
+        />
+        <Pick
+          label="Rủi ro"
+          value={filters.severity}
+          onChange={(value) => onFilter("severity", value)}
+          options={SEVERITY_OPTIONS}
+        />
+        <Pick
+          label="Mỗi trang"
+          value={filters.pageSize}
+          onChange={(value) => onFilter("pageSize", Number(value))}
+          options={pageSizes(30)}
+        />
+      </FilterBar>
+      <Section flush className="tl-card">
+        {body}
+      </Section>
+    </>
   );
 }
 
@@ -1077,14 +1186,13 @@ function ManualCheckpointTab({
   const [message, setMessage] = useState("");
 
   const mandates = query.data?.mandates || [];
-  const totalPages = query.data?.totalPages || 1;
   const searchResults = userSearchQuery.data?.users || [];
 
   const updateForm = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
   useEffect(() => {
     setUserOptions((current) =>
-      mergeUserOptions(selectedUser ? [selectedUser] : [], current, searchResults),
+      mergeUserOptions(selectedUser ? [selectedUser] : [], current, searchResults)
     );
   }, [searchResults, selectedUser]);
 
@@ -1094,12 +1202,12 @@ function ManualCheckpointTab({
         clearTimeout(userSearchTimerRef.current);
       }
     },
-    [],
+    []
   );
 
   useEffect(() => {
     if (userSearchQuery.error) {
-      toast.error(apiErrorMessage(userSearchQuery.error, "Không tìm được user checkpoint."));
+      toast.error(apiErrorMessage(userSearchQuery.error, "Chưa tìm được người dùng, thử lại sau."));
     }
   }, [userSearchQuery.error]);
 
@@ -1143,7 +1251,9 @@ function ManualCheckpointTab({
       if (result?.mandate) {
         setSelectedUser(null);
         setUserOptions([]);
-        setMessage("Đã áp checkpoint thủ công. Nếu user đang online, web sẽ chuyển sang checkpoint trong vòng polling.");
+        setMessage(
+          "Đã đặt yêu cầu xác minh. Nếu người này đang mở web, họ sẽ được chuyển sang trang xác minh trong ít phút."
+        );
         setForm((current) => ({
           ...current,
           userId: "",
@@ -1171,8 +1281,8 @@ function ManualCheckpointTab({
         setUserOptions([]);
         setMessage(
           result.unlocked
-            ? "Đã mở checkpoint cho user. Nếu user đang ở trang checkpoint, hệ thống sẽ mở khóa khi trang cập nhật."
-            : "User này hiện không có checkpoint hoặc mandate active để mở."
+            ? "Đã mở khoá. Người này dùng tiếp được ngay khi trang của họ tự cập nhật."
+            : "Người này hiện không bị yêu cầu xác minh nên không có gì để mở."
         );
         setForm((current) => ({
           ...current,
@@ -1186,239 +1296,254 @@ function ManualCheckpointTab({
     }
   };
 
-  return (
-    <Stack spacing={2}>
-      {message ? <Alert severity="success">{message}</Alert> : null}
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<GavelIcon color="primary" />}
-              title="Áp checkpoint thủ công"
-              subtitle="Admin chọn user và level; hệ thống sẽ gửi OTP và mở flow checkpoint khi user đăng nhập tiếp theo."
-            />
-            <Grid container spacing={1.5}>
-              <Grid item xs={12} md={4}>
-                <Autocomplete
-                  size="small"
-                  options={userOptions}
-                  value={selectedUser}
-                  inputValue={form.identifier}
-                  loading={userSearchQuery.isFetching}
-                  onChange={handleUserSelect}
-                  onInputChange={(_, value, reason) => {
-                    if (reason === "input") handleUserSearchInput(value);
-                    if (reason === "clear") handleUserSelect(null, null);
-                  }}
-                  getOptionLabel={userSearchOptionLabel}
-                  isOptionEqualToValue={(option, value) =>
-                    userOptionId(option) === userOptionId(value)
-                  }
-                  filterOptions={(options) => options}
-                  renderOption={(props, option) => {
-                    const { key, ...rest } = props;
-                    return (
-                      <Box component="li" key={key} {...rest}>
-                        <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-                          <UserBlock user={option} />
-                          <Typography variant="caption" color="text.secondary">
-                            ID: {shortId(option._id)}
-                          </Typography>
-                        </Stack>
-                      </Box>
-                    );
-                  }}
-                  renderInput={(params) => (
-                    <TextField
-                      {...params}
-                      label="Tìm user"
-                      placeholder="Tên, nickname, email, SĐT hoặc User ID"
-                      helperText={
-                        selectedUser
-                          ? `Đã chọn: ${shortId(selectedUser._id)}`
-                          : "Nhập ít nhất 2 ký tự; User ID chính xác sẽ hiện."
-                      }
-                      fullWidth
-                    />
-                  )}
-                />
-              </Grid>
-              <Grid item xs={12} sm={6} md={2}>
-                <FilterSelect
-                  value={form.level}
-                  onChange={(value) => updateForm("level", Number(value))}
-                  options={[
-                    [1, "Level 1"],
-                    [2, "Level 2"],
-                    [3, "Level 3"],
-                  ]}
-                  minWidth="100%"
-                />
-              </Grid>
-              <Grid item xs={12} sm={6} md={2}>
-                <NumberSetting
-                  label="Hiệu lực giờ"
-                  value={form.expiresInHours}
-                  min={1}
-                  max={720}
-                  width="100%"
-                  onChange={(value) => updateForm("expiresInHours", value)}
-                />
-              </Grid>
-              <Grid item xs={12} md={4}>
-                <TextField
-                  size="small"
-                  label="Lý do user-facing"
-                  value={form.reason}
-                  onChange={(event) => updateForm("reason", event.target.value)}
-                  fullWidth
-                />
-              </Grid>
-              <Grid item xs={12}>
-                <TextField
-                  size="small"
-                  label="Ghi chú nội bộ"
-                  value={form.note}
-                  onChange={(event) => updateForm("note", event.target.value)}
-                  multiline
-                  minRows={2}
-                  fullWidth
-                />
-              </Grid>
-            </Grid>
-            <Stack direction="row" justifyContent="flex-end">
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                <Button
-                  variant="outlined"
-                  color="success"
-                  startIcon={unlocking ? <CircularProgress size={16} color="inherit" /> : <CheckCircleIcon />}
-                  onClick={handleUnlock}
-                  disabled={unlocking || !form.identifier.trim()}
-                >
-                  Mở checkpoint
-                </Button>
-                <Button
-                  variant="contained"
-                  startIcon={creating ? <CircularProgress size={16} color="inherit" /> : <GavelIcon />}
-                  onClick={handleCreate}
-                  disabled={creating || !form.identifier.trim()}
-                >
-                  Áp checkpoint
-                </Button>
-              </Stack>
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
+  const askCancel = async (mandate) => {
+    const who = mandate.user?.name || mandate.user?.email || mandate.user?.phone || "người này";
+    const ok = await confirmDialog({
+      title: "Huỷ yêu cầu xác minh?",
+      text: `${who} sẽ đăng nhập bình thường, không phải xác minh theo yêu cầu này nữa.`,
+      confirm: "Huỷ yêu cầu",
+      cancel: "Giữ lại",
+      danger: true,
+    });
+    if (!ok) return;
+    onCancel({ id: mandate._id, note: "Admin huỷ manual checkpoint" }).catch(() => {});
+  };
 
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack direction={{ xs: "column", lg: "row" }} spacing={1.25} alignItems={{ lg: "center" }}>
-            <TextField
-              size="small"
-              label="Tìm user/lý do"
-              value={filters.q}
-              onChange={(event) => onFilter("q", event.target.value)}
-              sx={{ minWidth: 260 }}
-            />
-            <FilterSelect value={filters.status} onChange={(value) => onFilter("status", value)} options={MANDATE_STATUS_OPTIONS} />
-            <FilterSelect
-              value={filters.level}
-              onChange={(value) => onFilter("level", value)}
-              options={[
-                ["", "Tất cả level"],
-                ["1", "Level 1"],
-                ["2", "Level 2"],
-                ["3", "Level 3"],
-              ]}
-              minWidth={140}
-            />
-            <FilterSelect
-              value={filters.pageSize}
-              onChange={(value) => onFilter("pageSize", Number(value))}
-              options={PAGE_SIZE_OPTIONS.map((value) => [value, `${value}/trang`])}
-              minWidth={130}
-            />
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {query.isFetching ? <LinearProgress /> : null}
-      {query.error ? (
-        <Alert severity="error">{query.error?.data?.message || "Không tải được manual checkpoint."}</Alert>
-      ) : null}
-
-      <Stack spacing={1.25}>
-        {mandates.map((mandate) => (
-          <Paper key={mandate._id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
-            <Grid container spacing={1.5} alignItems="center">
-              <Grid item xs={12} md={3}>
-                <UserBlock user={mandate.user} />
-                <Typography variant="caption" color="text.secondary">
-                  Tạo: {fmtDate(mandate.createdAt)}
-                </Typography>
-              </Grid>
-              <Grid item xs={12} md={2}>
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  <Chip
+  const filtering = Boolean(filters.q || filters.status !== "active" || filters.level);
+  let list;
+  if (query.error) {
+    list = (
+      <div className="kit-card-body">
+        <TabError
+          error={query.error}
+          text="Chưa tải được các yêu cầu đặt thủ công."
+          onRetry={() => query.refetch()}
+        />
+      </div>
+    );
+  } else if (!query.data) {
+    list = (
+      <div className="kit-card-body">
+        <TabLoading />
+      </div>
+    );
+  } else if (!mandates.length) {
+    list = (
+      <Empty
+        icon="fact_check"
+        title={filtering ? "Không có yêu cầu nào khớp" : "Không có yêu cầu nào đang áp dụng"}
+      />
+    );
+  } else {
+    list = (
+      <>
+        <ul className="kit-list" style={{ opacity: query.isFetching ? 0.6 : 1 }}>
+          {mandates.map((mandate) => (
+            <li className="kit-item ck-session" key={mandate._id}>
+              <div>
+                <UserName user={mandate.user} />
+                <div className="kit-sub">Đặt lúc {fmtDateTime(mandate.createdAt)}</div>
+              </div>
+              <div className="gs-tags">
+                <StatusTag map={MANDATE_STATUS} value={mandate.status} />
+                <LevelTag level={mandate.level} />
+              </div>
+              <div className="ck-why">
+                <div>{mandate.reason || "Không ghi lý do"}</div>
+                <div className="kit-sub">
+                  Hết hạn {fmtDateTime(mandate.expiresAt)}
+                  {mandate.createdBy
+                    ? `, đặt bởi ${mandate.createdBy.name || mandate.createdBy.email}`
+                    : ""}
+                </div>
+                {mandate.consumedBySession ? (
+                  <div className="kit-sub">
+                    Mã lượt xác minh <span className="gs-code">{mandate.consumedBySession}</span>
+                  </div>
+                ) : null}
+              </div>
+              <div className="ck-do">
+                {mandate.status === "active" ? (
+                  <Button
                     size="small"
-                    color={mandate.status === "active" ? "warning" : mandate.status === "consumed" ? "success" : "default"}
-                    label={mandate.status}
-                  />
-                  <Chip size="small" color={mandate.level >= 3 ? "error" : mandate.level >= 2 ? "warning" : "default"} label={`Level ${mandate.level}`} />
-                </Stack>
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <Typography variant="body2" sx={{ fontWeight: 800 }} noWrap title={mandate.reason}>
-                  {mandate.reason || "-"}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Hết hạn: {fmtDate(mandate.expiresAt)}
-                </Typography>
-              </Grid>
-              <Grid item xs={12} md={2}>
-                <Typography variant="caption" color="text.secondary" display="block">
-                  Tạo bởi: {mandate.createdBy?.email || mandate.createdBy?.name || "-"}
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block">
-                  Session: {mandate.consumedBySession || "-"}
-                </Typography>
-              </Grid>
-              <Grid item xs={12} md={2}>
-                <Stack direction="row" spacing={0.75} justifyContent={{ xs: "flex-start", md: "flex-end" }}>
-                  {mandate.status === "active" ? (
-                    <Button
-                      color="warning"
-                      variant="outlined"
-                      disabled={cancelling}
-                      onClick={() =>
-                        onCancel({ id: mandate._id, note: "Admin huỷ manual checkpoint" }).catch(() => {})
-                      }
-                    >
-                      Huỷ
-                    </Button>
-                  ) : null}
-                </Stack>
-              </Grid>
-            </Grid>
-          </Paper>
-        ))}
-        {!mandates.length && !query.isFetching ? <Alert severity="info">Chưa có manual checkpoint phù hợp.</Alert> : null}
-      </Stack>
+                    color="error"
+                    variant="outlined"
+                    disabled={cancelling}
+                    onClick={() => askCancel(mandate)}
+                  >
+                    Huỷ yêu cầu
+                  </Button>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <Pager query={query} filters={filters} onPage={onPage} unit="yêu cầu" />
+      </>
+    );
+  }
 
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography variant="body2" color="text.secondary">
-          Tổng: {query.data?.total || 0}
-        </Typography>
-        <Pagination page={filters.page} count={totalPages} onChange={(_, page) => onPage(page)} />
-      </Stack>
-    </Stack>
+  return (
+    <>
+      {message ? <Alert severity="success">{message}</Alert> : null}
+      <Section
+        title="Yêu cầu một người xác minh, hoặc mở khoá cho họ"
+        desc="Dùng khi nghi tài khoản bị chiếm, hoặc khi người dùng thật bị kẹt ở bước xác minh."
+      >
+        <div className="gs-gap">
+          <Autocomplete
+            size="small"
+            options={userOptions}
+            value={selectedUser}
+            inputValue={form.identifier}
+            loading={userSearchQuery.isFetching}
+            onChange={handleUserSelect}
+            onInputChange={(_, value, reason) => {
+              if (reason === "input") handleUserSearchInput(value);
+              if (reason === "clear") handleUserSelect(null, null);
+            }}
+            getOptionLabel={userSearchOptionLabel}
+            isOptionEqualToValue={(option, value) => userOptionId(option) === userOptionId(value)}
+            filterOptions={(list_) => list_}
+            noOptionsText="Không thấy người dùng nào"
+            loadingText="Đang tìm…"
+            renderOption={(props, option) => {
+              const { key, ...rest } = props;
+              return (
+                // eslint-disable-next-line react/jsx-props-no-spreading
+                <li key={key} {...rest}>
+                  <UserName user={option} />
+                </li>
+              );
+            }}
+            renderInput={(params) => (
+              <TextField
+                // eslint-disable-next-line react/jsx-props-no-spreading
+                {...params}
+                label="Người dùng"
+                placeholder="Tên, biệt danh, email, số điện thoại"
+                helperText={selectedUser ? "Đã chọn người này." : "Gõ ít nhất 2 chữ rồi chọn."}
+                fullWidth
+              />
+            )}
+          />
+          <div className="ck-form">
+            <TextField
+              select
+              size="small"
+              label="Phải xác minh những gì"
+              value={form.level}
+              onChange={(event) => updateForm("level", Number(event.target.value))}
+              fullWidth
+            >
+              {[1, 2, 3].map((n) => (
+                <MenuItem key={n} value={n}>
+                  {LEVEL_NOTE[n]}
+                </MenuItem>
+              ))}
+            </TextField>
+            <NumberSetting
+              label="Yêu cầu có hiệu lực (giờ)"
+              value={form.expiresInHours}
+              min={1}
+              max={720}
+              onChange={(value) => updateForm("expiresInHours", value)}
+            />
+          </div>
+          <TextField
+            size="small"
+            label="Lý do người dùng nhìn thấy"
+            value={form.reason}
+            onChange={(event) => updateForm("reason", event.target.value)}
+            fullWidth
+          />
+          <TextField
+            size="small"
+            label="Ghi chú nội bộ"
+            value={form.note}
+            onChange={(event) => updateForm("note", event.target.value)}
+            multiline
+            minRows={2}
+            fullWidth
+          />
+          <div className="kit-row">
+            <Button
+              variant="contained"
+              onClick={handleCreate}
+              disabled={creating || !form.identifier.trim()}
+            >
+              {creating ? "Đang đặt…" : "Yêu cầu xác minh"}
+            </Button>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={handleUnlock}
+              disabled={unlocking || !form.identifier.trim()}
+            >
+              {unlocking ? "Đang mở…" : "Mở khoá cho người này"}
+            </Button>
+          </div>
+        </div>
+      </Section>
+      <FilterBar
+        onClear={
+          filtering
+            ? () => {
+                onFilter("q", "");
+                onFilter("status", "active");
+                onFilter("level", "");
+              }
+            : undefined
+        }
+      >
+        <SearchBox
+          value={filters.q}
+          onChange={(value) => onFilter("q", value)}
+          placeholder="Tìm người dùng, lý do"
+        />
+        <Pick
+          label="Trạng thái"
+          value={filters.status}
+          onChange={(value) => onFilter("status", value)}
+          options={MANDATE_STATUS_OPTIONS}
+        />
+        <Pick
+          label="Mức"
+          value={filters.level}
+          onChange={(value) => onFilter("level", value)}
+          options={LEVEL_OPTIONS}
+        />
+        <Pick
+          label="Mỗi trang"
+          value={filters.pageSize}
+          onChange={(value) => onFilter("pageSize", Number(value))}
+          options={pageSizes(20)}
+        />
+      </FilterBar>
+      <Section flush className="tl-card">
+        {list}
+      </Section>
+    </>
   );
 }
 
-function SettingsTab({ settingsResponse, loading, error, onSave, saving }) {
+/* ── Thanh lưu ở cuối phần cài đặt ── */
+function SaveBar({ dirty, saving, onSave, children, label }) {
+  return (
+    <div className="ck-save">
+      <span className="kit-sub">{dirty ? "Có thay đổi chưa lưu." : "Chưa có thay đổi nào."}</span>
+      <div className="kit-row">
+        {children}
+        <Button variant="contained" onClick={onSave} disabled={saving || !dirty}>
+          {saving ? "Đang lưu…" : label}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SettingsTab({ settingsResponse, loading, error, onRetry, onSave, saving }) {
   const [draft, setDraft] = useState(null);
-  const [message, setMessage] = useState("");
 
   useEffect(() => {
     if (settingsResponse?.settings) setDraft(clone(settingsResponse.settings));
@@ -1426,231 +1551,198 @@ function SettingsTab({ settingsResponse, loading, error, onSave, saving }) {
 
   const setValue = (path, value) => {
     setDraft((current) => setPathValue(clone(current), path, value));
-    setMessage("");
   };
 
   const handleReset = () => {
-    if (settingsResponse?.defaults) setDraft(clone(settingsResponse.defaults));
-    setMessage("");
+    if (!settingsResponse?.defaults) return;
+    setDraft(clone(settingsResponse.defaults));
+    toast.info("Đã điền giá trị mặc định, bấm Lưu quy tắc để áp dụng");
   };
 
   const handleSave = async () => {
+    if (draft.enabled === false && settingsResponse?.settings?.enabled !== false) {
+      const ok = await confirmDialog({
+        title: "Tắt xác minh khi đăng nhập lạ?",
+        text: "Tài khoản bị đăng nhập bất thường sẽ không được hỏi thêm mã hay giấy tờ. Bật lại lúc nào cũng được.",
+        confirm: "Tắt và lưu",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     try {
       await onSave(draft);
-      setMessage("Đã lưu cấu hình checkpoint.");
+      toast.success("Đã lưu quy tắc xác minh");
     } catch {
-      // Toast đã được hiển thị ở handler cha.
+      // Thông báo lỗi đã hiện ở hàm cha.
     }
   };
 
-  if (loading) {
-    return (
-      <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-        <CircularProgress />
-      </Card>
-    );
-  }
+  if (loading) return <TabLoading />;
+  if (error) return <TabError error={error} text="Chưa tải được cài đặt." onRetry={onRetry} />;
+  if (!draft) return <Empty icon="settings" title="Chưa có cài đặt nào" />;
 
-  if (error) {
-    return <Alert severity="error">{error?.data?.message || "Không tải được cấu hình checkpoint."}</Alert>;
-  }
-
-  if (!draft) return <Alert severity="info">Chưa có cấu hình checkpoint.</Alert>;
+  const num = (label, path, min, max, hint) => (
+    <NumberSetting
+      key={path}
+      label={label}
+      hint={hint}
+      value={getPathValue(draft, path, 0)}
+      min={min}
+      max={max}
+      onChange={(value) => setValue(path, value)}
+    />
+  );
 
   return (
-    <Stack spacing={2}>
-      {message ? <Alert severity="success">{message}</Alert> : null}
-
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<SecurityIcon color="primary" />}
-              title="Runtime"
-              subtitle="Các giá trị này áp dụng cho phiên checkpoint mới và resend tiếp theo."
-            />
-            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={draft.enabled !== false}
-                    onChange={(event) => setValue("enabled", event.target.checked)}
-                  />
-                }
-                label="Bật engine"
+    <>
+      <Section title="Bật tắt">
+        <SwitchRow
+          label="Yêu cầu xác minh khi đăng nhập lạ"
+          hint="Tắt thì không ai bị hỏi thêm mã hay giấy tờ, kể cả khi có dấu hiệu bất thường."
+          checked={draft.enabled !== false}
+          onChange={(value) => setValue("enabled", value)}
+        />
+        <SwitchRow
+          label="Miễn cho quản trị viên và trọng tài"
+          hint="Để họ không bị chặn giữa lúc đang điều hành giải."
+          checked={draft.roleBypassEnabled !== false}
+          onChange={(value) => setValue("roleBypassEnabled", value)}
+        />
+        <SwitchRow
+          label="Bắt buộc ghi lý do khi từ chối"
+          hint="Người duyệt phải viết lý do trước khi từ chối một lượt xác minh."
+          checked={draft.review?.requireNoteOnReject !== false}
+          onChange={(value) => setValue("review.requireNoteOnReject", value)}
+        />
+      </Section>
+      <Section
+        title="Thời gian và số lần"
+        desc="Áp dụng cho các lượt xác minh mới và lần gửi mã tiếp theo."
+      >
+        <div className="ck-form">
+          {num("Thời gian để xác minh (phút)", "sessionTtlMinutes", 5, 240)}
+          {num("Mã có hiệu lực (phút)", "codeTtlMinutes", 1, 60)}
+          {num("Chờ trước khi gửi lại mã (giây)", "resendCooldownSeconds", 10, 600)}
+          {num("Số lần nhập sai tối đa", "maxAttempts", 1, 20)}
+          {num("Tin cậy thiết bị sau khi qua (ngày)", "trustDays", 1, 365)}
+          {num(
+            "Quản trị phải duyệt từ mức",
+            "manualReviewLevel",
+            1,
+            4,
+            "Đặt 4 để không cần duyệt."
+          )}
+          {num("Gia hạn thêm sau khi duyệt (phút)", "review.extendPendingMinutesOnApprove", 1, 120)}
+        </div>
+      </Section>
+      <Section
+        title="Bao nhiêu điểm thì phải xác minh"
+        desc="Mỗi dấu hiệu bất thường cộng thêm điểm. Đủ điểm và đủ số dấu hiệu khác nhau thì mới bị yêu cầu, để tránh làm phiền người dùng thật."
+      >
+        <div className="ck-form">
+          {num("Điểm lên mức 1", "thresholds.level1Score", 0, 200, "Nhập mã.")}
+          {num("Điểm lên mức 2", "thresholds.level2Score", 0, 200, "Thêm ảnh căn cước.")}
+          {num("Điểm lên mức 3", "thresholds.level3Score", 0, 240, "Thêm video khuôn mặt.")}
+          {num("Số dấu hiệu tối thiểu, mức 1", "thresholds.minSignalsForLevel1", 1, 12)}
+          {num("Số loại dấu hiệu tối thiểu, mức 2", "thresholds.minCategoriesForLevel2", 1, 12)}
+          {num("Số loại dấu hiệu tối thiểu, mức 3", "thresholds.minCategoriesForLevel3", 1, 12)}
+        </div>
+        <div className="ck-gap">
+          <h6 className="gs-h">Dấu hiệu nặng</h6>
+          <p className="kit-sub">
+            Đạt số lần này thì tính là dấu hiệu nặng, đủ để tự yêu cầu xác minh.
+          </p>
+        </div>
+        <div className="ck-form">
+          {Object.keys(draft.hardSignals || {}).map((key) =>
+            num(RULE_LABELS[key] || key, `hardSignals.${key}`, 0, 1000)
+          )}
+        </div>
+      </Section>
+      <Section title="Dấu hiệu làm tăng điểm rủi ro">
+        <ul className="ck-rules">
+          {Object.entries(draft.rules || {}).map(([key, rule]) => (
+            <li key={key}>
+              <SwitchRow
+                label={RULE_LABELS[key] || key}
+                hint={`${statusOf(CATEGORY, rule.category || "system").label}, tính ${
+                  WINDOW[rule.window] || rule.window || "mọi lúc"
+                }. Từ ${fmtNumber(rule.threshold)} lần thì cộng ${fmtNumber(rule.points)} điểm.`}
+                checked={rule.enabled !== false}
+                onChange={(value) => setValue(`rules.${key}.enabled`, value)}
               />
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={draft.roleBypassEnabled !== false}
-                    onChange={(event) => setValue("roleBypassEnabled", event.target.checked)}
+              <Fold title="Sửa con số và lý do">
+                <div className="gs-gap">
+                  <div className="ck-form">
+                    {num("Từ số lần", `rules.${key}.threshold`, 0, 10000)}
+                    {num("Cộng điểm", `rules.${key}.points`, -200, 240)}
+                    {num("Gợi ý mức", `rules.${key}.levelHint`, 1, 3)}
+                  </div>
+                  <TextField
+                    size="small"
+                    label="Lý do hiện cho người duyệt"
+                    value={rule.reason || ""}
+                    onChange={(event) => setValue(`rules.${key}.reason`, event.target.value)}
+                    fullWidth
                   />
-                }
-                label="Bypass admin/referee"
+                </div>
+              </Fold>
+            </li>
+          ))}
+        </ul>
+      </Section>
+      <Section
+        title="Điều kiện được giảm điểm"
+        desc="Giúp người dùng quen thuộc ít bị hỏi xác minh nhầm."
+      >
+        <ul className="ck-rules">
+          {Object.entries(draft.dampeners || {}).map(([key, item]) => (
+            <li key={key}>
+              <SwitchRow
+                label={DAMPENER_LABELS[key] || key}
+                hint={`Giảm ${fmtNumber(Math.abs(Number(item.points) || 0))} điểm.`}
+                checked={item.enabled !== false}
+                onChange={(value) => setValue(`dampeners.${key}.enabled`, value)}
               />
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={draft.review?.requireNoteOnReject !== false}
-                    onChange={(event) => setValue("review.requireNoteOnReject", event.target.checked)}
+              <Fold title="Sửa con số và lý do">
+                <div className="gs-gap">
+                  <div className="ck-form">
+                    {num(DAMPENER_UNIT[key] || "Từ", `dampeners.${key}.threshold`, 0, 10000)}
+                    {num("Điểm (số âm để giảm)", `dampeners.${key}.points`, -200, 0)}
+                  </div>
+                  <TextField
+                    size="small"
+                    label="Lý do hiện cho người duyệt"
+                    value={item.reason || ""}
+                    onChange={(event) => setValue(`dampeners.${key}.reason`, event.target.value)}
+                    fullWidth
                   />
-                }
-                label="Bắt buộc ghi chú khi reject"
-              />
-            </Stack>
-            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-              <NumberSetting label="Session TTL phút" value={draft.sessionTtlMinutes} min={5} max={240} onChange={(value) => setValue("sessionTtlMinutes", value)} />
-              <NumberSetting label="OTP TTL phút" value={draft.codeTtlMinutes} min={1} max={60} onChange={(value) => setValue("codeTtlMinutes", value)} />
-              <NumberSetting label="Resend giây" value={draft.resendCooldownSeconds} min={10} max={600} onChange={(value) => setValue("resendCooldownSeconds", value)} />
-              <NumberSetting label="Trust ngày" value={draft.trustDays} min={1} max={365} onChange={(value) => setValue("trustDays", value)} />
-              <NumberSetting label="Max attempts" value={draft.maxAttempts} min={1} max={20} onChange={(value) => setValue("maxAttempts", value)} />
-              <NumberSetting label="Manual review từ level" value={draft.manualReviewLevel} min={1} max={4} onChange={(value) => setValue("manualReviewLevel", value)} />
-              <NumberSetting label="Gia hạn sau approve phút" value={draft.review?.extendPendingMinutesOnApprove} min={1} max={120} onChange={(value) => setValue("review.extendPendingMinutesOnApprove", value)} />
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<RuleIcon color="primary" />}
-              title="Threshold lên cấp"
-              subtitle="Điểm tổng chỉ lên level khi đạt thêm điều kiện số lượng signal/category để giảm false positive."
-            />
-            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-              <NumberSetting label="Level 1 score" value={draft.thresholds?.level1Score} min={0} max={200} onChange={(value) => setValue("thresholds.level1Score", value)} />
-              <NumberSetting label="Level 2 score" value={draft.thresholds?.level2Score} min={0} max={200} onChange={(value) => setValue("thresholds.level2Score", value)} />
-              <NumberSetting label="Level 3 score" value={draft.thresholds?.level3Score} min={0} max={240} onChange={(value) => setValue("thresholds.level3Score", value)} />
-              <NumberSetting label="Min signal L1" value={draft.thresholds?.minSignalsForLevel1} min={1} max={12} onChange={(value) => setValue("thresholds.minSignalsForLevel1", value)} />
-              <NumberSetting label="Min category L2" value={draft.thresholds?.minCategoriesForLevel2} min={1} max={12} onChange={(value) => setValue("thresholds.minCategoriesForLevel2", value)} />
-              <NumberSetting label="Min category L3" value={draft.thresholds?.minCategoriesForLevel3} min={1} max={12} onChange={(value) => setValue("thresholds.minCategoriesForLevel3", value)} />
-            </Stack>
-            <Divider />
-            <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
-              Hard signals
-            </Typography>
-            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-              {Object.keys(draft.hardSignals || {}).map((key) => (
-                <NumberSetting
-                  key={key}
-                  label={key}
-                  value={draft.hardSignals?.[key]}
-                  min={0}
-                  max={1000}
-                  width={190}
-                  onChange={(value) => setValue(`hardSignals.${key}`, value)}
-                />
-              ))}
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle icon={<TimelineIcon color="primary" />} title="Rule matrix" />
-            {(Object.entries(draft.rules || {})).map(([key, rule]) => (
-              <Paper key={key} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                <Stack spacing={1.25}>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={1} alignItems={{ md: "center" }} justifyContent="space-between">
-                    <FormControlLabel
-                      control={
-                        <Switch
-                          checked={rule.enabled !== false}
-                          onChange={(event) => setValue(`rules.${key}.enabled`, event.target.checked)}
-                        />
-                      }
-                      label={RULE_LABELS[key] || key}
-                    />
-                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                      <Chip size="small" label={rule.category || "system"} />
-                      <Chip size="small" variant="outlined" label={rule.window || "-"} />
-                    </Stack>
-                  </Stack>
-                  <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-                    <NumberSetting label="Threshold" value={rule.threshold} onChange={(value) => setValue(`rules.${key}.threshold`, value)} />
-                    <NumberSetting label="Points" value={rule.points} min={-200} max={240} onChange={(value) => setValue(`rules.${key}.points`, value)} />
-                    <NumberSetting label="Level hint" value={rule.levelHint} min={1} max={3} onChange={(value) => setValue(`rules.${key}.levelHint`, value)} />
-                    <TextField
-                      size="small"
-                      label="Lý do"
-                      value={rule.reason || ""}
-                      onChange={(event) => setValue(`rules.${key}.reason`, event.target.value)}
-                      sx={{ minWidth: 360, flex: 1 }}
-                    />
-                  </Stack>
-                </Stack>
-              </Paper>
-            ))}
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle icon={<FactCheckIcon color="primary" />} title="Dampener chống false positive" />
-            <Grid container spacing={1.5}>
-              {Object.entries(draft.dampeners || {}).map(([key, item]) => (
-                <Grid key={key} item xs={12} md={6}>
-                  <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, height: "100%" }}>
-                    <Stack spacing={1.25}>
-                      <FormControlLabel
-                        control={
-                          <Switch
-                            checked={item.enabled !== false}
-                            onChange={(event) => setValue(`dampeners.${key}.enabled`, event.target.checked)}
-                          />
-                        }
-                        label={DAMPENER_LABELS[key] || key}
-                      />
-                      <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
-                        <NumberSetting label="Threshold" value={item.threshold} onChange={(value) => setValue(`dampeners.${key}.threshold`, value)} />
-                        <NumberSetting label="Points" value={item.points} min={-200} max={0} onChange={(value) => setValue(`dampeners.${key}.points`, value)} />
-                      </Stack>
-                      <TextField
-                        size="small"
-                        label="Lý do"
-                        value={item.reason || ""}
-                        onChange={(event) => setValue(`dampeners.${key}.reason`, event.target.value)}
-                        fullWidth
-                      />
-                    </Stack>
-                  </Paper>
-                </Grid>
-              ))}
-            </Grid>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      <Stack direction="row" spacing={1} justifyContent="flex-end">
-        <Button variant="outlined" onClick={handleReset}>
-          Khôi phục mặc định
+                </div>
+              </Fold>
+            </li>
+          ))}
+        </ul>
+      </Section>
+      <SaveBar
+        dirty={!sameJson(draft, settingsResponse?.settings)}
+        saving={saving}
+        onSave={handleSave}
+        label="Lưu quy tắc"
+      >
+        <Button variant="outlined" color="inherit" onClick={handleReset}>
+          Điền giá trị mặc định
         </Button>
-        <Button
-          variant="contained"
-          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <SaveIcon />}
-          onClick={handleSave}
-          disabled={saving}
-        >
-          Lưu cấu hình
-        </Button>
-      </Stack>
-    </Stack>
+      </SaveBar>
+    </>
   );
 }
 
-function AllowlistTab({ settingsResponse, loading, error, onSave, saving }) {
+function AllowlistTab({ settingsResponse, loading, error, onRetry, onSave, saving }) {
   const [allowlist, setAllowlist] = useState(null);
   const [group, setGroup] = useState("users");
   const [value, setValue] = useState("");
   const [reason, setReason] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
-  const [message, setMessage] = useState("");
 
   useEffect(() => {
     if (settingsResponse?.settings?.allowlist) {
@@ -1658,13 +1750,14 @@ function AllowlistTab({ settingsResponse, loading, error, onSave, saving }) {
     }
   }, [settingsResponse]);
 
-  const addEntry = () => {
+  const addEntry = (event) => {
+    event.preventDefault();
     const clean = value.trim();
     if (!clean) return;
     setAllowlist((current) => ({
       ...(current || {}),
       [group]: [
-        ...((current?.[group] || [])),
+        ...(current?.[group] || []),
         {
           value: clean,
           reason: reason.trim(),
@@ -1676,7 +1769,6 @@ function AllowlistTab({ settingsResponse, loading, error, onSave, saving }) {
     setValue("");
     setReason("");
     setExpiresAt("");
-    setMessage("");
   };
 
   const removeEntry = (targetGroup, index) => {
@@ -1684,105 +1776,122 @@ function AllowlistTab({ settingsResponse, loading, error, onSave, saving }) {
       ...(current || {}),
       [targetGroup]: (current?.[targetGroup] || []).filter((_, idx) => idx !== index),
     }));
-    setMessage("");
   };
 
   const handleSave = async () => {
     try {
       await onSave({ allowlist });
-      setMessage("Đã lưu allowlist checkpoint.");
+      toast.success("Đã lưu danh sách miễn xác minh");
     } catch {
-      // Toast đã được hiển thị ở handler cha.
+      // Thông báo lỗi đã hiện ở hàm cha.
     }
   };
 
-  if (loading) {
-    return (
-      <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-        <CircularProgress />
-      </Card>
-    );
+  if (loading) return <TabLoading />;
+  if (error) {
+    return <TabError error={error} text="Chưa tải được danh sách miễn." onRetry={onRetry} />;
   }
-  if (error) return <Alert severity="error">{error?.data?.message || "Không tải được allowlist."}</Alert>;
-  if (!allowlist) return <Alert severity="info">Chưa có allowlist.</Alert>;
+  if (!allowlist) return <Empty icon="playlist_add_check" title="Chưa có danh sách miễn" />;
 
+  const rows = ALLOWLIST_GROUPS.flatMap(([key, label]) =>
+    (allowlist[key] || []).map((entry, index) => ({ key, label, entry, index }))
+  );
   return (
-    <Stack spacing={2}>
-      {message ? <Alert severity="success">{message}</Alert> : null}
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<SecurityIcon color="primary" />}
-              title="Bypass có kiểm soát"
-              subtitle="Chỉ dùng cho false positive đã xác minh, luôn kèm lý do và thời hạn nếu có."
-            />
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={allowlist.enabled !== false}
-                  onChange={(event) => setAllowlist((current) => ({ ...(current || {}), enabled: event.target.checked }))}
-                />
-              }
-              label="Bật allowlist"
-            />
-            <Stack direction={{ xs: "column", md: "row" }} spacing={1.25}>
-              <FilterSelect value={group} onChange={setGroup} options={ALLOWLIST_GROUPS} minWidth={160} />
-              <TextField size="small" label="Giá trị" value={value} onChange={(event) => setValue(event.target.value)} sx={{ minWidth: 260 }} />
-              <TextField size="small" label="Lý do" value={reason} onChange={(event) => setReason(event.target.value)} sx={{ minWidth: 280, flex: 1 }} />
-              <TextField
-                size="small"
-                type="datetime-local"
-                label="Hết hạn"
-                value={expiresAt}
-                onChange={(event) => setExpiresAt(event.target.value)}
-                InputLabelProps={{ shrink: true }}
-                sx={{ minWidth: 210 }}
-              />
-              <Button variant="contained" onClick={addEntry}>
-                Thêm
-              </Button>
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {ALLOWLIST_GROUPS.map(([key, label]) => (
-        <Card key={key} sx={{ borderRadius: 3 }}>
-          <CardContent>
-            <Stack spacing={1.25}>
-              <Typography variant="h6" sx={{ fontWeight: 900 }}>
+    <>
+      <Section
+        title="Ai không phải xác minh"
+        desc="Chỉ thêm khi đã chắc là người thật bị hỏi nhầm. Nên ghi lý do và đặt ngày hết hạn."
+      >
+        <SwitchRow
+          label="Áp dụng danh sách miễn"
+          hint="Tắt thì mọi người trong danh sách lại bị xét như bình thường."
+          checked={allowlist.enabled !== false}
+          onChange={(on) => setAllowlist((current) => ({ ...(current || {}), enabled: on }))}
+        />
+        <form className="ck-form ck-add" onSubmit={addEntry}>
+          <TextField
+            select
+            size="small"
+            label="Miễn theo"
+            value={group}
+            onChange={(event) => setGroup(event.target.value)}
+            fullWidth
+          >
+            {ALLOWLIST_GROUPS.map(([key, label]) => (
+              <MenuItem key={key} value={key}>
                 {label}
-              </Typography>
-              {(allowlist[key] || []).map((entry, index) => (
-                <Paper key={`${entry.value}-${index}`} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={1} alignItems={{ md: "center" }} justifyContent="space-between">
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography variant="body2" sx={{ fontWeight: 900 }} noWrap>
-                        {entry.value}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {entry.reason || "Không có lý do"} | Hết hạn: {fmtDate(entry.expiresAt)}
-                      </Typography>
-                    </Box>
-                    <Button color="warning" onClick={() => removeEntry(key, index)}>
-                      Xoá
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            size="small"
+            label={ALLOWLIST_GROUPS.find(([key]) => key === group)[1]}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            fullWidth
+          />
+          <TextField
+            size="small"
+            label="Lý do"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            fullWidth
+          />
+          <TextField
+            size="small"
+            type="datetime-local"
+            label="Hết hạn"
+            value={expiresAt}
+            onChange={(event) => setExpiresAt(event.target.value)}
+            InputLabelProps={{ shrink: true }}
+            helperText="Để trống nếu không giới hạn."
+            fullWidth
+          />
+          <Button type="submit" variant="outlined" color="inherit" disabled={!value.trim()}>
+            Thêm vào danh sách
+          </Button>
+        </form>
+      </Section>
+      <Section flush title={`${fmtNumber(rows.length)} mục được miễn`}>
+        {rows.length ? (
+          <table className="kit-table">
+            <thead>
+              <tr>
+                <th>Được miễn</th>
+                <th>Lý do</th>
+                <th>Hết hạn</th>
+                <th aria-label="Thao tác" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ key, label, entry, index }) => (
+                <tr key={`${key}-${entry.value}-${entry.createdAt || index}`}>
+                  <td>
+                    <strong className="ck-wrap">{entry.value}</strong>
+                    <div className="kit-sub">{label}</div>
+                  </td>
+                  <td>{entry.reason || "Không ghi lý do"}</td>
+                  <td>{entry.expiresAt ? fmtDateTime(entry.expiresAt) : "Không giới hạn"}</td>
+                  <td className="kit-end">
+                    <Button size="small" color="error" onClick={() => removeEntry(key, index)}>
+                      Bỏ
                     </Button>
-                  </Stack>
-                </Paper>
+                  </td>
+                </tr>
               ))}
-              {!allowlist[key]?.length ? <Alert severity="info">Chưa có mục nào.</Alert> : null}
-            </Stack>
-          </CardContent>
-        </Card>
-      ))}
-
-      <Stack direction="row" justifyContent="flex-end">
-        <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={saving}>
-          Lưu allowlist
-        </Button>
-      </Stack>
-    </Stack>
+            </tbody>
+          </table>
+        ) : (
+          <Empty icon="playlist_add_check" title="Chưa miễn cho ai" />
+        )}
+      </Section>
+      <SaveBar
+        dirty={!sameJson(allowlist, settingsResponse?.settings?.allowlist)}
+        saving={saving}
+        onSave={handleSave}
+        label="Lưu danh sách"
+      />
+    </>
   );
 }
 
@@ -1811,320 +1920,277 @@ function SimulatorTab({ onSimulate, result, loading }) {
         },
       });
     } catch {
-      // Toast đã được hiển thị ở handler cha.
+      // Thông báo lỗi đã hiện ở hàm cha.
     }
   };
 
   const decision = result?.decision;
+  const reasons = riskReasons(decision);
 
   return (
-    <Stack spacing={2}>
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<ScienceIcon color="primary" />}
-              title="Risk simulator"
-              subtitle="Thử counters giả lập để xem engine ra level nào trước khi chỉnh policy."
-            />
-            <Grid container spacing={1.5}>
-              {COUNTER_FIELDS.map(([key, label]) => (
-                <Grid key={key} item xs={12} sm={6} md={4} lg={3}>
-                  <NumberSetting
-                    label={label}
-                    value={counters[key]}
-                    min={0}
-                    max={10000}
-                    width="100%"
-                    onChange={(value) => setCounters((current) => ({ ...current, [key]: value }))}
-                  />
-                </Grid>
-              ))}
-            </Grid>
-            <Divider />
-            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-              <FormControlLabel
-                control={<Switch checked={user.hasEmail} onChange={(event) => setUser((current) => ({ ...current, hasEmail: event.target.checked }))} />}
-                label="Có email"
-              />
-              <FormControlLabel
-                control={<Switch checked={user.hasPhone} onChange={(event) => setUser((current) => ({ ...current, hasPhone: event.target.checked }))} />}
-                label="Có số điện thoại"
-              />
-              <FilterSelect
-                value={user.cccdStatus}
-                onChange={(value) => setUser((current) => ({ ...current, cccdStatus: value }))}
-                options={[
-                  ["", "CCCD chưa xác minh"],
-                  ["verified", "CCCD verified"],
-                ]}
-                minWidth={190}
-              />
-              <NumberSetting
-                label="Tuổi tài khoản ngày"
-                value={user.accountAgeDays}
-                min={0}
-                max={3000}
-                onChange={(value) => setUser((current) => ({ ...current, accountAgeDays: value }))}
-              />
-              <Button variant="contained" startIcon={loading ? <CircularProgress size={16} color="inherit" /> : <ScienceIcon />} onClick={run} disabled={loading}>
-                Chạy mô phỏng
-              </Button>
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-
+    <>
       {decision ? (
-        <Card sx={{ borderRadius: 3 }}>
-          <CardContent>
-            <Stack spacing={1.5}>
-              <SectionTitle icon={<RuleIcon color="primary" />} title="Kết quả mô phỏng" />
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Chip color={decision.required ? "warning" : "success"} label={decision.required ? "Checkpoint required" : "Không checkpoint"} />
-                <Chip color={decision.level >= 3 ? "error" : decision.level >= 2 ? "warning" : "default"} label={`Level ${decision.level || 0}`} />
-                <Chip label={`Score ${decision.score || 0}`} />
-                <Chip variant="outlined" label={`Raw ${decision.rawScore || 0}`} />
-                <Chip variant="outlined" label={decision.confidence || "low"} />
-              </Stack>
-              <RiskChips risk={decision} />
-            </Stack>
-          </CardContent>
-        </Card>
+        <Verdict
+          tone={decision.required ? "warn" : "good"}
+          title={
+            decision.required
+              ? `Người này sẽ phải xác minh ở mức ${decision.level || 0}`
+              : "Người này đăng nhập bình thường, không phải xác minh"
+          }
+          text={`Điểm rủi ro ${fmtNumber(decision.score)}, trước khi giảm là ${fmtNumber(
+            decision.rawScore
+          )}. Độ chắc chắn: ${(
+            CONFIDENCE[decision.confidence] ||
+            decision.confidence ||
+            "Thấp"
+          ).toLowerCase()}.`}
+          issues={reasons.map((text) => ({ text }))}
+        />
       ) : null}
-    </Stack>
-  );
-}
-
-function InsightTab({ queryArgs, setQueryArgs, query, onSearch }) {
-  const data = query.data;
-  return (
-    <Stack spacing={2}>
-      <Card sx={{ borderRadius: 3 }}>
-        <CardContent>
-          <Stack spacing={2}>
-            <SectionTitle
-              icon={<ManageSearchIcon color="primary" />}
-              title="Subject insight"
-              subtitle="Tra theo user, IP hoặc device để xem toàn bộ lịch sử checkpoint/risk liên quan."
+      <Section
+        title="Thử với một người dùng giả định"
+        desc="Nhập số lần gặp từng dấu hiệu để xem quy tắc hiện tại xử lý ra sao. Không ảnh hưởng tới ai."
+      >
+        <div className="ck-form">
+          {COUNTER_FIELDS.map(([key, label]) => (
+            <NumberSetting
+              key={key}
+              label={label}
+              value={counters[key]}
+              min={0}
+              max={10000}
+              onChange={(value) => setCounters((current) => ({ ...current, [key]: value }))}
             />
-            <Stack direction={{ xs: "column", lg: "row" }} spacing={1.25}>
-              <TextField size="small" label="User ID" value={queryArgs.userId} onChange={(event) => setQueryArgs((current) => ({ ...current, userId: event.target.value }))} sx={{ minWidth: 250 }} />
-              <TextField size="small" label="IP" value={queryArgs.ip} onChange={(event) => setQueryArgs((current) => ({ ...current, ip: event.target.value }))} sx={{ minWidth: 180 }} />
-              <TextField size="small" label="Device ID" value={queryArgs.deviceId} onChange={(event) => setQueryArgs((current) => ({ ...current, deviceId: event.target.value }))} sx={{ minWidth: 240 }} />
-              <FilterSelect
-                value={queryArgs.days}
-                onChange={(value) => setQueryArgs((current) => ({ ...current, days: Number(value) }))}
-                options={[
-                  [7, "7 ngày"],
-                  [30, "30 ngày"],
-                  [90, "90 ngày"],
-                ]}
-                minWidth={130}
-              />
-              <Button variant="contained" onClick={onSearch}>
-                Tra cứu
-              </Button>
-            </Stack>
-          </Stack>
-        </CardContent>
-      </Card>
-
-      {query.isFetching ? <LinearProgress /> : null}
-      {query.error ? <Alert severity="error">{query.error?.data?.message || "Không tải được insight."}</Alert> : null}
-
-      {data ? (
-        <Stack spacing={2}>
-          <Grid container spacing={2}>
-            <Grid item xs={12} sm={6} md={3}>
-              <MetricCard label="Events" value={data.summary?.events || 0} caption={`${data.window?.days || 0} ngày`} icon={<TimelineIcon color="primary" />} />
-            </Grid>
-            <Grid item xs={12} sm={6} md={3}>
-              <MetricCard label="Sessions" value={data.summary?.sessions || 0} caption={`${data.summary?.reviewRequired || 0} cần review`} icon={<SecurityIcon color="primary" />} />
-            </Grid>
-            <Grid item xs={12} sm={6} md={3}>
-              <MetricCard label="Passed" value={data.summary?.passed || 0} caption="Phiên đã qua" icon={<CheckCircleIcon color="success" />} color="success" />
-            </Grid>
-            <Grid item xs={12} sm={6} md={3}>
-              <MetricCard label="Failed" value={data.summary?.failed || 0} caption="Failed/expired/cancelled" icon={<ErrorOutlineIcon color="warning" />} color="warning" />
-            </Grid>
-          </Grid>
-
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<RuleIcon color="primary" />} title="Top signals" />
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  {(data.topSignals || []).map((signal) => (
-                    <Chip key={signal.key} size="small" variant="outlined" label={`${signal.reason} x${signal.count}`} />
-                  ))}
-                  {!data.topSignals?.length ? <Chip size="small" label="Chưa có signal" /> : null}
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-
-          <Grid container spacing={2}>
-            <Grid item xs={12} lg={6}>
-              <Card sx={{ borderRadius: 3 }}>
-                <CardContent>
-                  <Stack spacing={1.25}>
-                    <SectionTitle icon={<SecurityIcon color="primary" />} title="Sessions gần đây" />
-                    {(data.sessions || []).slice(0, 10).map((session) => (
-                      <Paper key={session._id} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                        <Stack direction="row" spacing={1} justifyContent="space-between">
-                          <UserBlock user={session.user} />
-                          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                            <Chip size="small" color={statusColor(session.status)} label={statusLabel[session.status] || session.status} />
-                            <Chip size="small" label={`L${session.level}`} />
-                            <Chip size="small" variant="outlined" label={`Score ${session.risk?.score || 0}`} />
-                          </Stack>
-                        </Stack>
-                      </Paper>
-                    ))}
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-            <Grid item xs={12} lg={6}>
-              <Card sx={{ borderRadius: 3 }}>
-                <CardContent>
-                  <Stack spacing={1.25}>
-                    <SectionTitle icon={<TimelineIcon color="primary" />} title="Events gần đây" />
-                    {(data.events || []).slice(0, 12).map((event) => (
-                      <Paper key={event._id} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                        <Stack direction="row" spacing={1} justifyContent="space-between">
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="body2" sx={{ fontWeight: 800 }} noWrap>
-                              {event.type}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {fmtDate(event.createdAt)}
-                            </Typography>
-                          </Box>
-                          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                            <Chip size="small" label={event.category} />
-                            <Chip size="small" color={outcomeColor(event.outcome)} label={event.outcome} />
-                          </Stack>
-                        </Stack>
-                      </Paper>
-                    ))}
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-          </Grid>
-        </Stack>
-      ) : (
-        <Alert severity="info">Nhập user ID, IP hoặc device ID rồi bấm tra cứu.</Alert>
-      )}
-    </Stack>
+          ))}
+          <NumberSetting
+            label="Tuổi tài khoản (ngày)"
+            value={user.accountAgeDays}
+            min={0}
+            max={3000}
+            onChange={(value) => setUser((current) => ({ ...current, accountAgeDays: value }))}
+          />
+        </div>
+        <SwitchRow
+          label="Tài khoản có email"
+          checked={user.hasEmail}
+          onChange={(value) => setUser((current) => ({ ...current, hasEmail: value }))}
+        />
+        <SwitchRow
+          label="Tài khoản có số điện thoại"
+          checked={user.hasPhone}
+          onChange={(value) => setUser((current) => ({ ...current, hasPhone: value }))}
+        />
+        <SwitchRow
+          label="Đã xác minh căn cước"
+          checked={user.cccdStatus === "verified"}
+          onChange={(value) =>
+            setUser((current) => ({ ...current, cccdStatus: value ? "verified" : "" }))
+          }
+        />
+        <Button variant="contained" onClick={run} disabled={loading}>
+          {loading ? "Đang chạy…" : "Chạy thử"}
+        </Button>
+      </Section>
+    </>
   );
 }
 
-function PolicyTab({ policy, loading, error }) {
-  if (loading) {
+function InsightTab({ queryArgs, setQueryArgs, query, onSearch, onOpenDetail }) {
+  const { data } = query;
+  const set = (key) => (event) =>
+    setQueryArgs((current) => ({ ...current, [key]: event.target.value }));
+  const empty = !queryArgs.userId && !queryArgs.ip && !queryArgs.deviceId;
+  return (
+    <>
+      <Section
+        title="Tra lịch sử an ninh"
+        desc="Nhập ít nhất một ô. Mã người dùng lấy ở trang Người dùng, IP và mã thiết bị lấy ở nhật ký an ninh."
+      >
+        <form
+          className="ck-form ck-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSearch();
+          }}
+        >
+          <TextField
+            size="small"
+            label="Mã người dùng"
+            value={queryArgs.userId}
+            onChange={set("userId")}
+            fullWidth
+          />
+          <TextField
+            size="small"
+            label="Địa chỉ IP"
+            value={queryArgs.ip}
+            onChange={set("ip")}
+            fullWidth
+          />
+          <TextField
+            size="small"
+            label="Mã thiết bị"
+            value={queryArgs.deviceId}
+            onChange={set("deviceId")}
+            fullWidth
+          />
+          <TextField
+            select
+            size="small"
+            label="Trong khoảng"
+            value={queryArgs.days}
+            onChange={(event) =>
+              setQueryArgs((current) => ({ ...current, days: Number(event.target.value) }))
+            }
+            fullWidth
+          >
+            {[7, 30, 90].map((n) => (
+              <MenuItem key={n} value={n}>
+                {n} ngày
+              </MenuItem>
+            ))}
+          </TextField>
+          <Button type="submit" variant="contained" disabled={empty}>
+            Tra cứu
+          </Button>
+        </form>
+      </Section>
+      {query.isFetching ? <LinearProgress /> : null}
+      {query.error ? (
+        <TabError error={query.error} text="Chưa tra cứu được." onRetry={() => query.refetch()} />
+      ) : null}
+      {data ? (
+        <>
+          <Stats
+            items={[
+              {
+                label: "Sự kiện",
+                value: fmtNumber(data.summary?.events),
+                note: `Trong ${fmtNumber(data.window?.days)} ngày`,
+              },
+              {
+                label: "Lượt xác minh",
+                value: fmtNumber(data.summary?.sessions),
+                note: `${fmtNumber(data.summary?.reviewRequired)} cần duyệt`,
+                tone: Number(data.summary?.reviewRequired) ? "warn" : undefined,
+              },
+              { label: "Đã qua", value: fmtNumber(data.summary?.passed) },
+              {
+                label: "Chưa qua",
+                value: fmtNumber(data.summary?.failed),
+                note: "Gồm không qua, hết hạn, đã huỷ",
+              },
+            ]}
+          />
+          <Section title="Dấu hiệu gặp nhiều nhất">
+            {data.topSignals?.length ? (
+              <ul className="ck-counts">
+                {data.topSignals.map((signal) => (
+                  <li key={signal.key}>
+                    <span>{signal.reason || RULE_LABELS[signal.key] || signal.key}</span>
+                    <b className="kit-num">{fmtNumber(signal.count)}</b>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="kit-sub">Không có dấu hiệu bất thường.</p>
+            )}
+          </Section>
+          <Section flush title="Lượt xác minh gần đây">
+            {data.sessions?.length ? (
+              <ul className="kit-list">
+                {data.sessions.slice(0, 10).map((session) => (
+                  <SessionRow key={session._id} session={session} onOpenDetail={onOpenDetail} />
+                ))}
+              </ul>
+            ) : (
+              <Empty icon="verified_user" title="Chưa từng bị yêu cầu xác minh" />
+            )}
+          </Section>
+          <Section title="Sự kiện gần đây">
+            <EventRows events={(data.events || []).slice(0, 12)} showUser />
+          </Section>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function PolicyTab({ policy, loading, error, onRetry }) {
+  if (loading) return <TabLoading />;
+  if (error) {
     return (
-      <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-        <CircularProgress />
-      </Card>
+      <TabError error={error} text="Chưa tải được chính sách đang áp dụng." onRetry={onRetry} />
     );
   }
-
-  if (error) {
-    return <Alert severity="error">{error?.data?.message || "Không tải được policy checkpoint."}</Alert>;
-  }
-
   const data = policy || {};
-
+  const shape = data.scoringShape || {};
+  const order = data.primaryContactPriority?.length
+    ? data.primaryContactPriority
+    : ["email_otp", "phone_otp"];
   return (
-    <Stack spacing={2}>
-      <Grid container spacing={2}>
-        <Grid item xs={12} md={4}>
-          <Card sx={{ height: "100%", borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<SecurityIcon color="primary" />} title="Trạng thái engine" />
-                <Chip color={data.enabled ? "success" : "warning"} label={data.enabled ? "Đang bật" : "Đang tắt"} />
-                <Chip
-                  variant="outlined"
-                  color={data.roleBypassEnabled ? "info" : "default"}
-                  label={data.roleBypassEnabled ? "Admin/referee bypass" : "Không bypass role"}
-                />
-                <Typography variant="body2" color="text.secondary">
-                  Ưu tiên OTP: {(data.primaryContactPriority || []).join(" -> ") || "email_otp -> phone_otp"}
-                </Typography>
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} md={8}>
-          <Card sx={{ height: "100%", borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<FactCheckIcon color="primary" />} title="Cấp checkpoint" />
-                {(data.levels || []).map((level) => (
-                  <Paper key={level.level} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="space-between">
-                      <Typography variant="body2" sx={{ fontWeight: 900 }}>
-                        Level {level.level}
-                      </Typography>
-                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                        {(level.factors || []).map((factor) => (
-                          <Chip key={factor} size="small" label={factorLabel[factor] || factor} />
-                        ))}
-                        {level.reviewRequired ? <Chip size="small" color="warning" label="Manual review" /> : null}
-                      </Stack>
-                    </Stack>
-                  </Paper>
-                ))}
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-
-      <Grid container spacing={2}>
-        <Grid item xs={12} md={6}>
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<RuleIcon color="primary" />} title="Category quan sát" />
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  {(data.observedCategories || []).map((category) => (
-                    <Chip key={category} size="small" variant="outlined" label={category} />
-                  ))}
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} md={6}>
-          <Card sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Stack spacing={1.5}>
-                <SectionTitle icon={<TimelineIcon color="primary" />} title="Scoring shape" />
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  {(data.scoringShape?.windows || []).map((windowName) => (
-                    <Chip key={windowName} size="small" label={windowName} />
-                  ))}
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={data.scoringShape?.usesDampeners ? "Có dampener" : "Không dampener"}
-                  />
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={`${Math.round((data.scoringShape?.trustedDeviceWindowMs || 0) / 86400000)} ngày trust`}
-                  />
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-    </Stack>
+    <>
+      <Verdict
+        tone={data.enabled ? "good" : "warn"}
+        title={
+          data.enabled ? "Xác minh khi đăng nhập lạ đang bật" : "Xác minh khi đăng nhập lạ đang tắt"
+        }
+        text={
+          data.roleBypassEnabled
+            ? "Quản trị viên và trọng tài được miễn."
+            : "Áp dụng cho cả quản trị viên và trọng tài."
+        }
+      />
+      <Section title="Mỗi mức phải làm gì">
+        <Facts
+          rows={(data.levels || []).map((level) => [
+            `Mức ${level.level}`,
+            <>
+              {(level.factors || [])
+                .map((factor, i) => {
+                  const text = FACTOR[factor] || factor;
+                  return i ? text.toLowerCase() : text;
+                })
+                .join(", ")}
+              {level.reviewRequired ? ". Quản trị viên phải duyệt." : ""}
+            </>,
+          ])}
+        />
+      </Section>
+      <Section title="Cách tính">
+        <div className="gs-gap">
+          <Facts
+            rows={[
+              [
+                "Ưu tiên gửi mã",
+                order
+                  .map((key, i) => (i ? (FACTOR[key] || key).toLowerCase() : FACTOR[key] || key))
+                  .join(", rồi "),
+              ],
+              [
+                "Tin cậy thiết bị",
+                `${fmtNumber(Math.round((shape.trustedDeviceWindowMs || 0) / 86400000))} ngày`,
+              ],
+              ["Giảm điểm cho người quen", shape.usesDampeners ? "Có" : "Không"],
+              [
+                "Khoảng thời gian xét",
+                (shape.windows || [])
+                  .map((key) => (WINDOW[key] || key).replace("trong ", ""))
+                  .join(", ") || "—",
+              ],
+            ]}
+          />
+          <div>
+            <h6 className="gs-h">Loại dấu hiệu được theo dõi</h6>
+            <div className="gs-tags">
+              {(data.observedCategories || []).map((key) => (
+                <Tag key={key}>{statusOf(CATEGORY, key).label}</Tag>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Section>
+    </>
   );
 }
 
@@ -2169,11 +2235,11 @@ export default function CheckpointManagerPage() {
   const settingsQuery = useGetCheckpointAdminSettingsQuery(undefined, { skip: !isSuperAdmin });
   const sessionsQuery = useGetCheckpointAdminSessionsQuery(
     { ...sessionFilters, days },
-    { skip: !isSuperAdmin || tab !== "sessions" },
+    { skip: !isSuperAdmin || tab !== "sessions" }
   );
   const eventsQuery = useGetCheckpointAdminEventsQuery(
     { ...eventFilters, days },
-    { skip: !isSuperAdmin || tab !== "events" },
+    { skip: !isSuperAdmin || tab !== "events" }
   );
   const mandatesQuery = useGetCheckpointMandatesQuery(mandateFilters, {
     skip: !isSuperAdmin || tab !== "manual",
@@ -2198,14 +2264,14 @@ export default function CheckpointManagerPage() {
 
   useEffect(() => {
     const entry = [
-      { error: overviewQuery.error, fallback: "Không tải được tổng quan checkpoint." },
-      { error: policyQuery.error, fallback: "Không tải được policy checkpoint." },
-      { error: settingsQuery.error, fallback: "Không tải được cấu hình checkpoint." },
-      { error: sessionsQuery.error, fallback: "Không tải được danh sách checkpoint." },
-      { error: eventsQuery.error, fallback: "Không tải được checkpoint events." },
-      { error: mandatesQuery.error, fallback: "Không tải được manual checkpoint." },
-      { error: sessionDetailQuery.error, fallback: "Không tải được chi tiết checkpoint." },
-      { error: insightQuery.error, fallback: "Không tải được insight checkpoint." },
+      { error: overviewQuery.error, fallback: "Chưa tải được phần tổng quan." },
+      { error: policyQuery.error, fallback: "Chưa tải được chính sách đang áp dụng." },
+      { error: settingsQuery.error, fallback: "Chưa tải được cài đặt." },
+      { error: sessionsQuery.error, fallback: "Chưa tải được các lượt xác minh." },
+      { error: eventsQuery.error, fallback: "Chưa tải được nhật ký an ninh." },
+      { error: mandatesQuery.error, fallback: "Chưa tải được các yêu cầu đặt thủ công." },
+      { error: sessionDetailQuery.error, fallback: "Chưa tải được chi tiết lượt xác minh." },
+      { error: insightQuery.error, fallback: "Chưa tra cứu được." },
     ].find((item) => item.error);
 
     if (!entry) return;
@@ -2239,7 +2305,7 @@ export default function CheckpointManagerPage() {
       mandatesQuery.isFetching,
       sessionsQuery.isFetching,
       settingsQuery.isFetching,
-    ],
+    ]
   );
 
   const handleRefresh = () => {
@@ -2275,6 +2341,18 @@ export default function CheckpointManagerPage() {
     }));
   };
 
+  const openSessions = (filters) => {
+    setSessionFilters((current) => ({
+      ...current,
+      q: "",
+      level: "",
+      deliveryMethod: "",
+      ...filters,
+      page: 1,
+    }));
+    setTab("sessions");
+  };
+
   const openResolveDialog = (session, action) => {
     setResolveState({ open: true, session, action });
   };
@@ -2287,13 +2365,13 @@ export default function CheckpointManagerPage() {
       overviewQuery.refetch();
       toast.success(
         action === "approve"
-          ? "Đã duyệt checkpoint."
+          ? "Đã duyệt, người dùng vào được tài khoản"
           : action === "reject"
-          ? "Đã từ chối checkpoint."
-          : "Đã hủy checkpoint.",
+          ? "Đã từ chối lượt xác minh"
+          : "Đã huỷ lượt xác minh"
       );
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Không xử lý được checkpoint."));
+      toast.error(apiErrorMessage(error, "Chưa xử lý được lượt xác minh."));
       throw error;
     }
   };
@@ -2305,7 +2383,7 @@ export default function CheckpointManagerPage() {
       await policyQuery.refetch();
       await overviewQuery.refetch();
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Không lưu được cấu hình checkpoint."));
+      toast.error(apiErrorMessage(error, "Chưa lưu được cài đặt."));
       throw error;
     }
   };
@@ -2315,7 +2393,7 @@ export default function CheckpointManagerPage() {
       const result = await simulateRisk(payload).unwrap();
       setSimulatorResult(result);
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Không chạy được mô phỏng checkpoint."));
+      toast.error(apiErrorMessage(error, "Chưa chạy thử được."));
       throw error;
     }
   };
@@ -2325,10 +2403,10 @@ export default function CheckpointManagerPage() {
       const result = await createMandate(payload).unwrap();
       await mandatesQuery.refetch();
       await overviewQuery.refetch();
-      toast.success("Đã áp checkpoint thủ công.");
+      toast.success("Đã đặt yêu cầu xác minh");
       return result;
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Không áp được checkpoint thủ công."));
+      toast.error(apiErrorMessage(error, "Chưa đặt được yêu cầu xác minh."));
       throw error;
     }
   };
@@ -2338,9 +2416,9 @@ export default function CheckpointManagerPage() {
       await cancelMandate(payload).unwrap();
       await mandatesQuery.refetch();
       await overviewQuery.refetch();
-      toast.success("Đã hủy checkpoint thủ công.");
+      toast.success("Đã huỷ yêu cầu xác minh");
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Không hủy được checkpoint thủ công."));
+      toast.error(apiErrorMessage(error, "Chưa huỷ được yêu cầu xác minh."));
       throw error;
     }
   };
@@ -2352,13 +2430,13 @@ export default function CheckpointManagerPage() {
       if (!sessionsQuery.isUninitialized) await sessionsQuery.refetch();
       await overviewQuery.refetch();
       if (result?.unlocked) {
-        toast.success("Đã mở checkpoint cho user.");
+        toast.success("Đã mở khoá cho người dùng");
       } else {
-        toast.info("User này hiện không có checkpoint hoặc mandate active để mở.");
+        toast.info("Người này hiện không bị yêu cầu xác minh.");
       }
       return result;
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Không mở được checkpoint cho user."));
+      toast.error(apiErrorMessage(error, "Chưa mở khoá được."));
       throw error;
     }
   };
@@ -2367,11 +2445,9 @@ export default function CheckpointManagerPage() {
     return (
       <DashboardLayout>
         <DashboardNavbar />
-        <MDBox py={3}>
-          <Card sx={{ py: 8, textAlign: "center", borderRadius: 3 }}>
-            <CircularProgress />
-          </Card>
-        </MDBox>
+        <div className="kit-stack">
+          <TabLoading />
+        </div>
       </DashboardLayout>
     );
   }
@@ -2380,142 +2456,142 @@ export default function CheckpointManagerPage() {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const usesDays = ["overview", "sessions", "events"].includes(tab);
+
   return (
     <DashboardLayout>
       <DashboardNavbar />
-      <MDBox py={3}>
-        <Stack spacing={3}>
-          <Stack
-            direction={{ xs: "column", md: "row" }}
-            justifyContent="space-between"
-            alignItems={{ xs: "flex-start", md: "center" }}
-            spacing={2}
+      <PageTop
+        desc="Khi có đăng nhập bất thường, người dùng phải nhập mã hoặc gửi giấy tờ. Ở đây bạn duyệt các lượt đó và chỉnh quy tắc."
+        actions={
+          <Button
+            variant="outlined"
+            color="inherit"
+            startIcon={<Icon>refresh</Icon>}
+            onClick={handleRefresh}
+            disabled={activeFetching}
           >
-            <Box>
-              <Typography variant="h4" sx={{ fontWeight: 900 }}>
-                Checkpoint Engine
-              </Typography>
-              <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-                Quản lý phiên checkpoint, tín hiệu rủi ro, review eKYC và policy đang áp dụng.
-              </Typography>
-            </Box>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Select size="small" value={days} onChange={(event) => setDays(Number(event.target.value))}>
-                <MenuItem value={1}>24 giờ</MenuItem>
-                <MenuItem value={7}>7 ngày</MenuItem>
-                <MenuItem value={30}>30 ngày</MenuItem>
-                <MenuItem value={90}>90 ngày</MenuItem>
-              </Select>
-              <Button variant="outlined" startIcon={<RefreshIcon />} onClick={handleRefresh}>
-                Làm mới
-              </Button>
-            </Stack>
-          </Stack>
+            Tải lại
+          </Button>
+        }
+      />
+      <div className="kit-stack">
+        <FilterBar
+          end={
+            usesDays ? (
+              <Pick label="Trong" value={days} onChange={setDays} options={DAY_OPTIONS} />
+            ) : undefined
+          }
+        >
+          <Segments
+            label="Mục đang xem"
+            value={isConfigTab(tab) ? "config" : tab}
+            onChange={(value) => {
+              if (value !== "config") setTab(value);
+              else if (!isConfigTab(tab)) setTab("settings");
+            }}
+            options={TABS}
+          />
+        </FilterBar>
+        {isConfigTab(tab) ? (
+          <FilterBar>
+            <Segments label="Phần cài đặt" value={tab} onChange={setTab} options={CONFIG_TABS} />
+          </FilterBar>
+        ) : null}
 
-          <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" allowScrollButtonsMobile>
-            <Tab value="overview" label="Tổng quan" />
-            <Tab value="sessions" label="Phiên checkpoint" />
-            <Tab value="events" label="Sự kiện" />
-            <Tab value="manual" label="Manual" />
-            <Tab value="settings" label="Rules" />
-            <Tab value="allowlist" label="Allowlist" />
-            <Tab value="simulator" label="Simulator" />
-            <Tab value="insight" label="Insight" />
-            <Tab value="policy" label="Chính sách" />
-          </Tabs>
+        {tab === "overview" ? (
+          <OverviewTab
+            query={overviewQuery}
+            days={days}
+            onOpenSessions={openSessions}
+            onOpenDetail={setSelectedSession}
+            onResolve={openResolveDialog}
+            resolving={resolving}
+            onTab={setTab}
+          />
+        ) : null}
 
-          {activeFetching ? <LinearProgress /> : null}
+        {tab === "sessions" ? (
+          <SessionsTab
+            query={sessionsQuery}
+            filters={sessionFilters}
+            onFilter={setSessionFilter}
+            onPage={(page) => setSessionFilter("page", page)}
+            onOpenDetail={setSelectedSession}
+            onResolve={openResolveDialog}
+            resolving={resolving}
+          />
+        ) : null}
 
-          {tab === "overview" ? (
-            <OverviewTab
-              overview={overviewQuery.data}
-              loading={overviewQuery.isLoading}
-              error={overviewQuery.error}
-            />
-          ) : null}
+        {tab === "events" ? (
+          <EventsTab
+            query={eventsQuery}
+            filters={eventFilters}
+            onFilter={setEventFilter}
+            onPage={(page) => setEventFilter("page", page)}
+          />
+        ) : null}
 
-          {tab === "sessions" ? (
-            <SessionsTab
-              query={sessionsQuery}
-              filters={sessionFilters}
-              onFilter={setSessionFilter}
-              onPage={(page) => setSessionFilter("page", page)}
-              onOpenDetail={setSelectedSession}
-              onResolve={openResolveDialog}
-              resolving={resolving}
-            />
-          ) : null}
+        {tab === "manual" ? (
+          <ManualCheckpointTab
+            query={mandatesQuery}
+            filters={mandateFilters}
+            onFilter={setMandateFilter}
+            onPage={(page) => setMandateFilter("page", page)}
+            onCreate={handleCreateMandate}
+            onCancel={handleCancelMandate}
+            onUnlock={handleUnlockCheckpointSubject}
+            creating={creatingMandate}
+            cancelling={cancellingMandate}
+            unlocking={unlockingCheckpoint}
+          />
+        ) : null}
 
-          {tab === "events" ? (
-            <EventsTab
-              query={eventsQuery}
-              filters={eventFilters}
-              onFilter={setEventFilter}
-              onPage={(page) => setEventFilter("page", page)}
-            />
-          ) : null}
+        {tab === "settings" ? (
+          <SettingsTab
+            settingsResponse={settingsQuery.data}
+            loading={settingsQuery.isLoading}
+            error={settingsQuery.error}
+            saving={savingSettings}
+            onRetry={() => settingsQuery.refetch()}
+            onSave={handleSaveSettings}
+          />
+        ) : null}
 
-          {tab === "manual" ? (
-            <ManualCheckpointTab
-              query={mandatesQuery}
-              filters={mandateFilters}
-              onFilter={setMandateFilter}
-              onPage={(page) => setMandateFilter("page", page)}
-              onCreate={handleCreateMandate}
-              onCancel={handleCancelMandate}
-              onUnlock={handleUnlockCheckpointSubject}
-              creating={creatingMandate}
-              cancelling={cancellingMandate}
-              unlocking={unlockingCheckpoint}
-            />
-          ) : null}
+        {tab === "allowlist" ? (
+          <AllowlistTab
+            settingsResponse={settingsQuery.data}
+            loading={settingsQuery.isLoading}
+            error={settingsQuery.error}
+            saving={savingSettings}
+            onRetry={() => settingsQuery.refetch()}
+            onSave={handleSaveSettings}
+          />
+        ) : null}
 
-          {tab === "settings" ? (
-            <SettingsTab
-              settingsResponse={settingsQuery.data}
-              loading={settingsQuery.isLoading}
-              error={settingsQuery.error}
-              onSave={handleSaveSettings}
-              saving={savingSettings}
-            />
-          ) : null}
+        {tab === "simulator" ? (
+          <SimulatorTab onSimulate={handleSimulate} result={simulatorResult} loading={simulating} />
+        ) : null}
 
-          {tab === "allowlist" ? (
-            <AllowlistTab
-              settingsResponse={settingsQuery.data}
-              loading={settingsQuery.isLoading}
-              error={settingsQuery.error}
-              onSave={handleSaveSettings}
-              saving={savingSettings}
-            />
-          ) : null}
+        {tab === "insight" ? (
+          <InsightTab
+            queryArgs={insightArgs}
+            setQueryArgs={setInsightArgs}
+            query={insightQuery}
+            onSearch={() => setActiveInsightArgs({ ...insightArgs })}
+            onOpenDetail={setSelectedSession}
+          />
+        ) : null}
 
-          {tab === "simulator" ? (
-            <SimulatorTab
-              onSimulate={handleSimulate}
-              result={simulatorResult}
-              loading={simulating}
-            />
-          ) : null}
-
-          {tab === "insight" ? (
-            <InsightTab
-              queryArgs={insightArgs}
-              setQueryArgs={setInsightArgs}
-              query={insightQuery}
-              onSearch={() => setActiveInsightArgs({ ...insightArgs })}
-            />
-          ) : null}
-
-          {tab === "policy" ? (
-            <PolicyTab
-              policy={policyQuery.data || overviewQuery.data?.policy}
-              loading={policyQuery.isLoading}
-              error={policyQuery.error}
-            />
-          ) : null}
-        </Stack>
-      </MDBox>
+        {tab === "policy" ? (
+          <PolicyTab
+            policy={policyQuery.data || overviewQuery.data?.policy}
+            loading={policyQuery.isLoading}
+            error={policyQuery.error}
+            onRetry={() => policyQuery.refetch()}
+          />
+        ) : null}
+      </div>
       <Footer />
 
       <SessionDetailDialog
@@ -2526,14 +2602,17 @@ export default function CheckpointManagerPage() {
         onClose={() => setSelectedSession(null)}
         onResolve={openResolveDialog}
       />
-      <ResolveDialog
-        open={resolveState.open}
-        session={resolveState.session}
-        action={resolveState.action}
-        onClose={() => setResolveState({ open: false, session: null, action: "" })}
-        onConfirm={handleResolve}
-        loading={resolving}
-      />
+      {resolveState.open ? (
+        <ResolveDialog
+          key={`${resolveState.session?._id}-${resolveState.action}`}
+          session={resolveState.session}
+          action={resolveState.action}
+          noteRequired={settingsQuery.data?.settings?.review?.requireNoteOnReject !== false}
+          onClose={() => setResolveState({ open: false, session: null, action: "" })}
+          onConfirm={handleResolve}
+          loading={resolving}
+        />
+      ) : null}
     </DashboardLayout>
   );
 }
