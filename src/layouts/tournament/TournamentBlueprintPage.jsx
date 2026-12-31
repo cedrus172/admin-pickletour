@@ -50,6 +50,7 @@ import BlueprintPublishStep from "./BlueprintPublishStep";
 import StageStatusCard from "./StageStatusCard";
 import useBlueprintDraft from "./useBlueprintDraft";
 import useBlueprintImpact from "./useBlueprintImpact";
+import { lateRematchPairs, planWithLateRematch } from "./lateRematch";
 import {
   getTournamentNameDisplayMode,
   getTournamentTeamName,
@@ -2196,8 +2197,8 @@ export default function TournamentBlueprintPage() {
   const prefillOnceRef = useRef(false);
 
   // Chọn kiểu đổ KO theo nguồn
-  const [group2KOMethod, setGroup2KOMethod] = useState("cross"); // default | cross | shift | random
-  const [po2KOMethod, setPo2KOMethod] = useState("default"); // default|cross|shift|random|lateFirst|interleave|pairSplit|snake|v1v2|v1ByeFirst|v1ByeBalanced|tierCascade|ladder|ladderReverse
+  const [group2KOMethod, setGroup2KOMethod] = useState("late"); // late | default | cross | shift | random
+  const [po2KOMethod, setPo2KOMethod] = useState("late"); // late|default|cross|shift|random|lateFirst|interleave|pairSplit|snake|v1v2|v1ByeFirst|v1ByeBalanced|tierCascade|ladder|ladderReverse
 
   // Xem sơ đồ dự kiến (Vòng bảng / PO) — chỉ xem, không đụng dữ liệu
   const [structPreviewOpen, setStructPreviewOpen] = useState(false);
@@ -2657,7 +2658,7 @@ export default function TournamentBlueprintPage() {
         tournamentId,
         body,
       }).unwrap();
-      const plan = resp?.plan ?? resp;
+      const plan = planWithLateRematch(resp?.plan ?? resp);
       setAiPlan(plan);
       applyPlanToManual(plan);
       toast.success("Đã hỏi AI và nhận đề xuất + seed!");
@@ -2770,6 +2771,13 @@ export default function TournamentBlueprintPage() {
       const firstPairs = size / 2;
       const capacity = firstPairs * 2;
       const poN = Number(poPlan?.drawSize || 0);
+
+      // ====== Mặc định: đội đã gặp nhau ở playoff (hoặc cùng bảng trước đó) gặp lại muộn nhất ======
+      if (method === "late") {
+        const pairs = lateRematchPairs(qualifiers, size, poPlan?.seeds || []);
+        toast.success("Đã đổ seed từ PO: đội đã gặp nhau gặp lại muộn nhất có thể");
+        return { ...prev, drawSize: size, seeds: pairs };
+      }
 
       // ====== Option: V1 vs V2+ (đầu–cuối, tránh tái đấu) ======
       if (method === "v1v2") {
@@ -3312,6 +3320,12 @@ export default function TournamentBlueprintPage() {
       const winners = ranks[0] || [];
       const runners = ranks[1] || [];
       const othersFlat = ranks.slice(2).flat() || [];
+
+      // Mặc định: hai đội cùng bảng gặp lại muộn nhất
+      if (method === "late") {
+        toast.success("Đã đổ seed từ Vòng bảng: đội cùng bảng gặp lại muộn nhất có thể");
+        return { drawSize: size, seeds: lateRematchPairs(ranks.flat(), size) };
+      }
 
       let linear = []; // sẽ đưa vào arrangeLinearIntoKO
 
@@ -4581,7 +4595,8 @@ export default function TournamentBlueprintPage() {
                     onChange={(e) => setGroup2KOMethod(e.target.value)}
                     sx={{ minWidth: 240 }}
                   >
-                    <MenuItem value="default">Mặc định (theo thứ hạng)</MenuItem>
+                    <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
+                    <MenuItem value="default">Theo thứ hạng</MenuItem>
                     <MenuItem value="cross">So le (A1–B2, B1–A2)</MenuItem>
                     <MenuItem value="shift">Xoay lệch (#2 xoay nửa vòng)</MenuItem>
                     <MenuItem value="random">Ngẫu nhiên (khác bảng)</MenuItem>
@@ -4729,7 +4744,8 @@ export default function TournamentBlueprintPage() {
                   onChange={(e) => setPo2KOMethod(e.target.value)}
                   sx={{ minWidth: 240 }}
                 >
-                  <MenuItem value="default">Mặc định (1–2, 3–4,…)</MenuItem>
+                  <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
+                  <MenuItem value="default">Theo thứ tự (1–2, 3–4,…)</MenuItem>
                   <MenuItem value="cross">So le nửa nhánh</MenuItem>
                   <MenuItem value="shift">Xoay lệch</MenuItem>
                   <MenuItem value="random">Ngẫu nhiên</MenuItem>
@@ -4746,19 +4762,6 @@ export default function TournamentBlueprintPage() {
                   </MenuItem>
                   <MenuItem value="tierCascade">
                     Bảo toàn theo tầng (V1&gt;V2&gt;V3…)
-                    <span
-                      style={{
-                        marginLeft: 8,
-                        padding: "1px 7px",
-                        borderRadius: 999,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        background: "#16a34a",
-                        color: "#fff",
-                      }}
-                    >
-                      Khuyến nghị
-                    </span>
                   </MenuItem>
                   <MenuItem value="ladder">Ladder (giữ dáng + tránh tái đấu)</MenuItem>
                   <MenuItem value="ladderReverse">
@@ -5323,7 +5326,8 @@ export default function TournamentBlueprintPage() {
                         onChange={(e) => setGroup2KOMethod(e.target.value)}
                         sx={{ minWidth: 240 }}
                       >
-                        <MenuItem value="default">Mặc định (theo thứ hạng)</MenuItem>
+                        <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
+                        <MenuItem value="default">Theo thứ hạng</MenuItem>
                         <MenuItem value="cross">So le (A1–B2, B1–A2)</MenuItem>
                         <MenuItem value="shift">Xoay lệch (#2 xoay nửa vòng)</MenuItem>
                         <MenuItem value="random">Ngẫu nhiên (khác bảng)</MenuItem>
@@ -5466,7 +5470,8 @@ export default function TournamentBlueprintPage() {
                       onChange={(e) => setPo2KOMethod(e.target.value)}
                       sx={{ minWidth: 240 }}
                     >
-                      <MenuItem value="default">Mặc định (1–2, 3–4,…)</MenuItem>
+                      <MenuItem value="late">Gặp lại muộn nhất (nên dùng)</MenuItem>
+                      <MenuItem value="default">Theo thứ tự (1–2, 3–4,…)</MenuItem>
                       <MenuItem value="cross">So le nửa nhánh</MenuItem>
                       <MenuItem value="shift">Xoay lệch</MenuItem>
                       <MenuItem value="random">Ngẫu nhiên</MenuItem>
@@ -5483,19 +5488,6 @@ export default function TournamentBlueprintPage() {
                       </MenuItem>
                       <MenuItem value="tierCascade">
                         Bảo toàn theo tầng (V1&gt;V2&gt;V3…)
-                        <span
-                          style={{
-                            marginLeft: 8,
-                            padding: "1px 7px",
-                            borderRadius: 999,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            background: "#16a34a",
-                            color: "#fff",
-                          }}
-                        >
-                          Khuyến nghị
-                        </span>
                       </MenuItem>
                       <MenuItem value="ladder">Ladder (giữ dáng + tránh tái đấu)</MenuItem>
                       <MenuItem value="ladderReverse">

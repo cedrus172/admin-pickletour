@@ -188,6 +188,18 @@ const reorderKoSeedsToAvoidRematches = (koPlan, context = {}) => {
 
   if (!hasConflict) return koPlan;
 
+  // Các đội đã gặp nhau đều đang ở hai nửa sơ đồ (chỉ gặp lại ở chung kết) thì giữ nguyên, không xáo lại
+  const half = drawSize / 2;
+  const early = entries.some((a, i) =>
+    entries.some(
+      (b, j) =>
+        j > i &&
+        a.originalSlot < half === b.originalSlot < half &&
+        rematchRisk(a.seed, b.seed, context) > 0
+    )
+  );
+  if (!early) return koPlan;
+
   const orderedEntries = entries
     .slice()
     .sort(
