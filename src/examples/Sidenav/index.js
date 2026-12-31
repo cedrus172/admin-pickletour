@@ -1,6 +1,6 @@
 // src/examples/Sidenav/index.jsx
 /* eslint-disable react/prop-types */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import PropTypes from "prop-types";
 
@@ -12,6 +12,7 @@ import { useLogoutMutation } from "slices/authApiSlice";
 import { apiSlice } from "slices/apiSlice";
 import { getUserRoles, isStrictSuperAdminUser, normalizeRole } from "utils/authz";
 import Feather from "dreamspos/Feather";
+import { GROUP_ORDER, KEY_GROUP } from "dreamspos/menuGroups";
 
 function clearAllCookies() {
   document.cookie.split(";").forEach((cookie) => {
@@ -19,6 +20,22 @@ function clearAllCookies() {
     document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/`;
   });
 }
+
+const FOLD_KEY = "pt-admin-menu-folded";
+const readFolded = () => {
+  try {
+    return JSON.parse(localStorage.getItem(FOLD_KEY)) || {};
+  } catch (_) {
+    return {};
+  }
+};
+// so chữ không dấu: gõ "dat san" vẫn ra "Đặt sân"
+const plain = (t) =>
+  String(t || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
 
 const canView = (route, user) => {
   // non-private route -> visible unless show=false
@@ -35,146 +52,6 @@ const canView = (route, user) => {
     return roles.some((r) => allowed.includes(r));
   }
   return true;
-};
-
-/* ───────────────── gom nhóm menu theo phân loại ───────────────── */
-const GROUP_ORDER = [
-  "Tổng quan",
-  "Sân & Đặt sân",
-  "Giải đấu & Trận đấu",
-  "Trọng tài & Overlay",
-  "Người dùng & Điểm trình",
-  "Nội dung & Truyền thông",
-  "Email & Tài chính",
-  "Livestream · FB · YouTube",
-  "Camera sân · VAR · Clip",
-  "Hệ thống & Cấu hình",
-  "Giám sát & Nhật ký",
-  "Bảo mật & Hạ tầng",
-];
-
-// key của route -> nhóm hiển thị. Route không có trong map rơi vào "Khác" — thêm trang mới thì nhớ khai nhóm ở đây.
-const KEY_GROUP = {
-  dashboard: "Tổng quan",
-
-  "venue-management": "Sân & Đặt sân",
-  "venue-detail": "Sân & Đặt sân",
-  "booking-management": "Sân & Đặt sân",
-  "admin-court-free-manager": "Sân & Đặt sân",
-  "court-owner-requests": "Sân & Đặt sân",
-  reconciliation: "Sân & Đặt sân",
-
-  tournaments: "Giải đấu & Trận đấu",
-  "tournament-new": "Giải đấu & Trận đấu",
-  "tournament-edit": "Giải đấu & Trận đấu",
-  "tournament-registrations": "Giải đấu & Trận đấu",
-  "tournament-brackets": "Giải đấu & Trận đấu",
-  "admin-matches": "Giải đấu & Trận đấu",
-  "match-viewer": "Giải đấu & Trận đấu",
-  "admin-match-detail": "Giải đấu & Trận đấu",
-  "admin-live-sessions": "Giải đấu & Trận đấu",
-  "admin-court-clusters": "Giải đấu & Trận đấu",
-  "tournament-matches": "Giải đấu & Trận đấu",
-  "tournament-bracket-view": "Giải đấu & Trận đấu",
-  "tournament-bracket-story": "Giải đấu & Trận đấu",
-  "bracket-preassign": "Giải đấu & Trận đấu",
-  "tournament-blueprint": "Giải đấu & Trận đấu",
-  "auto-registrations": "Giải đấu & Trận đấu",
-  "admin-bracket-courts": "Giải đấu & Trận đấu",
-  "rating-tester": "Giải đấu & Trận đấu",
-  "bracket-group-insert": "Giải đấu & Trận đấu",
-  "ai-registration-import": "Giải đấu & Trận đấu",
-  "organize-requests": "Giải đấu & Trận đấu",
-  "self-tournaments": "Giải đấu & Trận đấu",
-  "tournament-auto-live": "Giải đấu & Trận đấu",
-
-  "overlay-index": "Trọng tài & Overlay",
-  "admin-referee-console-match": "Trọng tài & Overlay",
-  "admin-referee-console": "Trọng tài & Overlay",
-  "admin-referee-matches": "Trọng tài & Overlay",
-  "referee-matches": "Trọng tài & Overlay",
-
-  "user-management": "Người dùng & Điểm trình",
-  "nickname-requests": "Người dùng & Điểm trình",
-  "coach-approvals": "Người dùng & Điểm trình",
-  "self-assessment-management": "Người dùng & Điểm trình",
-  "assessment-history": "Người dùng & Điểm trình",
-  "evaluator-management": "Người dùng & Điểm trình",
-  "review-moderation": "Người dùng & Điểm trình",
-  "auto-users": "Người dùng & Điểm trình",
-  "sign-in": "Người dùng & Điểm trình",
-  "sign-up": "Người dùng & Điểm trình",
-  "face-data": "Người dùng & Điểm trình",
-
-  "admin-news": "Nội dung & Truyền thông",
-  "admin-blog": "Nội dung & Truyền thông",
-  "admin-feed": "Nội dung & Truyền thông",
-  "admin-fanpages": "Nội dung & Truyền thông",
-  "admin-chat": "Nội dung & Truyền thông",
-  "news-list": "Nội dung & Truyền thông",
-  "news-detail": "Nội dung & Truyền thông",
-  "cms-hero": "Nội dung & Truyền thông",
-  "cms-contact": "Nội dung & Truyền thông",
-  "admin-sponsors": "Nội dung & Truyền thông",
-  "admin-broadcast": "Nội dung & Truyền thông",
-  "support-manager": "Nội dung & Truyền thông",
-  "news-image-monitor": "Nội dung & Truyền thông",
-
-  "admin-email-campaigns": "Email & Tài chính",
-  "admin-email-contacts": "Email & Tài chính",
-  "admin-finance": "Email & Tài chính",
-  "admin-mailbox": "Email & Tài chính",
-  "admin-mailbox-settings": "Email & Tài chính",
-  "shop-goatwin": "Email & Tài chính",
-
-  "fb-live-config": "Livestream · FB · YouTube",
-  "fb-page-monitor": "Livestream · FB · YouTube",
-  "fb-page-tokens": "Livestream · FB · YouTube",
-  "event-live-monitor": "Livestream · FB · YouTube",
-  "admin-youtube-live": "Livestream · FB · YouTube",
-  "admin-live-playback": "Livestream · FB · YouTube",
-  "push-realtime": "Livestream · FB · YouTube",
-  "live-recording-monitor": "Livestream · FB · YouTube",
-  "live-recording-drive-monitor": "Livestream · FB · YouTube",
-  "live-recording-ai-commentary-monitor": "Livestream · FB · YouTube",
-  "drive-video-manager": "Livestream · FB · YouTube",
-  "fb-vod-drive-monitor": "Livestream · FB · YouTube",
-  "fb-boot-tokens": "Livestream · FB · YouTube",
-  "fb-to-youtube": "Livestream · FB · YouTube",
-  "fb-live-test": "Livestream · FB · YouTube",
-  "yt-live-test": "Livestream · FB · YouTube",
-  "studio-licenses": "Livestream · FB · YouTube",
-  "studio-devices": "Livestream · FB · YouTube",
-
-  "var-courts": "Camera sân · VAR · Clip",
-  "cam-clip-grants": "Camera sân · VAR · Clip",
-  "clip-split-jobs": "Camera sân · VAR · Clip",
-  "admin-rtsp-sources": "Camera sân · VAR · Clip",
-
-  "system-settings": "Hệ thống & Cấu hình",
-  "system-config": "Hệ thống & Cấu hình",
-  "ai-gateway-settings": "Hệ thống & Cấu hình",
-  "zalo-zns-logs": "Hệ thống & Cấu hình",
-  "algo-settings": "Hệ thống & Cấu hình",
-  "admin-app-version": "Hệ thống & Cấu hình",
-  "admin-files": "Hệ thống & Cấu hình",
-  "admin-cache-manager": "Hệ thống & Cấu hình",
-  "admin-avatar-optimization": "Hệ thống & Cấu hình",
-  "admin-ota": "Hệ thống & Cấu hình",
-
-  "admin-primary-logs": "Giám sát & Nhật ký",
-  "admin-system-monitor": "Giám sát & Nhật ký",
-  "admin-monitor": "Giám sát & Nhật ký",
-  "admin-audit-logs": "Giám sát & Nhật ký",
-  "auth-log-management": "Giám sát & Nhật ký",
-  "admin-peak-runtime": "Giám sát & Nhật ký",
-  "admin-observer-vps": "Giám sát & Nhật ký",
-  "access-analytics": "Giám sát & Nhật ký",
-
-  "identity-security": "Bảo mật & Hạ tầng",
-  "checkpoint-engine": "Bảo mật & Hạ tầng",
-  "admin-azure-config": "Bảo mật & Hạ tầng",
-  "admin-azure-manager": "Bảo mật & Hạ tầng",
 };
 
 /* ───────────────── component ───────────────── */
@@ -230,6 +107,19 @@ function Sidenav({ routes }) {
     navigate("/authentication/sign-in", { replace: true });
   };
 
+  const [find, setFind] = useState("");
+  const [folded, setFolded] = useState(readFolded);
+  const toggleGroup = (group, isOpen) =>
+    setFolded((old) => {
+      const next = { ...old, [group]: isOpen };
+      try {
+        localStorage.setItem(FOLD_KEY, JSON.stringify(next));
+      } catch (_) {
+        // trình duyệt chặn lưu thì chỉ nhớ trong phiên này
+      }
+      return next;
+    });
+
   // Gom các mục hiển thị được vào nhóm rồi xếp theo GROUP_ORDER
   const visible = routes.filter(
     (r) => r.type === "collapse" && r.show !== false && canView(r, userInfo)
@@ -245,10 +135,15 @@ function Sidenav({ routes }) {
     ...[...buckets.keys()].filter((g) => !GROUP_ORDER.includes(g)),
   ];
 
+  // Trang con không có trên menu (ví dụ sơ đồ của một giải) thì sáng mục cha của nó. Khi hai mục cùng
+  // khớp (/admin/matches và /admin/matches/…) chỉ lấy mục khớp dài nhất.
+  const activeRoute = visible
+    .map((r) => r.route)
+    .filter((p) => p && (location.pathname === p || location.pathname.startsWith(`${p}/`)))
+    .sort((a, b) => b.length - a.length)[0];
+
   const renderItem = ({ name, icon, key, href, route }) => {
-    const active = route
-      ? location.pathname === route || location.pathname.startsWith(`${route}/`)
-      : false;
+    const active = Boolean(route) && route === activeRoute;
     return (
       <li key={key} className={active ? "active" : ""}>
         {href ? (
@@ -277,13 +172,46 @@ function Sidenav({ routes }) {
           onMouseLeave={expandMenu}
           onBlur={expandMenu}
         >
+          <div className="dp-menu-find">
+            <Feather icon="search" size={15} />
+            <input
+              type="search"
+              value={find}
+              onChange={(e) => setFind(e.target.value)}
+              placeholder="Tìm trang"
+              aria-label="Tìm trang trong menu"
+              data-no-command="true"
+            />
+          </div>
           <ul>
-            {orderedGroups.map((group) => (
-              <li className="submenu-open" key={`grp-${group}`}>
-                <h6 className="submenu-hdr">{group}</h6>
-                <ul>{buckets.get(group).map(renderItem)}</ul>
-              </li>
-            ))}
+            {orderedGroups.map((group) => {
+              const all = buckets.get(group);
+              const items = find
+                ? all.filter((r) => plain(r.name).includes(plain(find.trim())))
+                : all;
+              if (!items.length) return null;
+              const hasActive = all.some((r) => r.route && r.route === activeRoute);
+              const open = Boolean(find) || (folded[group] ?? hasActive) || miniSidenav;
+              return (
+                <li className="submenu-open" key={`grp-${group}`} data-open={open || undefined}>
+                  <h6 className="submenu-hdr">
+                    <button
+                      type="button"
+                      data-no-command="true"
+                      aria-expanded={open}
+                      onClick={() => toggleGroup(group, !open)}
+                    >
+                      <span>{group}</span>
+                      <Feather icon="chevron-down" size={16} />
+                    </button>
+                  </h6>
+                  {open ? <ul>{items.map(renderItem)}</ul> : null}
+                </li>
+              );
+            })}
+            {find && !orderedGroups.some((g) => buckets.get(g).some((r) => plain(r.name).includes(plain(find.trim())))) ? (
+              <li className="dp-menu-none">Không có trang nào tên như vậy.</li>
+            ) : null}
             <li className="submenu-open">
               <ul>
                 <li>

@@ -25,14 +25,20 @@ import { store } from "./store";
 import { ToastContainer } from "react-toastify";
 import { CacheProvider } from "@emotion/react";
 import emotionCache from "dreamspos/emotionCache";
+import dayjs from "dayjs";
+import "dayjs/locale/vi";
 // Giao diện DreamsPOS: Bootstrap 5 + style.css của theme, rồi lớp tương thích với các trang MUI
 import "assets/dreamspos/css/bootstrap.min.css";
 import "assets/dreamspos/css/style.css";
 import "dreamspos/compat.css";
 import "dreamspos/ui/ui.css";
+import "dreamspos/kit/kit.css";
 import "react-toastify/dist/ReactToastify.css";
 import { SocketProvider } from "context/SocketContext";
 import "react-quill/dist/quill.snow.css";
+// "5 phút trước" thay cho "5 minutes ago" trên mọi trang
+dayjs.locale("vi");
+
 const container = document.getElementById("app");
 const root = createRoot(container);
 

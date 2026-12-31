@@ -186,7 +186,7 @@ const routes = [
   // 🆕 Thu chi & Lợi nhuận (Admin)
   {
     type: "collapse",
-    name: "Thu chi & Lợi nhuận",
+    name: "Thu chi và lợi nhuận",
     key: "admin-finance",
     icon: <Icon fontSize="small">payments</Icon>,
     route: "/admin/finance",
@@ -258,7 +258,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Blog & Banner",
+    name: "Blog và banner",
     key: "admin-blog",
     icon: <Icon fontSize="small">campaign</Icon>,
     route: "/admin/blog",
@@ -302,7 +302,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Tin tức PickleTour",
+    name: "Tự viết bài bằng AI",
     key: "news-list",
     icon: <Icon fontSize="small">article</Icon>,
     route: "/news",
@@ -445,7 +445,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Duyệt HLV",
+    name: "Duyệt huấn luyện viên",
     key: "coach-approvals",
     icon: <Icon fontSize="small">school</Icon>,
     route: "/admin/coach-approvals",
@@ -543,7 +543,7 @@ const routes = [
   // Theo dõi cắt clip → Drive (tất cả giải)
   {
     type: "collapse",
-    name: "Cắt clip → Drive",
+    name: "Cắt clip theo trận",
     key: "clip-split-jobs",
     icon: <Icon fontSize="small">content_cut</Icon>,
     route: "/admin/clip-split",
@@ -568,7 +568,7 @@ const routes = [
   // 🆕 GLOBAL VIEWER – xuất hiện trên sidebar để click vào
   {
     type: "collapse",
-    name: "Xem trận (Global)",
+    name: "Mở nhanh một trận",
     key: "match-viewer",
     icon: <Icon fontSize="small">visibility</Icon>,
     route: "/match-viewer",
@@ -602,7 +602,7 @@ const routes = [
 
   {
     type: "collapse",
-    name: "File công khai",
+    name: "Tệp tải công khai",
     key: "admin-files",
     icon: <Icon fontSize="small">cloud_upload</Icon>,
     route: "/admin/files",
@@ -615,7 +615,7 @@ const routes = [
   // 🆕 Tham số thuật toán (Admin)
   {
     type: "collapse",
-    name: "Tham số thuật toán",
+    name: "Tham số bốc thăm",
     key: "algo-settings",
     icon: <Icon fontSize="small">tune</Icon>,
     route: "/admin/algo-settings",
@@ -627,7 +627,7 @@ const routes = [
   // 🆕 Cấu hình Overlay
   {
     type: "collapse",
-    name: "Cấu hình Overlay",
+    name: "Bảng điểm trên livestream",
     key: "overlay-index",
     icon: <Icon fontSize="small">palette</Icon>,
     route: "/admin/overlay",
@@ -640,7 +640,7 @@ const routes = [
   // 🆕 Live đang phát (Admin) — MỤC MỚI
   {
     type: "collapse",
-    name: "Trận đang LIVE",
+    name: "Trận đang phát trực tiếp",
     key: "admin-live-sessions",
     icon: <Icon fontSize="small">online_prediction</Icon>, // hoặc 'live_tv'
     route: "/admin/live-sessions",
@@ -651,7 +651,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Cụm sân live",
+    name: "Cụm sân thi đấu",
     key: "admin-court-clusters",
     icon: <Icon fontSize="small">view_module</Icon>,
     route: "/admin/court-clusters",
@@ -675,7 +675,7 @@ const routes = [
   // 🆕 Tạo user tự động (Admin)
   {
     type: "collapse",
-    name: "Tạo user tự động",
+    name: "Tạo tài khoản hàng loạt",
     key: "auto-users",
     icon: <Icon fontSize="small">person_add</Icon>,
     route: "/admin/auto-users",
@@ -698,7 +698,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Auto-Live giải đấu",
+    name: "Tự động phát trực tiếp",
     key: "tournament-auto-live",
     route: "/admin/tournaments/:id/auto-live",
     component: <AutoLivePage />,
@@ -718,7 +718,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "AI Bracket Story",
+    name: "Câu chuyện giải đấu (AI)",
     key: "tournament-bracket-story",
     route: "/admin/tournaments/:id/bracket-story",
     component: <BracketStoryPage />,
@@ -728,7 +728,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Cơ cấu vòng bảng",
+    name: "Xếp đội vào bảng",
     key: "bracket-preassign",
     route: "/admin/brackets/:bracketId/preassign",
     component: <GroupPreassignBoard />,
@@ -738,7 +738,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Bảng điều khiển trọng tài (Trận)",
+    name: "Chấm điểm trận",
     key: "admin-referee-console-match",
     route: "/admin/referee/matches/:matchId",
     component: <AdminRefereeConsole />,
@@ -748,7 +748,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Bảng điều khiển trọng tài",
+    name: "Bàn chấm điểm trọng tài",
     key: "admin-referee-console",
     route: "/admin/referee/console",
     component: <AdminRefereeConsole />,
@@ -758,7 +758,7 @@ const routes = [
   // 🆕 Trang admin: danh sách trận đã gán trọng tài (có lọc & autocomplete trọng tài)
   {
     type: "collapse",
-    name: "Trận trọng tài (Admin)",
+    name: "Trận đã phân trọng tài",
     key: "admin-referee-matches",
     icon: <Icon fontSize="small">assignment_ind</Icon>,
     route: "/admin/referee/matches",
@@ -778,7 +778,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "CMS Hero",
+    name: "Ảnh và chữ đầu trang chủ",
     key: "cms-hero",
     icon: <Icon fontSize="small">image</Icon>,
     route: "/admin/cms/hero",
@@ -788,7 +788,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "CMS Contact",
+    name: "Thông tin liên hệ",
     key: "cms-contact",
     icon: <Icon fontSize="small">contact_mail</Icon>,
     route: "/admin/cms/contact",
@@ -821,7 +821,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Quản lý sân (Bracket)",
+    name: "Điều phối sân",
     key: "admin-bracket-courts",
     route: "/admin/brackets/:bracketId/courts",
     component: <AdminBracketCourtManagerPage />,
@@ -830,7 +830,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Test tính điểm",
+    name: "Thử tính điểm trình",
     key: "rating-tester",
     icon: <Icon fontSize="small">calculate</Icon>,
     route: "/admin/tools/rating-tester",
@@ -850,7 +850,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Hỗ trợ user",
+    name: "Hỗ trợ người dùng",
     key: "support-manager",
     icon: <Icon fontSize="small">support_agent</Icon>,
     route: "/admin/support",
@@ -863,7 +863,7 @@ const routes = [
   {
     show: false,
     type: "collapse",
-    name: "Chèn đội & bù trận (Vòng bảng)",
+    name: "Thêm đội vào bảng",
     key: "bracket-group-insert",
     route: "/admin/brackets/:bracketId/groups/insert",
     component: <AdminInsertIntoGroupPage />,
@@ -876,7 +876,7 @@ const routes = [
   { type: "title", title: "Quản trị nâng cao", key: "title-advanced" },
   {
     type: "collapse",
-    name: "Log đăng nhập",
+    name: "Nhật ký đăng nhập",
     key: "auth-log-management",
     icon: <Icon fontSize="small">manage_search</Icon>,
     route: "/admin/auth-logs",
@@ -899,7 +899,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Identity Security",
+    name: "An toàn tài khoản",
     key: "identity-security",
     icon: <Icon fontSize="small">security</Icon>,
     route: "/admin/identity-security",
@@ -911,7 +911,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Checkpoint Engine",
+    name: "Xác minh khi đăng nhập lạ",
     key: "checkpoint-engine",
     icon: <Icon fontSize="small">verified_user</Icon>,
     route: "/admin/checkpoint-engine",
@@ -923,7 +923,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Azure Credentials",
+    name: "Tài khoản Azure",
     key: "admin-azure-config",
     icon: <Icon fontSize="small">api</Icon>,
     route: "/admin/azure-config",
@@ -935,7 +935,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Azure Manager (Dashboard)",
+    name: "Máy ảo Azure",
     key: "admin-azure-manager",
     icon: <Icon fontSize="small">cloud</Icon>,
     route: "/admin/azure-manager",
@@ -947,7 +947,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Push Realtime",
+    name: "Theo dõi gửi thông báo",
     key: "push-realtime",
     icon: <Icon fontSize="small">hub</Icon>,
     route: "/admin/notifications/push-realtime",
@@ -959,7 +959,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Live Playback CDN",
+    name: "Máy chủ phát lại video",
     key: "admin-live-playback",
     icon: <Icon fontSize="small">video_settings</Icon>,
     route: "/admin/live-playback",
@@ -971,7 +971,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Quản lý sân rảnh",
+    name: "Giải phóng sân",
     key: "admin-court-free-manager",
     icon: <Icon fontSize="small">sports_tennis</Icon>,
     route: "/admin/court-free-manager",
@@ -983,7 +983,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Cache Manager",
+    name: "Bộ nhớ đệm",
     key: "admin-cache-manager",
     icon: <Icon fontSize="small">inventory_2</Icon>,
     route: "/admin/cache-manager",
@@ -995,7 +995,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Tối ưu Ảnh Đại Diện",
+    name: "Tối ưu ảnh đại diện",
     key: "admin-avatar-optimization",
     icon: <Icon fontSize="small">auto_fix_high</Icon>,
     route: "/admin/avatar-optimization",
@@ -1007,7 +1007,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Quản lý Ảnh AI",
+    name: "Ảnh AI cho tin tức",
     key: "news-image-monitor",
     icon: <Icon fontSize="small">auto_awesome</Icon>,
     route: "/admin/ai-image-monitor",
@@ -1019,7 +1019,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "AI Import Đăng ký",
+    name: "Nhập đăng ký bằng AI",
     key: "ai-registration-import",
     icon: <Icon fontSize="small">smart_toy</Icon>,
     route: "/admin/ai-registration-import",
@@ -1031,7 +1031,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB Live Config",
+    name: "Cài đặt phát Facebook",
     key: "fb-live-config",
     icon: <Icon fontSize="small">live_tv</Icon>,
     route: "/admin/fb-live-config",
@@ -1043,7 +1043,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB Page Monitor",
+    name: "Tình trạng trang Facebook",
     key: "fb-page-monitor",
     icon: <Icon fontSize="small">monitoring</Icon>,
     route: "/admin/fb-page-monitor",
@@ -1055,7 +1055,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB Page Tokens",
+    name: "Kết nối trang Facebook",
     key: "fb-page-tokens",
     icon: <Icon fontSize="small">vpn_key</Icon>,
     route: "/admin/fb-tokens",
@@ -1067,7 +1067,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB Login Tokens",
+    name: "Tài khoản Facebook gốc",
     key: "fb-boot-tokens",
     icon: <Icon fontSize="small">key</Icon>,
     route: "/admin/fb-boot-tokens",
@@ -1079,7 +1079,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB VOD → YouTube",
+    name: "Facebook sang YouTube",
     key: "fb-to-youtube",
     icon: <Icon fontSize="small">smart_display</Icon>,
     route: "/admin/fb-to-youtube",
@@ -1091,7 +1091,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB Live Test",
+    name: "Thử phát Facebook",
     key: "fb-live-test",
     icon: <Icon fontSize="small">live_tv</Icon>,
     route: "/admin/fb-live-test",
@@ -1103,7 +1103,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "YouTube Live Test",
+    name: "Thử phát YouTube",
     key: "yt-live-test",
     icon: <Icon fontSize="small">smart_display</Icon>,
     route: "/admin/yt-live-test",
@@ -1115,7 +1115,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Live Event Monitor",
+    name: "Bình luận và người xem",
     key: "event-live-monitor",
     icon: <Icon fontSize="small">live_tv</Icon>,
     route: "/admin/event-live-monitor",
@@ -1175,7 +1175,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Logs OTP Zalo",
+    name: "Nhật ký OTP Zalo",
     key: "zalo-zns-logs",
     icon: <Icon fontSize="small">sms</Icon>,
     route: "/admin/zalo-zns-logs",
@@ -1187,7 +1187,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Cấu hình AI Gateway",
+    name: "Kết nối AI",
     key: "ai-gateway-settings",
     icon: <Icon fontSize="small">hub</Icon>,
     route: "/admin/ai-gateway",
@@ -1199,7 +1199,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "System Config",
+    name: "Biến cấu hình",
     key: "system-config",
     icon: <Icon fontSize="small">settings_suggest</Icon>,
     route: "/admin/system-config",
@@ -1211,7 +1211,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "YouTube Live + Token",
+    name: "Kết nối YouTube",
     key: "admin-youtube-live",
     icon: <Icon fontSize="small">smart_display</Icon>,
     route: "/admin/youtube-live",
@@ -1223,7 +1223,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Peak Runtime",
+    name: "Tải máy chủ giờ cao điểm",
     key: "admin-peak-runtime",
     icon: <Icon fontSize="small">speed</Icon>,
     route: "/admin/peak-runtime",
@@ -1235,7 +1235,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Observer VPS",
+    name: "Máy phát trực tiếp",
     key: "admin-observer-vps",
     icon: <Icon fontSize="small">sensors</Icon>,
     route: "/admin/observer-vps",
@@ -1259,7 +1259,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Server Monitor",
+    name: "Tình trạng máy chủ",
     key: "admin-system-monitor",
     icon: <Icon fontSize="small">dns</Icon>, // hoặc 'storage' | 'memory'
     route: "/admin/system-monitor",
@@ -1272,7 +1272,7 @@ const routes = [
 
   {
     type: "collapse",
-    name: "Theo dõi realtime",
+    name: "Người đang trực tuyến",
     key: "admin-monitor",
     icon: <Icon fontSize="small">monitor_heart</Icon>, // nếu không có icon này, thay bằng "wifi_tethering"
     route: "/admin/monitor",
@@ -1285,7 +1285,7 @@ const routes = [
   // 🆕 Audit Logs (Admin) — nhóm theo User
   {
     type: "collapse",
-    name: "Audit Logs",
+    name: "Lịch sử thay đổi",
     key: "admin-audit-logs",
     icon: <Icon fontSize="small">history</Icon>,
     route: "/admin/audit-logs",
@@ -1297,7 +1297,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "OTA Updates",
+    name: "Cập nhật app từ xa",
     key: "admin-ota",
     icon: <Icon fontSize="small">system_update</Icon>,
     route: "/admin/ota",
@@ -1309,7 +1309,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Recording Monitor",
+    name: "Bản ghi trận",
     key: "live-recording-monitor",
     icon: <Icon fontSize="small">video_library</Icon>,
     route: "/admin/live-recording-monitor",
@@ -1321,7 +1321,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Drive Export Monitor",
+    name: "Xuất video lên Drive",
     key: "live-recording-drive-monitor",
     icon: <Icon fontSize="small">cloud_upload</Icon>,
     route: "/admin/live-recording-drive-monitor",
@@ -1333,7 +1333,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "AI Bình Luận Realtime",
+    name: "Bình luận viên AI",
     key: "live-recording-ai-commentary-monitor",
     icon: <Icon fontSize="small">record_voice_over</Icon>,
     route: "/admin/live-recording-ai-commentary-monitor",
@@ -1345,7 +1345,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "Drive Video Manager",
+    name: "Kho video trên Drive",
     key: "drive-video-manager",
     icon: <Icon fontSize="small">smart_display</Icon>,
     route: "/admin/drive-video-manager",
@@ -1357,7 +1357,7 @@ const routes = [
   },
   {
     type: "collapse",
-    name: "FB VOD -> Drive",
+    name: "Facebook sang Drive",
     key: "fb-vod-drive-monitor",
     icon: <Icon fontSize="small">video_library</Icon>,
     route: "/admin/fb-vod-drive-monitor",

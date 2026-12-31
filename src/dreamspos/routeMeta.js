@@ -1,13 +1,14 @@
 // Sổ tra tên trang theo đường dẫn (App đăng ký routes lúc khởi động) — tránh vòng import
 // routes.js ↔ các trang khi phần đầu trang cần tiêu đề.
 import { matchPath } from "react-router-dom";
+import { KEY_GROUP } from "./menuGroups";
 
 let registry = [];
 
 const flatten = (routes, out = []) => {
   (routes || []).forEach((r) => {
     if (r.collapse) flatten(r.collapse, out);
-    if (r.route) out.push({ route: r.route, name: r.name || "", key: r.key });
+    if (r.route) out.push({ route: r.route, name: r.name || "", key: r.key, group: KEY_GROUP[r.key] || "" });
   });
   return out;
 };

@@ -72,6 +72,7 @@ import { toast } from "react-toastify";
 import { logout as clearAuth } from "slices/authSlice";
 import Feather from "dreamspos/Feather";
 import { findRouteMeta } from "dreamspos/routeMeta";
+import { PageTopSlots } from "dreamspos/kit/PageTop";
 import brandLogo from "assets/images/pickletour-logo.png";
 import { useLogoutMutation } from "slices/authApiSlice";
 import { apiSlice } from "slices/apiSlice";
@@ -374,20 +375,13 @@ function DashboardNavbar({ absolute, light, isMini }) {
   const userInitial = String(userName).trim().charAt(0).toUpperCase() || "A";
   const userRole =
     userInfo?.isSuperUser || userInfo?.isSuperAdmin
-      ? "Super Admin"
+      ? "Quản trị cấp cao"
       : userInfo?.role === "admin"
       ? "Quản trị viên"
       : userInfo?.role || "Thành viên";
   const pageMeta = findRouteMeta(location.pathname);
   const pageTitle = pageMeta?.name || route[route.length - 1] || "Tổng quan";
-  // tên nhóm menu của trang (đọc từ thanh bên) để làm đường dẫn: Trang chủ / Nhóm / Trang
-  const [pageGroup, setPageGroup] = useState("");
-  useEffect(() => {
-    const active = document.querySelector("#sidebar .sidebar-menu li.active");
-    const group =
-      active?.closest("li.submenu-open")?.querySelector(".submenu-hdr")?.textContent || "";
-    setPageGroup(group.trim());
-  }, [location.pathname]);
+  const pageGroup = pageMeta?.group || "";
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef(null);
   useEffect(() => {
@@ -1114,16 +1108,15 @@ function DashboardNavbar({ absolute, light, isMini }) {
 
       {/* Tiêu đề trang theo mẫu DreamsPOS */}
       {isMini ? null : (
-        <div className="page-header">
-          <div className="page-title">
-            <h4>{pageTitle}</h4>
-            <h6>
+        <PageTopSlots
+          title={pageTitle}
+          crumbs={
+            <>
               <Link to="/dashboard">Trang chủ</Link>
-              {pageGroup ? <span> / {pageGroup}</span> : null}
-              <span> / {pageTitle}</span>
-            </h6>
-          </div>
-        </div>
+              {pageGroup && pageMeta?.key !== "dashboard" ? <span> / {pageGroup}</span> : null}
+            </>
+          }
+        />
       )}
 
       <Dialog
@@ -1169,10 +1162,10 @@ function DashboardNavbar({ absolute, light, isMini }) {
             >
               <Box>
                 <Typography variant="h6" fontWeight={700} sx={{ lineHeight: 1.1 }}>
-                  Command Palette
+                  Tìm nhanh
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Tìm trang, nhảy tới field, chạy nút trên màn hình hoặc gọi lệnh nhanh.
+                  Gõ tên trang, tên ô hoặc tên nút để tới thẳng đó.
                 </Typography>
               </Box>
               <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
@@ -1207,7 +1200,7 @@ function DashboardNavbar({ absolute, light, isMini }) {
             <MDInput
               autoFocus
               fullWidth
-              placeholder="Tìm trang, mục trong trang, thao tác, hoặc lệnh nhanh..."
+              placeholder="Ví dụ: giải đấu, đặt sân, gửi thông báo"
               value={commandQuery}
               onChange={(event) => setCommandQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -1338,8 +1331,7 @@ function DashboardNavbar({ absolute, light, isMini }) {
                   Không tìm thấy kết quả phù hợp
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Thử theo tên trang, tên field, placeholder, nút trên trang, hoặc lệnh nhanh như
-                  reload, back, copy URL, đăng xuất.
+                  Thử gõ ngắn hơn, hoặc gõ tên trang như trên menu bên trái.
                 </Typography>
               </MDBox>
             ) : (

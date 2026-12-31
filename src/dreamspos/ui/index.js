@@ -5,6 +5,7 @@
 // Muốn trả một thành phần về bản MUI: xoá dòng export tương ứng bên dưới.
 export * from "@mui/material";
 
+export { Grid } from "./Grid";
 export { Button, Fab, IconButton, ToggleButton, ToggleButtonGroup } from "./buttons";
 export {
   Card,

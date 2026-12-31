@@ -43,6 +43,7 @@ import { useVerifyQuery } from "slices/authApiSlice";
 // PickleTour React contexts
 import { useMaterialUIController } from "context";
 import { registerRoutes } from "dreamspos/routeMeta";
+import { DialogHost } from "dreamspos/kit/dialogs";
 
 // Images
 
@@ -125,6 +126,7 @@ export default function App() {
     <ThemeProvider theme={darkMode ? themeDark : theme}>
       <CssBaseline />
       <AdminSessionSync />
+      <DialogHost />
       <div className="main-wrapper">
         {layout === "dashboard" && <Sidenav routes={routes} />}
         <Routes>

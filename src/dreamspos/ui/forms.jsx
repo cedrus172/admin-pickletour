@@ -4,6 +4,7 @@
 // chỉ thay phần khung hiển thị bằng lớp của Bootstrap.
 /* eslint-disable react/prop-types, react/jsx-props-no-spreading */
 import {
+  Children,
   cloneElement,
   forwardRef,
   isValidElement,
@@ -185,9 +186,13 @@ export const Select = forwardRef(function Select(props, ref) {
       </Box>
     );
   }
+  // Mục đầu "Tất cả" thường có value rỗng: MUI để ô trống trơn. Có mục nào mang value rỗng thì
+  // hiện luôn chữ của mục đó.
+  const hasEmptyOption = Children.toArray(children).some((c) => c?.props?.value === "");
   return (
     <MuiSelect
       ref={ref}
+      displayEmpty={hasEmptyOption}
       variant="standard"
       disabled={isDisabled}
       error={Boolean(invalid)}
