@@ -111,6 +111,7 @@ export const KEY_GROUP = {
   "var-courts": "Camera sân · VAR · Clip",
   "cam-clip-grants": "Camera sân · VAR · Clip",
   "clip-split-jobs": "Camera sân · VAR · Clip",
+  "short-clips": "Camera sân · VAR · Clip",
   "admin-rtsp-sources": "Camera sân · VAR · Clip",
 
   "system-settings": "Hệ thống & Cấu hình",

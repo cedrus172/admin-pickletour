@@ -102,6 +102,7 @@ import BlogManagerPage from "layouts/BlogManagerPage";
 import FeedManagerPage from "layouts/FeedManagerPage";
 import FanpageReviewPage from "layouts/FanpageReviewPage";
 import SelfTournamentsPage from "layouts/SelfTournamentsPage";
+import ShortClipsPage from "layouts/ShortClipsPage";
 import ChatManagerPage from "layouts/ChatManagerPage";
 import AdminAzureConfigPage from "layouts/AdminAzureConfigPage";
 import AzureManagerPage from "layouts/AzureManagerPage";
@@ -378,6 +379,16 @@ const routes = [
     icon: <Icon fontSize="small">auto_awesome</Icon>,
     route: "/admin/self-tournaments",
     component: <SelfTournamentsPage />,
+    private: true,
+    roles: ["admin"],
+  },
+  {
+    type: "collapse",
+    name: "Clip dọc tự động",
+    key: "short-clips",
+    icon: <Icon fontSize="small">smart_display</Icon>,
+    route: "/admin/short-clips",
+    component: <ShortClipsPage />,
     private: true,
     roles: ["admin"],
   },

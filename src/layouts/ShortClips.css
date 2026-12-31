@@ -1,0 +1,15 @@
+/* Clip dọc tự động. Tiền tố sc- */
+.sc-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px; }
+.sc-item { display: flex; flex-direction: column; min-width: 0; background: var(--dp-card); border: 1px solid var(--dp-line); border-radius: 8px; overflow: hidden; }
+.sc-item video, .sc-wait { display: block; width: 100%; aspect-ratio: 9 / 16; background: #06152b; object-fit: contain; }
+.sc-wait { display: grid; place-items: center; align-content: center; gap: 8px; padding: 20px; color: #fff; text-align: center; }
+.sc-body { display: grid; gap: 6px; padding: 14px 16px; color: var(--dp-text); overflow-wrap: anywhere; }
+.sc-body strong { font-size: 15px; }
+.sc-body span { font-size: 13px; color: var(--dp-sub); }
+.sc-do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding: 0 16px 16px; }
+.sc-do .kit-icon { margin-left: auto; }
+.sc-pages { display: flex; justify-content: center; }
+.sc-item.is-waiting video { aspect-ratio: auto; }
+.sc-post { display: grid; gap: 14px; }
+.sc-post p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .sc-grid { grid-template-columns: 1fr; } .sc-item video { max-height: 70vh; } }
