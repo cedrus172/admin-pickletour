@@ -16,6 +16,8 @@ import {
 } from "slices/tournamentsApiSlice";
 import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
 import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import { PageTop, Tag, confirmDialog } from "dreamspos/kit";
+import TournamentTabs from "./TournamentTabs";
 import { getTournamentNameDisplayMode, getTournamentTeamName } from "utils/tournamentName";
 import useBlueprintDraft from "./useBlueprintDraft";
 import useBlueprintImpact from "./useBlueprintImpact";
@@ -2351,7 +2353,6 @@ export default function TournamentBlueprintPage() {
     "";
   const lockPreviousStageLayoutForKoRebuild = !!existingKoBracketId;
   const hasLockedStages = stageCards.some((stage) => stage.runtime?.locked);
-  const openBracketAdmin = () => navigate(`/admin/tournaments/${tournamentId}/brackets`);
   const saveDraft = async (nextPayload = planPayload, options = {}) => {
     const { silent = false } = options;
     try {
@@ -2820,6 +2821,15 @@ export default function TournamentBlueprintPage() {
     );
   }
 
+  const leaveOk = () =>
+    confirmDialog({
+      title: "Rời trang khi chưa lưu nháp?",
+      text: "Những thay đổi trên sơ đồ từ lần lưu gần nhất sẽ mất.",
+      confirm: "Rời trang",
+      cancel: "Ở lại",
+      danger: true,
+    });
+
   /* ===== Dữ liệu để vẽ ===== */
   const stage = (stageKey === "groups" && !includeGroup) || (stageKey === "po" && !includePO) ? "ko" : stageKey;
   const teams = groupSizes.reduce((a, b) => a + b, 0);
@@ -3186,61 +3196,57 @@ export default function TournamentBlueprintPage() {
     <DashboardLayout>
       <DashboardNavbar />
       <div className="bp">
-        <header className="bp-top">
-          <div className="bp-top-name">
-            <h5>{tournament?.name}</h5>
-            <p>
-              {started ? summary : "Chưa có sơ đồ"}
+        <PageTop
+          title={tournament?.name}
+          desc={
+            <>
+              {started ? `${summary} ` : "Chưa có sơ đồ "}
               {started ? (
-                <em className="bp-tag" data-tone={dirty ? "warn" : "good"}>
-                  {dirty ? "Chưa lưu" : "Đã lưu"}
-                </em>
+                <Tag tone={dirty ? "warn" : "good"}>{dirty ? "Chưa lưu" : "Đã lưu"}</Tag>
               ) : null}
-              {hasExisting ? (
-                <button type="button" className="bp-link" onClick={openBracketAdmin}>
-                  Xem sơ đồ đang chạy
+            </>
+          }
+          actions={
+            started ? (
+              <>
+                <button
+                  type="button"
+                  className="bp-icon"
+                  disabled={past.current.at <= 0}
+                  onClick={() => travel(-1)}
+                  title="Hoàn tác (Ctrl Z)"
+                >
+                  <UndoIcon fontSize="small" /> Hoàn tác
                 </button>
-              ) : null}
-            </p>
-          </div>
-          {started ? (
-            <div className="bp-top-do">
-              <button
-                type="button"
-                className="bp-icon"
-                disabled={past.current.at <= 0}
-                onClick={() => travel(-1)}
-                title="Hoàn tác (Ctrl Z)"
-              >
-                <UndoIcon fontSize="small" /> Hoàn tác
-              </button>
-              <button
-                type="button"
-                className="bp-icon"
-                disabled={past.current.at >= past.current.list.length - 1}
-                onClick={() => travel(1)}
-                title="Làm lại (Ctrl Shift Z)"
-                aria-label="Làm lại"
-              >
-                <RedoIcon fontSize="small" />
-              </button>
-              <Button
-                variant="outlined"
-                color="secondary"
-                disabled={hasLockedStages || !!existingKoBracketId}
-                onClick={() => setStartOpen(true)}
-              >
-                Mẫu nhanh
-              </Button>
-              <Button variant="outlined" disabled={savingDraft || !dirty} onClick={() => saveDraft().catch(() => {})}>
-                {savingDraft ? "Đang lưu…" : "Lưu nháp"}
-              </Button>
-              <Button variant="contained" onClick={() => setApplyOpen(true)}>
-                Áp dụng vào giải
-              </Button>
-            </div>
-          ) : null}
-        </header>
+                <button
+                  type="button"
+                  className="bp-icon"
+                  disabled={past.current.at >= past.current.list.length - 1}
+                  onClick={() => travel(1)}
+                  title="Làm lại (Ctrl Shift Z)"
+                  aria-label="Làm lại"
+                >
+                  <RedoIcon fontSize="small" />
+                </button>
+                <Button
+                  variant="outlined"
+                  color="secondary"
+                  disabled={hasLockedStages || !!existingKoBracketId}
+                  onClick={() => setStartOpen(true)}
+                >
+                  Mẫu nhanh
+                </Button>
+                <Button variant="outlined" disabled={savingDraft || !dirty} onClick={() => saveDraft().catch(() => {})}>
+                  {savingDraft ? "Đang lưu…" : "Lưu nháp"}
+                </Button>
+                <Button variant="contained" onClick={() => setApplyOpen(true)}>
+                  Áp dụng vào giải
+                </Button>
+              </>
+            ) : null
+          }
+        />
+        <TournamentTabs id={tournamentId} active="blueprint" guard={dirty ? leaveOk : undefined} />
 
         {started ? (
           <>

@@ -229,3 +229,5 @@ a.kit-item-name:hover { color: var(--kit-pri); text-decoration: underline; }
   .kit-card-head { padding: 14px 16px 0; }
   .kit-card-body { padding: 14px 16px 16px; }
 }
+/* Bootstrap tô nút viền đang tắt bằng xanh gốc của nó: giữ màu của giao diện quản trị */
+.dp-btn-outlined:disabled, .dp-btn-text:disabled { color: var(--dp-sub) !important; border-color: var(--dp-field-line) !important; }

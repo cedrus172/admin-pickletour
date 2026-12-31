@@ -58,7 +58,10 @@ export default function SignIn() {
 
       navigate(redirectTo, { replace: true });
     } catch (err) {
-      setError(err?.data?.message || "Login failed");
+      setError(
+        err?.data?.message ||
+          "Chưa đăng nhập được. Bạn kiểm tra kết nối mạng rồi thử lại nhé."
+      );
     }
   };
 
@@ -74,7 +77,7 @@ export default function SignIn() {
               </div>
               <div className="login-userheading">
                 <h3>Đăng nhập quản trị</h3>
-                <h4>Vui lòng đăng nhập bằng tài khoản quản trị của bạn</h4>
+                <h4>Dành cho quản trị viên và trọng tài</h4>
               </div>
               {error ? (
                 <div className="alert alert-danger py-2" role="alert">
