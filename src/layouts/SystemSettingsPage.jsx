@@ -160,6 +160,8 @@ const hydrateFormState = (source) => ({
     guestRegistration: source?.features?.guestRegistration ?? true,
     spcFaceLookup: source?.features?.spcFaceLookup ?? true,
     facebookLogin: source?.features?.facebookLogin ?? true,
+    highlightCut: source?.features?.highlightCut ?? true,
+    selfTournament: source?.features?.selfTournament ?? false,
   },
   referee: {
     matchControlLockEnabled: source?.referee?.matchControlLockEnabled ?? true,
@@ -1764,6 +1766,8 @@ export default function SystemSettingsPage() {
       guestRegistration: source?.features?.guestRegistration !== false,
       spcFaceLookup: source?.features?.spcFaceLookup !== false,
       facebookLogin: source?.features?.facebookLogin !== false,
+      highlightCut: source?.features?.highlightCut !== false,
+      selfTournament: source?.features?.selfTournament === true,
     },
     kyc: {
       enabled: !!source.kyc?.enabled,
@@ -3097,6 +3101,8 @@ export default function SystemSettingsPage() {
               { key: "guestRegistration", title: "Đăng ký VĐV ngoài hệ thống", desc: "Chế độ admin đăng ký VĐV chưa có tài khoản (tài khoản khách theo SĐT)." },
               { key: "spcFaceLookup", title: "Tra cứu ảnh VĐV (admin)", desc: "Tìm tên, SĐT VĐV trong dữ liệu SPC từ khuôn mặt." },
               { key: "facebookLogin", title: "Đăng nhập bằng Facebook", desc: "Nút “Đăng nhập bằng Facebook” ở trang đăng nhập web + app và mục Liên kết Facebook trong hồ sơ (app Facebook Pickletour Live)." },
+              { key: "highlightCut", title: "Cắt highlight từ video trận", desc: "Nút ✂ trên trình phát video trận YouTube: chọn đoạn, xuất clip có logo và outro." },
+              { key: "selfTournament", offByDefault: true, title: "Tự tạo giải với AI", desc: "Chủ giải đã KYC tự tạo giải trên app, AI chia bảng theo yêu cầu. Duyệt ở mục Giải tự tạo. Tắt = chỉ admin thấy." },
             ].map((f) => (
               <Stack key={f.key} direction="row" alignItems="center" justifyContent="space-between" spacing={2} sx={{ py: 0.75 }}>
                 <Box sx={{ pr: 2 }}>
@@ -3105,7 +3111,7 @@ export default function SystemSettingsPage() {
                     {f.desc}
                   </Typography>
                 </Box>
-                <Switch checked={form.features?.[f.key] !== false} onChange={onToggle(`features.${f.key}`)} />
+                <Switch checked={f.offByDefault ? form.features?.[f.key] === true : form.features?.[f.key] !== false} onChange={onToggle(`features.${f.key}`)} />
               </Stack>
             ))}
           </Section>

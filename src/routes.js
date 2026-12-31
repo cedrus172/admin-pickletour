@@ -101,6 +101,7 @@ import NewsAdminPage from "layouts/NewsAdminPage";
 import BlogManagerPage from "layouts/BlogManagerPage";
 import FeedManagerPage from "layouts/FeedManagerPage";
 import FanpageReviewPage from "layouts/FanpageReviewPage";
+import SelfTournamentsPage from "layouts/SelfTournamentsPage";
 import ChatManagerPage from "layouts/ChatManagerPage";
 import AdminAzureConfigPage from "layouts/AdminAzureConfigPage";
 import AzureManagerPage from "layouts/AzureManagerPage";
@@ -367,6 +368,16 @@ const routes = [
     icon: <Icon fontSize="small">storefront</Icon>,
     route: "/admin/shop",
     component: <ShopSettingsPage />,
+    private: true,
+    roles: ["admin"],
+  },
+  {
+    type: "collapse",
+    name: "Giải tự tạo",
+    key: "self-tournaments",
+    icon: <Icon fontSize="small">auto_awesome</Icon>,
+    route: "/admin/self-tournaments",
+    component: <SelfTournamentsPage />,
     private: true,
     roles: ["admin"],
   },

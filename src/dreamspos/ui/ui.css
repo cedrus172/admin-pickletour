@@ -127,6 +127,10 @@ body[data-theme="dark"] .dp-tone-dark { --c: #97a2d2; --cd: #c3cbee; --cs: rgba(
 .dp-chip-filled.dp-chip-colored { background-color: var(--c); color: #fff; }
 .dp-chip-outlined { background-color: transparent; border-color: var(--dp-field-line); color: var(--dp-text); }
 .dp-chip-outlined.dp-chip-colored { border-color: var(--c); color: var(--c); background-color: transparent; }
+/* giao diện gốc ẩn mọi .badge khi thu gọn thanh bên, kể cả nhãn trong nội dung trang */
+.mini-sidebar .dp-chip.badge {
+  display: inline-flex !important;
+}
 .dp-chip.badges { min-width: 0; text-align: left; }
 .dp-chip-click { cursor: pointer; transition: filter 0.15s ease, background-color 0.15s ease; }
 .dp-chip-click:hover { filter: brightness(0.94); }

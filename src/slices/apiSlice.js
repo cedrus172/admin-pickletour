@@ -67,6 +67,7 @@ export const apiSlice = createApi({
     "FaceSources",
     "ShopConfig",
     "OrganizeRequests",
+    "SelfTournaments",
     "VarCourts",
     "Pcoin",
     "CamClip",

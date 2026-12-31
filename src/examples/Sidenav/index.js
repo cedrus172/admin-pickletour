@@ -85,6 +85,7 @@ const KEY_GROUP = {
   "bracket-group-insert": "Giải đấu & Trận đấu",
   "ai-registration-import": "Giải đấu & Trận đấu",
   "organize-requests": "Giải đấu & Trận đấu",
+  "self-tournaments": "Giải đấu & Trận đấu",
   "tournament-auto-live": "Giải đấu & Trận đấu",
 
   "overlay-index": "Trọng tài & Overlay",
