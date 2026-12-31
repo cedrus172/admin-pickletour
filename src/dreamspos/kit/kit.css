@@ -227,6 +227,11 @@ html:not(#\9):not(#\9) .tl-do a .MuiIcon-root { font-size: 17px !important; colo
 @media (max-width: 640px) {
   .kit-top .page-title { flex: 1 1 100%; }
   .kit-search { flex: 1 1 100%; max-width: none; }
+  .kit-filter > .kit-row { flex: 1 1 100%; min-width: 0; }
+  .kit-filter .kit-pick { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .kit-filter .kit-pick select, .kit-filter .kit-pick input { flex: 1; width: 100%; max-width: none; }
+  .kit-filter .kit-row > label:is(.ct-date, .nd-date, .ht-when) { flex: 1 1 auto; }
+  .kit-filter label:is(.ct-date, .nd-date, .ht-when) input { flex: 1; min-width: 0; }
   .kit-card-head { padding: 14px 16px 0; }
   .kit-card-body { padding: 14px 16px 16px; }
 }

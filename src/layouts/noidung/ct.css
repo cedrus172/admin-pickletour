@@ -35,7 +35,7 @@ button.kit-item-name:hover { color: var(--kit-pri); text-decoration: underline; 
   .ct-form > .ct-8 { grid-column: span 8; }
 }
 .ct-legend { margin: 0; font-size: 15px; font-weight: 700; color: var(--dp-text); }
-.ct-save { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border: 1px solid var(--dp-line); border-radius: 8px; background: var(--dp-card); }
+.ct-save { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border: 1px solid var(--dp-line); border-radius: 8px; background: var(--dp-card); box-shadow: 0 -4px 18px rgba(27, 40, 80, 0.1); }
 .ct-save > span { flex: 1 1 200px; font-size: 13.5px; color: var(--dp-sub); }
 
 /* ── Bảng cuộn trong khung, cột cuối luôn thấy ── */
