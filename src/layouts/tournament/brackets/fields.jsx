@@ -95,7 +95,7 @@ export function RulesFields({ rules, onChange }) {
         label="Điểm để thắng một ván"
         value={rules.pointsToWin}
         onChange={(v) => set({ pointsToWin: Number(v) })}
-        options={[11, 15, 21].map((n) => [n, `${n} điểm`])}
+        options={[11, 15, 18, 21].map((n) => [n, `${n} điểm`])}
       />
       <Choice
         label="Phải hơn 2 điểm"

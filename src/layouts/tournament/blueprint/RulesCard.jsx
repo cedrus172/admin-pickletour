@@ -64,7 +64,7 @@ export default function RulesCard({ title, value, onChange }) {
             label="Điểm mỗi ván"
             value={value.pointsToWin}
             onChange={(pointsToWin) => set({ pointsToWin })}
-            options={[11, 15, 21].map((n) => ({ value: n, label: String(n) }))}
+            options={[11, 15, 18, 21].map((n) => ({ value: n, label: String(n) }))}
           />
           <Toggle
             label="Phải hơn 2 điểm mới thắng"
