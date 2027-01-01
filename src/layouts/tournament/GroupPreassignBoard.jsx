@@ -505,7 +505,7 @@ export default function GroupPreassignBoard({ bid: bidProp }) {
   const moving =
     elsewhere && (elsewhere.poolKey !== dlg.poolKey || elsewhere.slotIndex !== dlg.slotIndex);
   const canSave =
-    ready && tid && dirty && (!isGroup || (plan.size > 0 && !stuck.length && !drawn && groups.length));
+    ready && tid && dirty && (!isGroup || ((plan.size > 0 || bracket?.slotPlan?.length > 0) && !stuck.length && !drawn && groups.length));
 
   return (
     <DashboardLayout>
