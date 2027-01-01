@@ -40,7 +40,7 @@ export default function AdminTournamentMatches() {
     error: matchesError,
     isFetching,
     refetch: refetchMatches,
-  } = useListAllMatchesQuery();
+  } = useListAllMatchesQuery({ tournament: tournamentId });
 
   const [status, setStatus] = useState("");
   const [stage, setStage] = useState("");

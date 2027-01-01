@@ -349,7 +349,7 @@ export default function TournamentBracketView() {
   const { id: tourId } = useParams();
   const tourQ = useGetTournamentQuery(tourId);
   const bracketsQ = useListBracketsQuery(tourId);
-  const matchesQ = useListAllMatchesQuery();
+  const matchesQ = useListAllMatchesQuery({ tournament: tourId });
   const tour = tourQ.data;
   const error = tourQ.error || bracketsQ.error || matchesQ.error;
   const loading = !tour || !bracketsQ.data || !matchesQ.data;
