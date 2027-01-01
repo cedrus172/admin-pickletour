@@ -233,7 +233,7 @@ export default function GroupPreassignBoard({ bid: bidProp }) {
       return;
     }
     try {
-      await saveGroup({ bid, body: { assignments, conflictPolicy: "replace" } }).unwrap();
+      await saveGroup({ bid, body: { assignments, conflictPolicy: "replace", full: true } }).unwrap();
       toast.success("Đã lưu cách xếp đội vào bảng");
       refetchBracket();
       refetchRegs();
